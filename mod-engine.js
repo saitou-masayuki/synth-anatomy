@@ -68,10 +68,38 @@ function resolveModRoutes(patch) {
   return routes;
 }
 
+// LFO1がつないである行き先（つないでいなければ null）。深さは見ない。
+// 深さ0%は音が揺れない（resolveModRoutes は捨てる）が、つなぎ先は残っている。画面の「つないである」表示は
+// こちらで決める（深さを0%にしただけで「まだつないでいません」と出ると、実際の状態と食い違う）
+function modWiredDest(patch) {
+  const dst = patch['mod1.dst'];
+  if (patch['mod1.src'] !== 'lfo1' || !dst || dst === 'none') return null;
+  return MOD_DESTS.some((d) => d.id === dst) ? dst : null;
+}
+
 // ルート1本の寄与量 = 変調元の瞬時値 × 深さ × 変調先の実振幅。
 // cutoff/pitchはセント単位（detune経由）、wtPos/levelはそのままの単位。
 function modContribution(route, srcValue) {
   return srcValue * route.amt * route.range;
+}
+
+// 「LFO1をノブにつなぐ」で配線したときのパッチの変更（{paramId: 値}）。
+// 変調元をLFO1にし、深さが0のときだけ、音が揺れて分かる深さ（0.5）を入れる
+// （深さ0の配線は resolveModRoutes が「配線なし」として捨てるため、つないだのに揺れない状態を作らない）。
+// 画面の配線操作（app.js）と、クエストの手本どおりの操作（quest-engine.js）が同じ決まりを使う
+var MOD_ASSIGN_DEFAULT_AMT = 0.5;
+
+function modAssignChanges(patch, dest) {
+  return {
+    'mod1.src': 'lfo1',
+    'mod1.dst': dest,
+    'mod1.amt': patch['mod1.amt'] || MOD_ASSIGN_DEFAULT_AMT,
+  };
+}
+
+// 配線を外したときのパッチの変更。深さは残す（つなぎ直したときに元の揺れ幅へ戻れる）
+function modUnassignChanges() {
+  return { 'mod1.src': 'none', 'mod1.dst': 'none' };
 }
 
 // モノフォニックの後着優先ノートスタック。
@@ -83,6 +111,29 @@ function noteStackPush(stack, note) {
 
 function noteStackRemove(stack, note) {
   return stack.filter((n) => n !== note);
+}
+
+// 同じ音を、複数の入力（鍵盤と、試聴フレーズ・くり返し再生）が同時に押さえることがある。
+// 離す合図は入力ごとに来るので、押さえている数を数え、最後の1つが離したときだけ音を止める
+// （数えないと、くり返し再生のフレーズが音を離した瞬間に、鍵盤で押さえている同じ音まで止まる）。
+// holds は { ノート番号: 押さえている数 }。どちらの関数も holds を書き換えず、新しいものを返す
+function noteHoldPress(holds, note) {
+  const next = Object.assign({}, holds);
+  next[note] = (next[note] || 0) + 1;
+  return next;
+}
+
+// 戻り値: { holds, released: 音を止めてよいか（最後の1つが離した） }。
+// 押さえていない音を離した場合も、止める合図として扱う（数は負にしない）
+function noteHoldRelease(holds, note) {
+  const next = Object.assign({}, holds);
+  const n = (next[note] || 0) - 1;
+  if (n > 0) {
+    next[note] = n;
+    return { holds: next, released: false };
+  }
+  delete next[note];
+  return { holds: next, released: true };
 }
 
 // MIDIノート番号 → 周波数（A4=69=440Hz）

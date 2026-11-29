@@ -5,46 +5,63 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="theme-color" content="#12141A">
+  <meta name="theme-color" content="#0F1319">
   <title>シンセマスター — 信号の流れが見えるブラウザシンセ</title>
   <meta name="description" content="OSC→フィルター→アンプの信号フロー図そのものがUIのブラウザシンセ。波形・スペクトル・モジュレーションが音と同期して見え、ソフトシンセのパラメーターの繋がりを体感して学べます。">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="stylesheet" href="styles.css">
+  <script>
+    // 保存済みの明るさを、最初の描画より前に反映する。
+    // app.js の読み込みを待つと、明るい画面を選んでいても一瞬だけ暗い画面が出てしまう。
+    // 決まりは app.js の冒頭（設定の読み込み）と applyThemeForView に合わせている。どちらかを変えたら、こちらも直す:
+    //   保存データは v が 1 のものだけ使う / 使う=theme / 鍛える=themeTrain（既定はどちらも dark）
+    (function () {
+      try {
+        var s = JSON.parse(localStorage.getItem('synth-anatomy-settings-v1') || '{}');
+        if (!s || s.v !== 1) s = {};
+        var train = s.view === 'make';
+        var theme = train ? s.themeTrain : s.theme;
+        if (theme !== 'light' && theme !== 'dark') theme = 'dark';
+        document.documentElement.dataset.theme = theme;
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <div class="app">
     <header class="bar">
       <div class="bar-left">
-        <div class="brand">シンセマスター</div>
+        <h1 class="brand">シンセマスター</h1>
         <span class="view-tabs nav-tabs" id="viewTabs">
-          <button id="viewPlay" type="button">さわる</button>
-          <button id="viewMake" type="button">つくる<span class="tab-sub" id="progressMake"></span></button>
+          <button id="viewPlay" type="button">使う</button>
+          <button id="viewMake" type="button">鍛える<span class="tab-sub" id="progressMake"></span></button>
         </span>
       </div>
       <div class="bar-right">
         <span class="view-tabs" id="modeTabs">
-          <button id="modeSimple" type="button">かんたん表示</button>
-          <button id="modeFull" type="button">くわしい表示</button>
+          <button id="modeSimple" type="button">簡単表示</button>
+          <button id="modeFull" type="button">詳しい表示</button>
         </span>
-        <select id="presetSelect" title="保存した音を呼び出す"></select>
+        <select id="presetSelect" aria-label="保存した音を呼び出す"></select>
         <button class="text-btn" id="presetSave" type="button">音を保存</button>
         <button class="text-btn" id="presetInit" type="button">最初に戻す</button>
-        <button class="icon-btn" id="themeBtn" type="button" title="明るさ切替">◐</button>
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="明るさ切替">◐</button>
       </div>
     </header>
 
-    <div id="modeDesc"></div>
-
     <main id="main">
-      <svg id="overlay" aria-hidden="true"></svg>
+      <!-- 鍛えるの最初の画面（道のり）。クエストに挑戦していない間だけ表示し、シンセ本体は隠す -->
+      <section id="trainHome" hidden></section>
 
-      <div id="introBanner" hidden>
-        <span id="introText">はじめての方へ: まずは「つくる」で、お手本の音を聴いて自分なりに再現してみるのがおすすめです。</span>
-        <button class="text-btn" id="introGo" type="button">つくるを開く</button>
-        <button class="text-btn" id="introClose" type="button">閉じる</button>
-      </div>
+      <!-- クエスト挑戦中の「いまやること」。スクロールしても画面の上に残る -->
+      <div id="questCoach" hidden></div>
+
+      <!-- 信号ラックとモジュレーターラック。配線の線（#overlay）はこの枠を基準に描くので、
+           上にある案内やクエストの表示の高さが変わっても線がずれない -->
+      <div id="rackArea">
+      <svg id="overlay" aria-hidden="true"></svg>
 
       <div class="rack" id="signalRack">
         <section class="block" id="block-oscA">
@@ -67,7 +84,7 @@
         <div class="pipe"><div class="flow"></div></div>
         <section class="block" id="block-amp">
           <h3 class="block-title">AMP <span class="tip">音量の時間変化</span></h3>
-          <div class="controls"><div class="param" style="width:auto"><div class="p-label">ENV1が音量を制御（固定配線）</div></div></div>
+          <div class="controls"><div class="param" style="width:auto"><div class="p-label">ENV1が音量を動かす（固定）</div></div></div>
           <div class="scopes">
             <div class="scope"><div class="scope-label">AMP出口: 波形</div><canvas id="scope-amp-wave"></canvas></div>
           </div>
@@ -77,7 +94,7 @@
           <h3 class="block-title">OUT <span class="tip">出口</span></h3>
           <div class="controls" id="controls-master"></div>
           <div class="scopes">
-            <div class="scope"><div class="scope-label">レベル</div><canvas id="scope-out-meter"></canvas></div>
+            <div class="scope"><div class="scope-label">出力メーター</div><canvas id="scope-out-meter"></canvas></div>
           </div>
         </section>
       </div>
@@ -85,11 +102,11 @@
       <div class="rack" id="modRack">
         <section class="block" id="block-ampEnv">
           <div>
-            <h3 class="block-title">ENV1 → AMP <span class="tip">固定配線</span></h3>
+            <h3 class="block-title">ENV1 → AMP <span class="tip">いつもAMPにつながっている</span></h3>
             <div class="controls" id="controls-ampEnv"></div>
           </div>
           <div class="env-canvas-wrap">
-            <div class="scope-label"><span>エンベロープの形と現在位置</span></div>
+            <div class="scope-label"><span>エンベロープ</span></div>
             <canvas id="env-curve"></canvas>
           </div>
         </section>
@@ -101,19 +118,13 @@
           <div class="mod-assign">
             <button class="assign-btn" id="assignBtn" type="button">LFO1をノブにつなぐ</button>
             <div class="assigned" id="assignedList"></div>
-            <div style="font-size:10.5px; color: var(--text-faint); line-height:1.5;">
-              つないだノブは外周のリングが揺れの範囲を示し、点が実際の位置を動きます（Serum/Vitalのモッドリングと同じ表示）
-            </div>
           </div>
         </section>
       </div>
-
-      <section id="lessonPanel" class="block" hidden>
-        <div id="lessonBody"></div>
-      </section>
+      </div>
 
       <div id="readout">
-        <span class="ro-badge">今なにが起きた？</span>
+        <span class="ro-badge">今何が起きた？</span>
         <div class="ro-body">
           <div class="ro-action" id="roAction">鍵盤を弾いてみよう</div>
           <div class="ro-detail" id="roDetail">音が出たらノブを回すと、ここに「何をしたか・音がどうなるか・どこを見るか」が表示されます。PCキーボード（A W S E D…）でも演奏できます。</div>
@@ -123,14 +134,13 @@
 
       <div id="kbWrap">
         <svg id="kb"></svg>
-        <div class="kb-hint">クリック/タッチで演奏 ・ PCキー: A W S E D F T G Y H U J K … ・ Z/X でオクターブ移動 ・ ドラッグで音を滑らせられます</div>
+        <div class="kb-hint">PCキー: A W S E D F T G Y H U J K ・ Z / X でオクターブ</div>
       </div>
     </main>
 
     <footer>
-      <span class="lg-audio">━▶ 音声の流れ</span>
-      <span class="lg-mod">〜▶ モジュレーション（揺れ）</span>
-      <span>ノブ: 縦ドラッグで変更 / Shift+ドラッグで微調整 / ホイール / ダブルクリックで初期値</span>
+      <span class="lg-audio">音声の流れ</span>
+      <span class="lg-mod">揺れ</span>
     </footer>
   </div>
 
@@ -142,6 +152,8 @@
   <script src="describe-engine.js"></script>
   <script src="recipe-engine.js"></script>
   <script src="content-recipes.js"></script>
+  <script src="quest-engine.js"></script>
+  <script src="content-quests.js"></script>
   <script src="synth-engine.js"></script>
   <script src="viz.js"></script>
   <script src="app.js"></script>

@@ -7,6 +7,7 @@
 //   action  何をしたか   「カットオフを 8.2kHz → 3.1kHz に下げました」
 //   effect  音はどうなる 「高い倍音が削られて音がこもります」
 //   watch   どこを見るか 「FILTER出口のスペクトルの右側が沈むのに注目」
+//   caveat  いまの設定では、そのつまみを動かしても音がほとんど変わらないときの理由（効くときは null）
 
 // パッチ内に指定の変調配線があるか（文脈分岐用）
 function describeHasRoute(patch, src, dst) {
@@ -32,7 +33,7 @@ var DESCRIBE = {
   },
   'oscA.wtPos': () => ({
     effect: 'サイン→三角→ノコギリ→矩形の間を連続移動。「削る」のではなく波形自体が変わるのがウェーブテーブルの本質です',
-    watch: 'OSC出口の波形の形がなめらかに変わるのに注目',
+    watch: 'OSC出口の波形の形が滑らかに変わるのに注目',
   }),
   'oscA.octave': (prev, next) => ({
     effect: next > prev ? '音がオクターブ単位で高くなります' : '音がオクターブ単位で低くなります。-1〜-2はベースの定番',
@@ -42,11 +43,13 @@ var DESCRIBE = {
     effect: '音の高さが半音単位で移動します。演奏するキーに合わせる調整にも使います',
     watch: 'スペクトル全体が横に移動するのに注目',
   }),
+  // このシンセはオシレーターが1基なので、ファインをずらしても「うなり」や厚みは生まれない
+  // （2つの音を同時に鳴らして初めて起きる）。ここで起きるのは、高さがわずかに変わることだけ
   'oscA.fine': (prev, next) => ({
     effect: Math.abs(next) > 30
-      ? '大きなデチューンはピッチのズレとして聴こえ始めます'
-      : 'わずかなピッチのズレ。複数オシレーターで互いにズラすと「うねり」と厚みが生まれます',
-    watch: '波形がゆっくり流れるように動くのに注目（位相のズレ）',
+      ? '音の高さが、半音の3分の1以上ずれました。ほかの楽器と合わせると、音痴に聴こえ始める幅です'
+      : '音の高さが、ごくわずかに変わります（100セントで半音1つぶん）。ほかの楽器と高さをぴったり合わせる微調整に使います',
+    watch: 'OSC出口の波形の、山と山の間隔がわずかに変わるのに注目',
   }),
   'oscA.level': (prev, next) => ({
     effect: next > prev ? 'オシレーターの音量が上がります' : 'オシレーターの音量が下がります',
@@ -64,6 +67,27 @@ var DESCRIBE = {
   'filter.cutoff': (prev, next, patch) => {
     const wah = describeHasRoute(patch, 'lfo1', 'filter.cutoff')
       ? 'LFOがカットオフを揺らしているので、ワウの揺れの中心も一緒に動きます。' : '';
+    // 削られる側はフィルターの種類で変わる（ローパス=上、ハイパス=下、バンドパス=上下の両方）。
+    // ローパスの説明のままだと、ハイパスで鳴っている音と説明が逆になる
+    if (patch['filter.type'] === 'hp12') {
+      return next > prev
+        ? {
+          effect: '低い成分が下から削られて、音が軽く薄くなります。上げきると、音がほとんど消えます。' + wah,
+          watch: 'FILTER出口のスペクトルの左側（低域）が沈むのに注目',
+        }
+        : {
+          effect: '削られていた低い成分が戻り、音に土台が戻ります。' + wah,
+          watch: 'FILTER出口のスペクトルの左側が立ち上がるのに注目',
+        };
+    }
+    if (patch['filter.type'] === 'bp12') {
+      return {
+        effect: (next > prev
+          ? '残す場所が高いほうへ移り、細く鼻にかかった音になります。'
+          : '残す場所が低いほうへ移り、細くこもった音になります。') + wah,
+        watch: 'FILTER出口のスペクトルの山が左右に動くのに注目',
+      };
+    }
     if (next < prev) {
       return {
         effect: '高い倍音が削られて、音がこもって丸くなります。' + wah,
@@ -76,6 +100,12 @@ var DESCRIBE = {
     };
   },
   'filter.reso': (prev, next, patch) => {
+    // バンドパスのレゾナンスは「持ち上げる」のではなく、残す帯の幅を決める
+    if (patch['filter.type'] === 'bp12') {
+      return next > prev
+        ? { effect: '残す帯が細くなり、カットオフの高さだけが鳴る、細く鋭い音になります', watch: 'FILTER出口のスペクトルの山が細くなるのに注目' }
+        : { effect: '残す帯が広がり、元の音に近い鳴りへ戻ります', watch: 'FILTER出口のスペクトルの山が広がるのに注目' };
+    }
     if (next > prev) {
       const low = patch['filter.cutoff'] < 800
         ? 'カットオフが低いので「ミョン」というクセ・うなりがはっきり出ます。' : '';
@@ -124,28 +154,103 @@ var DESCRIBE = {
     watch: '線の脈動テンポが音の揺れと一致しているのに注目',
   }),
 
+  // 言葉は、画面のボタン「LFO1をノブにつなぐ」に合わせて「つなぐ」で統一する（割当・配線・変調先とは書かない）
   'mod1.src': (prev, next) => (next === 'none'
-    ? { effect: '変調元を外しました。配線が消え、揺れが止まります', watch: 'モジュレーション線が消えるのを確認' }
-    : { effect: '変調元を接続しました。深さを上げると効果が現れます', watch: '変調元から伸びるモジュレーション線に注目' }),
+    ? { effect: 'LFO1 のつなぎを外しました。揺れが止まります', watch: '揺れを運ぶ線（〜▶）が消えるのを確認' }
+    : { effect: 'LFO1 をつなぎました。「深さ」を上げると、揺れが現れます', watch: 'LFO1 から伸びる線（〜▶）に注目' }),
   'mod1.dst': (prev, next) => {
     const dest = MOD_DESTS.find((d) => d.id === next);
     return (next === 'none' || !dest)
-      ? { effect: '変調先を外しました', watch: 'モジュレーション線が消えるのを確認' }
-      : { effect: dest.name + 'が自動で揺れるようになります。手で回す代わりにLFOが回してくれるイメージ', watch: '割当先ノブの外周リング（モッドリング）に注目' };
+      ? { effect: 'LFO1 のつなぎを外しました。揺れが止まります', watch: '揺れを運ぶ線（〜▶）が消えるのを確認' }
+      : { effect: dest.name + 'が自動で揺れるようになります。手で回す代わりにLFOが回してくれるイメージ', watch: 'つないだノブの外周のリング（揺れの範囲）に注目' };
   },
-  'mod1.amt': (prev, next) => ({
-    effect: (Math.abs(next) > Math.abs(prev) ? '揺れ幅が大きくなります。' : '揺れ幅が小さくなります。')
-      + (next < 0 ? 'マイナスなので逆方向に揺れます' : ''),
-    watch: '割当先ノブのモッドリングの振れ幅が変わるのに注目',
-  }),
+  'mod1.amt': (prev, next) => (next === 0
+    // 深さ0%は、つないでいないのと同じ（エンジンも配線なしとして扱う）。「小さくなる」ではなく「止まる」と伝える
+    ? { effect: '深さが0%になり、揺れが止まります。つないだままでも、深さが0%なら音は揺れません', watch: 'つないだノブの外周のリングが消えるのを確認' }
+    : {
+      effect: (Math.abs(next) > Math.abs(prev) ? '揺れ幅が大きくなります。' : '揺れ幅が小さくなります。')
+        + (next < 0 ? 'マイナスなので逆方向に揺れます' : ''),
+      watch: 'つないだノブの外周のリングの幅が変わるのに注目',
+    }),
 
   'master.gain': (prev, next) => ({
     effect: next > prev ? '全体の音量が上がります。耳に優しい音量で' : '全体の音量が下がります',
-    watch: '出口のレベルメーターに注目',
+    watch: 'OUTの出力メーターに注目',
   }),
 };
 
-// 変更1件の説明文3要素を生成する（説明パネルの駆動源）
+// つなぎ先の呼び名。画面でクリックするノブの名前を先に出し、揺れるものの名前が違うときは添える
+// （ピッチ専用のノブは無く「ファイン」をクリックしてつなぐので、「ピッチ」だけでは画面のどれか分からない）
+function describeDestName(destId) {
+  const dest = MOD_DESTS.find((d) => d.id === destId);
+  if (!dest) return String(destId);
+  const knob = paramById(dest.knob);
+  return knob && knob.name !== dest.name ? `${knob.name}（${dest.name}）` : dest.name;
+}
+
+// LFO1がWT位置を実際に揺らしているか（つながっていて、深さが0でない）
+function describeWtMoving(patch) {
+  return patch['mod1.src'] === 'lfo1' && patch['mod1.dst'] === 'oscA.wtPos' && !!patch['mod1.amt'];
+}
+
+// 倍音がほとんど無い素材か（サイン、またはウェーブテーブルの先頭＝サインの近く）。
+// WT位置が先頭でも、LFOが位置を揺らしていれば、揺れた先で倍音が出るので当てはまらない
+function describeNoHarmonics(patch) {
+  if (patch['oscA.wave'] === 'sine') return true;
+  return patch['oscA.wave'] === 'wt.basic' && patch['oscA.wtPos'] < 0.1 && !describeWtMoving(patch);
+}
+
+// 倍音の無い音にフィルターをかけても、音色（倍音のバランス）は変わらない。変わるのは音量で、
+// ローパスなら音の高さより下まで下げたとき、ハイパスなら音の高さより上まで上げたときに、音そのものが小さくなる
+var DESCRIBE_NO_HARMONICS = '今の波形は倍音がほとんど無いので、フィルターを動かしても音色はあまり変わらず、変わるのは主に音量です。ノコギリや矩形にすると違いがはっきりします';
+var DESCRIBE_LFO_UNWIRED = 'LFO1 がどのノブにもつながっていないので、音は変わりません。「LFO1をノブにつなぐ」でつなぐと効きます';
+var DESCRIBE_LFO_WT_OFF = 'LFO1 は WT位置につながっていますが、波形が「WTベーシック」ではないので、音は揺れません。波形を「WTベーシック」にすると効きます';
+
+// いまの設定では、そのつまみを動かしても音がほとんど変わらないとき、その理由を返す（効くときは null）。
+// 「回したのに何も変わらない」は初心者がいちばん迷う場面なので、黙って流さず理由を伝える。
+// patch は変更後のパッチ。
+// 境目（サステイン99%以上・カットオフ8kHz超・WT位置10%未満）は、test/quests-content.test.mjs の
+// 「聴こえる状態か」の点検（70%超・6kHz超・15%未満）と、わざと変えてある。ここは「変わりません」と言い切るので、
+// 確実にそう言えるときだけ出す。点検は、教える手順がはっきり聴こえるかを見るので、怪しい範囲も問題にする
+// （docs/design.md「この音源で本当に起きること」の表）。そろえようとして片方を動かさないこと
+function describeCaveat(id, patch) {
+  switch (id) {
+    case 'ampEnv.decay':
+      // 「変わらない」と言えるのは100%のときだけ（95%でも、下がり方は少し変わる）
+      return patch['ampEnv.sustain'] >= 0.99
+        ? '今はサステインが100%なので、ディケイを変えても音は変わりません（下がっていく先が無いため）。サステインを下げると効きます'
+        : null;
+    case 'filter.cutoff':
+    case 'filter.type':
+      return describeNoHarmonics(patch) ? DESCRIBE_NO_HARMONICS : null;
+    case 'filter.reso':
+      if (describeNoHarmonics(patch)) return DESCRIBE_NO_HARMONICS;
+      return patch['filter.type'] === 'lp12' && patch['filter.cutoff'] > 8000
+        ? 'カットオフが高い位置にあるので、レゾナンスの変化はほとんど聴こえません。カットオフを下げてから試すと、クセがはっきりします'
+        : null;
+    case 'oscA.wtPos':
+      return patch['oscA.wave'] !== 'wt.basic'
+        ? '今の波形は「WTベーシック」ではないので、WT位置を回しても音は変わりません。波形を「WTベーシック」にすると効きます'
+        : null;
+    case 'lfo1.shape':
+    case 'lfo1.rateHz': {
+      const wired = patch['mod1.src'] === 'lfo1' && !!patch['mod1.dst'] && patch['mod1.dst'] !== 'none';
+      if (!wired) return DESCRIBE_LFO_UNWIRED;
+      if (!patch['mod1.amt']) return 'LFO1 はつながっていますが、深さが0%なので音は揺れません。「深さ」を上げると効きます';
+      // WT位置への揺れは、波形がWTベーシックのときだけ音に効く（synth-engine.js の audioDriveTick と同じ条件）
+      return patch['mod1.dst'] === 'oscA.wtPos' && patch['oscA.wave'] !== 'wt.basic' ? DESCRIBE_LFO_WT_OFF : null;
+    }
+    case 'mod1.amt': {
+      const wired = patch['mod1.src'] === 'lfo1' && !!patch['mod1.dst'] && patch['mod1.dst'] !== 'none';
+      if (!wired) return DESCRIBE_LFO_UNWIRED;
+      return patch['mod1.dst'] === 'oscA.wtPos' && patch['oscA.wave'] !== 'wt.basic' ? DESCRIBE_LFO_WT_OFF : null;
+    }
+    default:
+      return null;
+  }
+}
+
+// 変更1件の説明文を生成する（説明パネルの駆動源）
 function describeChange(id, prev, next, patch) {
   const p = paramById(id);
   if (!p) return null;
@@ -158,5 +263,15 @@ function describeChange(id, prev, next, patch) {
   }
   const fn = DESCRIBE[id];
   const detail = fn ? fn(prev, next, patch) : { effect: p.short, watch: '音の変化を聴き比べてみよう' };
-  return { action, effect: detail.effect, watch: detail.watch };
+  return { action, effect: detail.effect, watch: detail.watch, caveat: describeCaveat(id, patch) };
+}
+
+// 読み上げ用に、文をつなぐ。空の部分は飛ばし、文末の「。」が二重にならないようにする
+// （説明文は「。」で終わるものと終わらないものが混ざっていて、そのままつなぐと「。。」と読まれる）
+function joinSentences(...parts) {
+  return parts
+    .map((p) => (p === null || p === undefined ? '' : String(p).trim().replace(/。+$/, '')))
+    .filter(Boolean)
+    .map((p) => (/[！？!?]$/.test(p) ? p : p + '。'))
+    .join('');
 }

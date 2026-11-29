@@ -6,10 +6,13 @@ import assert from 'node:assert/strict';
 // レシピコンテンツとエンジン定義の整合性を機械検証する。
 // 「コンテンツの数値の矛盾はテストが検出する」のがこのプロジェクトの運用方針
 const ctx = createContext({});
-for (const file of ['../content-params.js', '../recipe-engine.js', '../content-recipes.js']) {
+for (const file of ['../content-params.js', '../wavetables.js', '../recipe-engine.js', '../content-recipes.js']) {
   runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
 }
-const { PARAMS, RECIPES, paramById, defaultPatch, recipeTargetBlocks, recipeJudgeAll, recipeBlockCloseness } = ctx;
+const {
+  PARAMS, RECIPES, paramById, defaultPatch, recipeTargetBlocks, recipeJudgeAll, recipeBlockCloseness, recipeFullTarget,
+  recipeParamDistance,
+} = ctx;
 
 function plain(x) {
   return JSON.parse(JSON.stringify(x));
@@ -119,6 +122,56 @@ test('レシピのaudition.notesは有効なMIDIノート番号', () => {
   }
 });
 
-test('レシピは純粋データ（JSON往復で恒等）', () => {
-  assert.deepEqual(plain(RECIPES), plain(JSON.parse(JSON.stringify(plain(RECIPES)))));
+test('レシピは純粋データ（関数や undefined を含まない）', () => {
+  // JSON に通した結果どうしを比べるだけでは、関数や undefined が混ざっていても通ってしまうので、中までたどる
+  const check = (value, path) => {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return;
+    if (typeof value === 'number') { assert.ok(Number.isFinite(value), `${path}: 数が有限でない`); return; }
+    assert.equal(typeof value, 'object', `${path}: ${typeof value} はデータに入れられない`);
+    if (Array.isArray(value)) { value.forEach((v, i) => check(v, `${path}[${i}]`)); return; }
+    assert.equal(Object.getPrototypeOf(Object.getPrototypeOf(value)), null, `${path}: プレーンなオブジェクトではない`);
+    for (const [k, v] of Object.entries(value)) check(v, `${path}.${k}`);
+  };
+  check(RECIPES, 'RECIPES');
+});
+
+// ---- お手本の全体との突き合わせ（画面の答え合わせはこちらを使う） ----
+
+test('お手本の全体と突き合わせても、解いた状態はズレなし・開始状態はズレあり', () => {
+  for (const r of RECIPES) {
+    const full = recipeFullTarget(r);
+    const start = Object.assign(defaultPatch(), r.init);
+    const solved = Object.assign({}, start, r.target);
+    assert.deepEqual(plain(recipeJudgeAll(solved, full, r.tol)), [], `${r.id}: 解いた状態が合格しない`);
+    assert.ok(plain(recipeJudgeAll(start, full, r.tol)).length > 0, `${r.id}: 開始状態が合格してしまう`);
+  }
+});
+
+test('課題のどのつまみも答え合わせに効いている（1つだけ開始時の値に戻すと、ズレになる）', () => {
+  // 「音に出ない違い」の言い換えが、課題で動かすつまみの違いまで飲み込んでいないことを確かめる
+  for (const r of RECIPES) {
+    const full = recipeFullTarget(r);
+    const start = Object.assign(defaultPatch(), r.init);
+    const solved = Object.assign({}, start, r.target);
+    for (const id of Object.keys(r.target)) {
+      // 開始時の値が、もともと目標の許容幅の内側にあるつまみ（仕上げの微調整）は、戻しても合格のままでよい
+      const tol = r.tol === undefined ? 0.06 : r.tol;
+      if (recipeParamDistance(id, start[id], r.target[id]) <= tol) continue;
+      // LFOのサインと三角は、耳で聴き分けにくいので同じ音として扱うと決めている（recipe-engine.js の決まり5）
+      const smooth = (v) => v === 'sine' || v === 'tri';
+      if (id === 'lfo1.shape' && smooth(start[id]) && smooth(r.target[id])) continue;
+      const oneBack = Object.assign({}, solved, { [id]: start[id] });
+      assert.ok(plain(recipeJudgeAll(oneBack, full, r.tol)).length > 0, `${r.id}: ${id} を戻しても合格してしまう`);
+    }
+  }
+});
+
+test('お手本の音は、音が出て聴き分けられる状態になっている', () => {
+  // お手本そのものが無音・ほぼ無音では、再現のしようがない
+  for (const r of RECIPES) {
+    const full = recipeFullTarget(r);
+    assert.ok(full['oscA.level'] >= 0.3, `${r.id}: お手本のOSCのレベルが小さすぎる`);
+    if (full['filter.type'] === 'hp12') assert.ok(full['filter.cutoff'] <= 5000, `${r.id}: ハイパスのカットオフが高すぎて音がほぼ消える`);
+    if (full['filter.type'] === 'bp12') assert.ok(full['filter.cutoff'] >= 150 && full['filter.cutoff'] <= 6000, `${r.id}: バンドパスのカットオフが端すぎる`);
+  }
 });

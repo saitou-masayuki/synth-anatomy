@@ -8,7 +8,10 @@ const ctx = createContext({});
 for (const file of ['../content-params.js', '../mod-engine.js']) {
   runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
 }
-const { lfoValue, envValue, resolveModRoutes, modContribution, noteStackPush, noteStackRemove, midiToFreq, defaultPatch } = ctx;
+const {
+  lfoValue, envValue, resolveModRoutes, modContribution, modAssignChanges, modUnassignChanges, modWiredDest,
+  noteStackPush, noteStackRemove, noteHoldPress, noteHoldRelease, midiToFreq, defaultPatch,
+} = ctx;
 
 function plain(x) {
   return JSON.parse(JSON.stringify(x));
@@ -158,6 +161,75 @@ test('ノートスタック: 同じノートの重複は1つにまとまる', ()
   stack = noteStackPush(stack, 60);
   stack = noteStackPush(stack, 60);
   assert.equal(stack.length, 1);
+});
+
+// ---- 同じ音を、鍵盤と試聴フレーズ（くり返し再生）が同時に押さえているとき ----
+
+test('押さえている数: 同じ音を2つの入力が押さえたら、片方が離しても音は止めない', () => {
+  let holds = {};
+  holds = plain(noteHoldPress(holds, 64));      // 鍵盤が押さえた
+  holds = plain(noteHoldPress(holds, 64));      // くり返しのフレーズも同じ音を鳴らした
+  const first = plain(noteHoldRelease(holds, 64)); // フレーズが離した
+  assert.equal(first.released, false, '鍵盤がまだ押さえているのに止めてしまう');
+  const second = plain(noteHoldRelease(first.holds, 64)); // 鍵盤も離した
+  assert.equal(second.released, true);
+  assert.deepEqual(second.holds, {});
+});
+
+test('押さえている数: 音ごとに別々に数える', () => {
+  let holds = plain(noteHoldPress({}, 60));
+  holds = plain(noteHoldPress(holds, 64));
+  const r = plain(noteHoldRelease(holds, 60));
+  assert.equal(r.released, true);
+  assert.deepEqual(r.holds, { 64: 1 });
+});
+
+test('押さえている数: 押さえていない音を離しても、止める合図として扱う（数は負にならない）', () => {
+  const r = plain(noteHoldRelease({}, 72));
+  assert.equal(r.released, true);
+  assert.deepEqual(r.holds, {});
+});
+
+// ---- 配線の操作（「LFO1をノブにつなぐ」ボタンと、クエストの手本が同じ決まりを使う） ----
+
+test('配線する: 変調元をLFO1にし、深さが0なら音が揺れる深さ（0.5）を入れる', () => {
+  const patch = Object.assign(plain(defaultPatch()), { 'mod1.amt': 0 });
+  assert.deepEqual(plain(modAssignChanges(patch, 'filter.cutoff')),
+    { 'mod1.src': 'lfo1', 'mod1.dst': 'filter.cutoff', 'mod1.amt': 0.5 });
+});
+
+test('配線する: すでに付いている深さは、マイナスでも変えない', () => {
+  const patch = Object.assign(plain(defaultPatch()), { 'mod1.amt': -0.4 });
+  assert.deepEqual(plain(modAssignChanges(patch, 'oscA.pitch')),
+    { 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.pitch', 'mod1.amt': -0.4 });
+});
+
+test('配線した結果は、実際に音へ効くルートとして解決される', () => {
+  const patch = Object.assign(plain(defaultPatch()), modAssignChanges(defaultPatch(), 'oscA.level'));
+  const routes = plain(resolveModRoutes(patch));
+  assert.equal(routes.length, 1);
+  assert.equal(routes[0].dst, 'oscA.level');
+  assert.equal(routes[0].amt, 0.5);
+});
+
+test('配線を外す: 変調元と行き先をどちらも外す（深さはそのまま残す）', () => {
+  assert.deepEqual(plain(modUnassignChanges()), { 'mod1.src': 'none', 'mod1.dst': 'none' });
+});
+
+// ---- つないであるか（深さ0%で揺れていなくても、つなぎ先は残っている） ----
+
+test('つなぎ先: LFO1をつないでいれば、深さが0%でも、そのつなぎ先を返す', () => {
+  const patch = Object.assign(plain(defaultPatch()), { 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.pitch', 'mod1.amt': 0 });
+  assert.equal(modWiredDest(patch), 'oscA.pitch');
+  // 音に効くルートとしては数えない（深さ0%は揺れない）
+  assert.equal(resolveModRoutes(patch).length, 0);
+});
+
+test('つなぎ先: つないでいない・外した・知らない行き先のときは null', () => {
+  assert.equal(modWiredDest(plain(defaultPatch())), null);
+  assert.equal(modWiredDest(Object.assign(plain(defaultPatch()), { 'mod1.src': 'none', 'mod1.dst': 'oscA.pitch', 'mod1.amt': 0.5 })), null);
+  assert.equal(modWiredDest(Object.assign(plain(defaultPatch()), { 'mod1.src': 'lfo1', 'mod1.dst': 'none', 'mod1.amt': 0.5 })), null);
+  assert.equal(modWiredDest(Object.assign(plain(defaultPatch()), { 'mod1.src': 'lfo1', 'mod1.dst': 'nope', 'mod1.amt': 0.5 })), null);
 });
 
 // ---- 音程変換 ----

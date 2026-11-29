@@ -38,7 +38,7 @@ var Viz = (() => {
 
   // CSS変数はテーマが変わらない限り不変。getComputedStyleはスタイル再計算を強制するため、
   // 毎フレーム呼ぶとモバイルでフレーム落ち・発熱の要因になる。キャッシュして参照し、
-  // テーマ切替時（app.jsのapplyTheme）だけ invalidateThemeCache() で捨てる
+  // テーマ切替時（app.jsのapplyThemeForView）だけ invalidateThemeCache() で捨てる
   let cssVarCache = {};
   function cssVar(name) {
     let v = cssVarCache[name];
@@ -277,7 +277,12 @@ var Viz = (() => {
     overlay.svg = svg;
     while (svg.firstChild) svg.removeChild(svg.firstChild);
     overlay.env = null; overlay.mod = null; overlay.particle = null; overlay.modPoints = null;
-    const mainRect = document.getElementById('main').getBoundingClientRect();
+    // 座標の基準はラックのまとまり（#rackArea）。#main を基準にすると、ラックより上にある案内や
+    // クエストの表示の高さが変わるたびに線がずれる
+    const mainRect = document.getElementById('rackArea').getBoundingClientRect();
+    // 鍛えるの道のり画面ではラックごと隠している。大きさ0のまま線を引くと全部が原点に重なるので、
+    // 何も描かずに戻る（表示に戻るとき refreshLayout() が描き直す）
+    if (!mainRect.width || !mainRect.height) return;
     svg.setAttribute('width', mainRect.width);
     svg.setAttribute('height', mainRect.height);
     svg.setAttribute('viewBox', `0 0 ${mainRect.width} ${mainRect.height}`);
@@ -314,7 +319,9 @@ var Viz = (() => {
         const d = bezierPath(p0, c1, c2, p1);
         const glow = mk('path', { d, class: 'mod-line-glow', 'stroke-width': 7, opacity: 0.2 });
         const core = mk('path', { d, class: 'mod-line-core', 'stroke-width': 1.8, opacity: 0.7 });
-        const particle = mk('circle', { r: 3, class: 'particle' });
+        // 音声の準備ができるまで（最初の操作の前）は位置が決まらない。原点（ラックの左上）に
+        // 点だけが出てしまうので、最初に位置を決めるまで隠しておく
+        const particle = mk('circle', { r: 3, class: 'particle', visibility: 'hidden' });
         svg.appendChild(glow);
         svg.appendChild(core);
         svg.appendChild(particle);
@@ -354,6 +361,7 @@ var Viz = (() => {
         const p = overlay.modPoints[idx];
         overlay.particle.setAttribute('cx', p.x);
         overlay.particle.setAttribute('cy', p.y);
+        overlay.particle.setAttribute('visibility', 'visible');
       }
     }
   }
@@ -420,7 +428,9 @@ var Viz = (() => {
   const SCOPE_MAP = {
     oscA: ['scope-osc-wave', 'scope-osc-spec'],
     filter: ['scope-filter-wave', 'scope-filter-spec'],
-    ampEnv: ['scope-amp-wave'],
+    // ENV1 のノブは、AMP出口の波形と、ENV1 のグラフ（エンベロープの形）の両方に現れる。
+    // クエストの説明は「グラフ」を見るよう書いているので、グラフも光らせる
+    ampEnv: ['scope-amp-wave', 'env-curve'],
     master: ['scope-out-meter'],
   };
 
@@ -484,6 +494,13 @@ var Viz = (() => {
     if (document.hidden) stop(); else start();
   });
 
+  // ラックが隠れている間はキャンバスの大きさが0で、resizeCanvas() は何もせずに戻る。
+  // ラックを表示に戻した直後に呼んで、キャンバスの解像度と配線の線をまとめて合わせ直す
+  function refreshLayout() {
+    for (const name of Object.keys(canvases)) resizeCanvas(name);
+    updateGeometry();
+  }
+
   function init() {
     setupCanvas('osc-wave', 'scope-osc-wave');
     setupCanvas('osc-spec', 'scope-osc-spec');
@@ -493,16 +510,14 @@ var Viz = (() => {
     setupCanvas('meter', 'scope-out-meter');
     setupCanvas('env', 'env-curve');
     updateGeometry();
-    window.addEventListener('resize', () => {
-      for (const name of Object.keys(canvases)) resizeCanvas(name);
-      updateGeometry();
-    });
+    window.addEventListener('resize', refreshLayout);
     start();
   }
 
   return {
     init,
     updateGeometry,
+    refreshLayout,
     snapshotGhosts,
     releaseGhosts,
     captureTargetGhosts,

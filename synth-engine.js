@@ -18,6 +18,7 @@ var SynthEngine = (() => {
   let driveTimer = null;   // S&H・wtPos変調の音側駆動タイマー（rAF停止中も動く）
   let patch = defaultPatch();
   let noteStack = [];
+  let noteHolds = {};      // ノート → 押さえている入力の数（鍵盤と試聴フレーズが同じ音を押さえることがある）
   let currentNote = null;
   let noteOnAt = null;     // ノートオン時刻（リトリガー時は連続性のため過去に補正される）
   let noteOffAt = null;    // ノートオフ時刻（押下中はnull）
@@ -45,6 +46,11 @@ var SynthEngine = (() => {
     const a = ctx.createAnalyser();
     a.fftSize = 2048;
     a.smoothingTimeConstant = 0.6;
+    // スペクトル表示の範囲。既定（-100〜-30dB）のままだと、基音やその近くの倍音が上限に張り付いて
+    // 同じ高さに並び、レゾナンスで持ち上がった「山」や、波形ごとの倍音の大きさの違いが見えない。
+    // 上限を0dBまで広げ、説明文の「どこを見るか」が、実際に見える形と合うようにする
+    a.minDecibels = -90;
+    a.maxDecibels = 0;
     return a;
   }
 
@@ -281,6 +287,7 @@ var SynthEngine = (() => {
 
   function noteOn(note) {
     if (!ensureAudio()) return;
+    noteHolds = noteHoldPress(noteHolds, note);
     noteStack = noteStackPush(noteStack, note);
     const t = ctx.currentTime;
     const adsr = currentAdsr();
@@ -301,6 +308,10 @@ var SynthEngine = (() => {
 
   function noteOff(note) {
     if (!ctx) return;
+    // 別の入力（鍵盤か試聴フレーズ）が同じ音をまだ押さえていれば、音は止めない
+    const hold = noteHoldRelease(noteHolds, note);
+    noteHolds = hold.holds;
+    if (!hold.released) return;
     noteStack = noteStackRemove(noteStack, note);
     if (noteStack.length > 0) {
       // 後着優先: 残っている一番新しい鍵にレガートで戻る（エンベロープは継続）

@@ -1,0 +1,511 @@
+import { readFileSync } from 'node:fs';
+import { createContext, runInContext } from 'node:vm';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+// クエストの内容（章・手順・説明）が、この音源で本当に成り立つかを機械検証する。
+// 「コンテンツの数値の矛盾はテストが検出する」のがこのプロジェクトの運用方針
+const ctx = createContext({});
+for (const file of ['../content-params.js', '../mod-engine.js', '../recipe-engine.js', '../content-recipes.js',
+  '../quest-engine.js', '../content-quests.js']) {
+  runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
+}
+const {
+  RECIPES, QUEST_CHAPTERS, QUESTS, paramById, resolveModRoutes, recipeParamDistance,
+  questWalk, questFinalPatch, questFirstUnmetStep, questStepMet, questCondMet, questPathView, questRank,
+} = ctx;
+
+function plain(x) {
+  return JSON.parse(JSON.stringify(x));
+}
+
+const KIND_ORDER = { learn: 0, guide: 1, challenge: 2 };
+const STEP_QUESTS = () => QUESTS.filter((q) => q.kind === 'learn' || q.kind === 'guide');
+const where = (q, i) => `${q.id} ステップ${i + 1}`;
+// 画面に直接のつまみが無いパラメーター（「LFO1をノブにつなぐ」ボタンで操作する）
+const ASSIGN_ONLY = ['mod1.src', 'mod1.dst'];
+// 配線の行き先 → 配線するときにクリックするノブ（画面と同じく、content-params.js の MOD_DESTS から取る）
+const DEST_KNOB = Object.fromEntries(ctx.MOD_DESTS.map((d) => [d.id, d.knob]));
+
+function paramConds(step) {
+  return step.done.filter((c) => !c.ev);
+}
+
+// ---- 基本構造 ----
+
+test('章とクエストが存在し、IDが重複しない', () => {
+  assert.ok(Array.isArray(QUEST_CHAPTERS) && QUEST_CHAPTERS.length >= 3);
+  assert.ok(Array.isArray(QUESTS) && QUESTS.length >= 15);
+  const chapterIds = QUEST_CHAPTERS.map((c) => c.id);
+  assert.equal(new Set(chapterIds).size, chapterIds.length, '章IDが重複');
+  const questIds = QUESTS.map((q) => q.id);
+  assert.equal(new Set(questIds).size, questIds.length, 'クエストIDが重複');
+  for (const c of QUEST_CHAPTERS) {
+    assert.ok(c.title && c.tag && c.tag.length <= 6, `${c.id}: 章の題名または6字以内の tag がない`);
+  }
+});
+
+test('すべてのクエストが、存在する章に属し、種類が正しい', () => {
+  const chapterIds = new Set(QUEST_CHAPTERS.map((c) => c.id));
+  for (const q of QUESTS) {
+    assert.ok(chapterIds.has(q.chapter), `${q.id}: 章 ${q.chapter} が存在しない`);
+    assert.ok(q.kind in KIND_ORDER, `${q.id}: 種類 ${q.kind} が不正`);
+  }
+  // 道のりの総数がクエスト数と一致する = 地図に載らないクエストが無い
+  assert.equal(questPathView(QUEST_CHAPTERS, QUESTS, {}).total, QUESTS.length);
+});
+
+test('どの章にも、やさしい段（実験）から再現までの階段がそろっている', () => {
+  for (const c of QUEST_CHAPTERS) {
+    const kinds = QUESTS.filter((q) => q.chapter === c.id).map((q) => q.kind);
+    assert.ok(kinds.includes('learn'), `${c.id}: 実験が無い`);
+    assert.ok(kinds.includes('challenge'), `${c.id}: 再現が無い`);
+  }
+});
+
+test('各章の中は「実験 → レシピ → 再現」の順に並び、再現は難しさの順に並ぶ', () => {
+  for (const c of QUEST_CHAPTERS) {
+    const inChapter = QUESTS.filter((q) => q.chapter === c.id);
+    for (let i = 1; i < inChapter.length; i++) {
+      assert.ok(KIND_ORDER[inChapter[i].kind] >= KIND_ORDER[inChapter[i - 1].kind],
+        `${c.id}: ${inChapter[i - 1].id} → ${inChapter[i].id} で、やさしい段が後ろに来ている`);
+    }
+    const difficulties = inChapter.filter((q) => q.kind === 'challenge')
+      .map((q) => RECIPES.find((r) => r.id === q.recipe).difficulty);
+    assert.deepEqual(difficulties, difficulties.slice().sort((a, b) => a - b), `${c.id}: 再現が難しさの順になっていない`);
+  }
+});
+
+test('道のりの最初の一歩は実験（いちばんやさしい段）で、最後はいちばん難しいランクで終わる', () => {
+  const view = questPathView(QUEST_CHAPTERS, QUESTS, {});
+  assert.equal(view.next.kind, 'learn');
+  const lastRow = view.rows[view.rows.length - 1];
+  const last = lastRow.cells[lastRow.cells.length - 1].quest;
+  assert.equal(questRank(last, RECIPES), 'S');
+});
+
+// ---- 再現クエスト（既存の課題をそのまま使う） ----
+
+test('再現クエストは、存在する課題を指し、IDが課題のIDと同じ（以前の進み具合がそのまま数えられる）', () => {
+  for (const q of QUESTS.filter((x) => x.kind === 'challenge')) {
+    assert.ok(RECIPES.some((r) => r.id === q.recipe), `${q.id}: 課題 ${q.recipe} が存在しない`);
+    assert.equal(q.id, q.recipe, `${q.id}: クエストIDと課題IDが違う`);
+    assert.equal(q.steps, undefined, `${q.id}: 再現クエストに手順を書いてはいけない`);
+  }
+});
+
+test('公開済みの課題IDは変えない（変えると、利用者の端末にある完了記録が消える）', () => {
+  // 2026-11-29 より前から公開している11課題。完了記録（settings.recipesDone）の鍵なので、ここに固定する
+  const published = ['pluck', 'round-bass', 'thin-hp', 'radio', 'tremolo', 'wobble', 'random-wah', 'vibrato-lead', 'tune-up', 'siren', 'wt-pad'];
+  const challengeIds = QUESTS.filter((q) => q.kind === 'challenge').map((q) => q.id);
+  for (const id of published) {
+    assert.ok(challengeIds.includes(id), `${id}: 公開済みの課題が再現クエストから消えている（IDを変えた？）`);
+  }
+});
+
+test('すべての課題（レシピ）が、どこかの章にちょうど1回ずつ置かれている', () => {
+  const placed = QUESTS.filter((q) => q.kind === 'challenge').map((q) => q.recipe).sort();
+  assert.deepEqual(placed, RECIPES.map((r) => r.id).sort());
+});
+
+// ---- 実験・レシピの手順 ----
+
+test('実験・レシピは、題名・ねらい・導入・試聴フレーズ・手順・持ち帰りの一言を持つ', () => {
+  for (const q of STEP_QUESTS()) {
+    assert.ok(q.title && q.goal && q.intro && q.insight, `${q.id}: title / goal / intro / insight のどれかがない`);
+    assert.ok(Array.isArray(q.audition.notes) && q.audition.notes.length > 0, `${q.id}: audition がない`);
+    for (const n of q.audition.notes) {
+      assert.ok(Number.isInteger(n) && n >= 12 && n <= 108, `${q.id}: 不正なノート ${n}`);
+    }
+    assert.ok(q.audition.dur > 0, `${q.id}: audition.dur が不正`);
+    assert.ok(q.audition.notes.length * (q.audition.dur + 0.08) <= 8, `${q.id}: 試聴フレーズが長すぎる（8秒まで）`);
+    const [min, max] = q.kind === 'learn' ? [2, 6] : [3, 8];
+    assert.ok(q.steps.length >= min && q.steps.length <= max, `${q.id}: ステップ数 ${q.steps.length} が ${min}〜${max} の外`);
+  }
+});
+
+test('各ステップは、指示・完了後の説明・完了条件を持ち、画面に収まる長さである', () => {
+  for (const q of STEP_QUESTS()) {
+    q.steps.forEach((step, i) => {
+      assert.ok(step.say && step.learned, `${where(q, i)}: say / learned がない`);
+      assert.ok(step.say.length <= 64, `${where(q, i)}: 指示が長すぎる（${step.say.length}字）`);
+      assert.ok(step.learned.length <= 150, `${where(q, i)}: 説明が長すぎる（${step.learned.length}字）`);
+      assert.ok(Array.isArray(step.done) && step.done.length > 0, `${where(q, i)}: 完了条件がない`);
+      if (step.watch !== undefined) {
+        assert.ok(['oscA', 'filter', 'ampEnv', 'master'].includes(step.watch), `${where(q, i)}: watch=${step.watch} が不正`);
+      }
+    });
+  }
+});
+
+test('つまみを操作するステップは、必ず音を鳴らして確かめる。指示の文にも、鳴らすことを書く', () => {
+  // 鳴らさないと先へ進まないのに、指示に「弾こう」が無いと、何をすれば完了になるのかが分からない
+  for (const q of STEP_QUESTS()) {
+    q.steps.forEach((step, i) => {
+      const needsPlay = step.done.some((c) => c.ev === 'play');
+      if (paramConds(step).length > 0) assert.ok(needsPlay, `${where(q, i)}: つまみを操作するのに、鳴らして確かめる条件が無い`);
+      if (needsPlay) assert.match(step.say, /[弾鳴聴]/, `${where(q, i)}: 鳴らす条件があるのに、指示に「弾く・鳴らす・聴く」が無い`);
+    });
+  }
+});
+
+test('完了条件は、つまみの型に合った比べ方と、範囲内の値を使う', () => {
+  for (const q of STEP_QUESTS()) {
+    q.steps.forEach((step, i) => {
+      for (const c of step.done) {
+        if (c.ev) {
+          assert.equal(c.ev, 'play', `${where(q, i)}: 未知の出来事 ${c.ev}`);
+          continue;
+        }
+        const def = paramById(c.id);
+        assert.ok(def && def.phase === 1, `${where(q, i)}: 使えないパラメーター ${c.id}`);
+        if (def.type === 'enum') {
+          assert.equal(c.op, 'is', `${where(q, i)}: 選択肢 ${c.id} は is で比べる`);
+          assert.ok(def.values.some((o) => o.v === c.value), `${where(q, i)}: ${c.id} の不正な値 ${c.value}`);
+        } else {
+          const ops = def.type === 'int' ? ['is', 'lte', 'gte'] : ['lte', 'gte', 'near'];
+          assert.ok(ops.includes(c.op), `${where(q, i)}: ${c.id}（${def.type}）に ${c.op} は使えない`);
+          assert.ok(typeof c.value === 'number' && c.value >= def.min && c.value <= def.max,
+            `${where(q, i)}: ${c.id}=${c.value} が範囲外`);
+        }
+        if (c.tol !== undefined) {
+          assert.ok(c.op === 'near' && c.tol > 0 && c.tol < 0.2, `${where(q, i)}: tol=${c.tol} が不正`);
+        }
+      }
+    });
+  }
+});
+
+test('見本で止める位置（show）は「以下・以上」の条件だけに書き、同じつまみの条件をすべて満たす', () => {
+  for (const q of STEP_QUESTS()) {
+    q.steps.forEach((step, i) => {
+      for (const c of paramConds(step)) {
+        if (c.show === undefined) continue;
+        assert.ok(c.op === 'lte' || c.op === 'gte',
+          `${where(q, i)}: show は lte / gte にだけ書く（near / is は value がそのまま止まる位置になる）`);
+        const def = paramById(c.id);
+        assert.ok(typeof c.show === 'number' && c.show >= def.min && c.show <= def.max,
+          `${where(q, i)}: ${c.id} の show=${c.show} が範囲外`);
+        const probe = Object.assign(plain(ctx.defaultPatch()), { [c.id]: c.show });
+        for (const other of paramConds(step).filter((o) => o.id === c.id)) {
+          assert.ok(questCondMet(other, probe), `${where(q, i)}: ${c.id} の show=${c.show} が条件（${other.op} ${other.value}）を満たさない`);
+        }
+      }
+    });
+  }
+});
+
+test('範囲で判定するステップ（以上と以下の組）は、見本が端ではなく範囲の中で止まるよう show を持つ', () => {
+  for (const q of STEP_QUESTS()) {
+    q.steps.forEach((step, i) => {
+      const byId = {};
+      for (const c of paramConds(step)) (byId[c.id] = byId[c.id] || []).push(c);
+      for (const [id, conds] of Object.entries(byId)) {
+        if (!(conds.some((c) => c.op === 'lte') && conds.some((c) => c.op === 'gte'))) continue;
+        assert.ok(conds.some((c) => c.show !== undefined), `${where(q, i)}: ${id} は範囲で判定しているが show が無い`);
+      }
+    });
+  }
+});
+
+test('開始時の状態（init）の値が、定義の範囲内にある', () => {
+  for (const q of STEP_QUESTS()) {
+    for (const [id, v] of Object.entries(q.init)) {
+      const def = paramById(id);
+      assert.ok(def && def.phase === 1, `${q.id}.init: 使えないパラメーター ${id}`);
+      if (def.type === 'enum') assert.ok(def.values.some((o) => o.v === v), `${q.id}.init: ${id} の不正な値 ${v}`);
+      else assert.ok(typeof v === 'number' && v >= def.min && v <= def.max, `${q.id}.init: ${id}=${v} が範囲外`);
+    }
+  }
+});
+
+test('光らせる部品（focus）は、そのステップで実際に操作する部品と一致する', () => {
+  for (const q of STEP_QUESTS()) {
+    q.steps.forEach((step, i) => {
+      const focus = step.focus || [];
+      for (const f of focus) {
+        if (f === '@assign' || f === '@keys') continue;
+        const def = paramById(f);
+        assert.ok(def && def.phase === 1 && !ASSIGN_ONLY.includes(f), `${where(q, i)}: focus ${f} は画面に部品が無い`);
+      }
+      for (const c of paramConds(step)) {
+        if (ASSIGN_ONLY.includes(c.id)) {
+          assert.ok(focus.includes('@assign'), `${where(q, i)}: 配線の条件があるのに「つなぐ」ボタンを光らせていない`);
+          if (c.id === 'mod1.dst' && c.value !== 'none') {
+            assert.ok(focus.includes(DEST_KNOB[c.value]), `${where(q, i)}: 配線先のノブ ${DEST_KNOB[c.value]} を光らせていない`);
+          }
+        } else {
+          assert.ok(focus.includes(c.id), `${where(q, i)}: 条件のつまみ ${c.id} を光らせていない`);
+        }
+      }
+      // 鳴らすだけのステップは光らせる部品が無くてよいが、つまみを操作するステップには必ず要る
+      if (paramConds(step).length > 0) assert.ok(focus.length > 0, `${where(q, i)}: focus がない`);
+    });
+  }
+});
+
+// ---- 手本どおりに進めたときの成り立ち ----
+
+test('どのステップも、出した時点ではまだ達成されておらず、手本どおりに操作すれば達成できる', () => {
+  for (const q of STEP_QUESTS()) {
+    questWalk(q).forEach(({ before, after }, i) => {
+      assert.equal(questStepMet(q.steps[i], before, {}), false, `${where(q, i)}: 出した時点で達成済みになっている`);
+      for (const c of paramConds(q.steps[i])) {
+        assert.equal(questCondMet(c, after), true, `${where(q, i)}: 手本どおりに操作しても ${c.id} の条件を満たせない`);
+      }
+      // つまみを操作するステップは、手本どおりの操作で実際に何かが変わる
+      if (paramConds(q.steps[i]).length > 0) {
+        assert.notDeepEqual(plain(after), plain(before), `${where(q, i)}: 手本どおりに操作しても何も変わらない`);
+      }
+    });
+  }
+});
+
+test('レシピは「近く・一致・鳴らす」の条件だけを使い、完成形がすべてのステップを同時に満たす', () => {
+  for (const q of QUESTS.filter((x) => x.kind === 'guide')) {
+    q.steps.forEach((step, i) => {
+      for (const c of paramConds(step)) {
+        assert.ok(c.op === 'near' || c.op === 'is', `${where(q, i)}: レシピに ${c.op} は使えない（完成形が1つに決まらない）`);
+      }
+    });
+    const final = questFinalPatch(q);
+    assert.equal(questFirstUnmetStep(q, final), -1, `${q.id}: ステップどうしの条件が食い違っていて、完成形が作れない`);
+  }
+});
+
+test('レシピの完成形は、開始時の音からじゅうぶん離れている（作る意味がある）', () => {
+  for (const q of QUESTS.filter((x) => x.kind === 'guide')) {
+    const walk = questWalk(q);
+    const start = walk[0].before;
+    const final = walk[walk.length - 1].after;
+    const moved = Object.keys(final).filter((id) => recipeParamDistance(id, start[id], final[id]) > 0.06);
+    assert.ok(moved.length >= 3, `${q.id}: 開始時から大きく変わるつまみが ${moved.length} 個しかない`);
+  }
+});
+
+// ---- この音源で本当に聴こえる状態か ----
+// 一般論では正しくても、このアプリでは音が変わらない組み合わせがある（設計書「この音源で本当に起きること」）。
+// 手本どおりに進めた各ステップの完了時のパッチ（学ぶ人が結果を聴く状態）を点検する。
+// 境目（サステイン70%超・カットオフ6kHz超・WT位置15%未満）は、説明パネルの「効かない理由」
+// （describe-engine.js の describeCaveat。99%以上・8kHz超・10%未満）より、わざと厳しくしてある。
+// こちらは、教える手順が「はっきり聴こえる」かを見るので、怪しい範囲も問題にする。そろえようとして緩めないこと
+
+// before = そのステップの開始時のパッチ（省略可）。「揺れていたものを止める」ステップかどうかの判断に使う
+function audibilityProblems(step, after, before) {
+  const ids = paramConds(step).map((c) => c.id);
+  const touches = (...list) => list.some((id) => ids.includes(id));
+  const problems = [];
+  const routes = resolveModRoutes(after);
+  const route = routes[0] || null;
+  const type = after['filter.type'];
+  const cutoff = after['filter.cutoff'];
+  const noHarmonics = after['oscA.wave'] === 'sine' || (after['oscA.wave'] === 'wt.basic' && after['oscA.wtPos'] < 0.15);
+
+  if (!touches('oscA.level') && after['oscA.level'] < 0.3) problems.push('OSCのレベルが小さすぎて聴こえない');
+  if (!touches('master.gain') && after['master.gain'] < 0.15) problems.push('全体の音量が小さすぎて聴こえない');
+  // ハイパス・バンドパスは、カットオフが高すぎると音がほぼ消える
+  if (type === 'hp12' && cutoff > 5000) problems.push('ハイパスでカットオフが高すぎ、音がほぼ消える');
+  if (type === 'bp12' && (cutoff > 6000 || cutoff < 150)) problems.push('バンドパスのカットオフが端すぎ、音がほぼ消える');
+  if (touches('filter.reso') && cutoff > 6000) problems.push('カットオフが高すぎて、レゾナンスの変化が聴こえない');
+  if (touches('filter.cutoff', 'filter.type', 'filter.reso') && noHarmonics) {
+    problems.push('倍音の無い波形なので、フィルターを動かしても音色がほとんど変わらない');
+  }
+  if (touches('oscA.wtPos') && after['oscA.wave'] !== 'wt.basic') problems.push('波形がWTベーシックでないので、WT位置は音に効かない');
+  if (touches('ampEnv.decay') && after['ampEnv.sustain'] > 0.7) problems.push('サステインが高すぎて、ディケイの変化が聴こえない');
+  if (touches('lfo1.shape', 'lfo1.rateHz', 'mod1.amt', 'mod1.dst')) {
+    const unwiring = step.done.some((c) => c.id === 'mod1.dst' && c.value === 'none');
+    // 揺れていた音を、深さ0にして止めるステップ。止まること自体が聴こえる変化なので、問題にしない
+    // （速さや波形を同時に変えるステップは、揺れが無くなれば確かめようがないので、見逃さない）
+    const stopping = !!before && resolveModRoutes(before).length > 0 && !route
+      && touches('mod1.amt') && !touches('lfo1.shape', 'lfo1.rateHz');
+    if (!route && !unwiring && !stopping) problems.push('LFOがどこにもつながっていない（または深さ0）ので、変えても音が揺れない');
+    if (after['ampEnv.sustain'] < 0.5) problems.push('サステインが低すぎて、揺れを聴く前に音が消える');
+  }
+  if (route && touches('lfo1.shape', 'lfo1.rateHz', 'mod1.amt', 'mod1.dst', 'filter.cutoff')) {
+    if (route.dst === 'filter.cutoff' && type === 'lp12' && cutoff > 5000) {
+      problems.push('カットオフが高すぎて、LFOで揺らしても明るさの変化がほとんど聴こえない');
+    }
+    if (route.dst === 'filter.cutoff' && noHarmonics) problems.push('倍音の無い波形なので、カットオフを揺らしても音色が変わらない');
+    if (route.dst === 'oscA.wtPos' && after['oscA.wave'] !== 'wt.basic') problems.push('波形がWTベーシックでないので、WT位置を揺らしても音が変わらない');
+  }
+  return problems;
+}
+
+test('手本どおりに進めたとき、どのステップの結果も「この音源で聴こえる」状態になっている', () => {
+  for (const q of STEP_QUESTS()) {
+    questWalk(q).forEach(({ before, after }, i) => {
+      // わざと「動かしても音が変わらない」ことを確かめるステップは、この点検から外す
+      if (q.steps[i].noEffect) return;
+      assert.deepEqual(audibilityProblems(q.steps[i], after, before), [], `${where(q, i)}`);
+    });
+  }
+});
+
+test('わざと「効かない」ことを確かめるステップ（noEffect）は、本当に効かない状態になっている', () => {
+  // noEffect を付ければ点検を素通りできてしまうので、付けたステップが実際に「効かない」例であることを確かめる。
+  // 「ほとんど聴こえない」ではなく、説明どおり「変わらない」と言える状態だけを認める
+  for (const q of STEP_QUESTS()) {
+    questWalk(q).forEach(({ before, after }, i) => {
+      const step = q.steps[i];
+      if (!step.noEffect) return;
+      const ids = paramConds(step).map((c) => c.id);
+      assert.ok(audibilityProblems(step, after).length > 0, `${where(q, i)}: 効く状態なのに noEffect が付いている`);
+      if (ids.includes('ampEnv.decay')) {
+        // サステインが95%でも、ディケイを変えると音量の下がり方は少し変わる。変わらないと言えるのは100%だけ
+        assert.ok(after['ampEnv.sustain'] >= 0.99, `${where(q, i)}: サステインが100%でないのに「ディケイは変わらない」と教えている`);
+        // 効かないことを確かめるつまみだけを動かす（サステインの変更と同時だと、何と比べた結果なのか分からない）
+        assert.ok(before['ampEnv.sustain'] >= 0.99, `${where(q, i)}: サステインの変更と同じステップで「効かない」を確かめている`);
+      }
+      if (ids.some((id) => id.startsWith('filter.'))) {
+        assert.equal(after['oscA.wave'], 'sine', `${where(q, i)}: サイン以外の波形で「フィルターは効かない」と教えている`);
+        // 効かないことを確かめるつまみだけを動かす（波形の変更と同時だと、何と比べた結果なのか分からない）
+        assert.equal(before['oscA.wave'], 'sine', `${where(q, i)}: 波形の変更と同じステップで「効かない」を確かめている`);
+      }
+    });
+  }
+});
+
+test('わざと「効かない」ことを確かめるステップは、前提（サステイン100%・サイン波）も完了条件に持つ', () => {
+  // 前提を崩す（サステインを下げる・波形をノコギリに戻す）と音は変わる。それでも完了になると、
+  // 実際には変わった音に「変わりません」という説明が付いてしまう
+  for (const q of STEP_QUESTS()) {
+    q.steps.forEach((step, i) => {
+      if (!step.noEffect) return;
+      const conds = paramConds(step);
+      const ids = conds.map((c) => c.id);
+      if (ids.includes('ampEnv.decay')) {
+        assert.ok(conds.some((c) => c.id === 'ampEnv.sustain' && c.op === 'gte' && c.value >= 0.99),
+          `${where(q, i)}: 「サステイン100%」を完了条件に持っていない`);
+      }
+      if (ids.some((id) => id.startsWith('filter.'))) {
+        assert.ok(conds.some((c) => c.id === 'oscA.wave' && c.op === 'is' && c.value === 'sine'),
+          `${where(q, i)}: 「波形がサイン」を完了条件に持っていない`);
+      }
+    });
+  }
+});
+
+test('聴こえる状態の点検は、音に効かない組み合わせを実際に検出できる', () => {
+  // 点検そのものが空振りしていないことを、わざと作った悪い例で確かめる
+  const base = Object.assign(plain(ctx.defaultPatch()), {});
+  const reso = { done: [{ id: 'filter.reso', op: 'gte', value: 0.6 }] };
+  assert.ok(audibilityProblems(reso, Object.assign({}, base, { 'filter.reso': 0.6 })).length > 0, '18kHzのままのレゾナンスを見逃した');
+  assert.deepEqual(audibilityProblems(reso, Object.assign({}, base, { 'filter.reso': 0.6, 'filter.cutoff': 1200 })), []);
+  const wt = { done: [{ id: 'oscA.wtPos', op: 'gte', value: 0.6 }] };
+  assert.ok(audibilityProblems(wt, Object.assign({}, base, { 'oscA.wtPos': 0.6 })).length > 0, 'ノコギリ波のままのWT位置を見逃した');
+  const rate = { done: [{ id: 'lfo1.rateHz', op: 'gte', value: 8 }] };
+  assert.ok(audibilityProblems(rate, Object.assign({}, base, { 'lfo1.rateHz': 8 })).length > 0, '配線なしのLFOの速さを見逃した');
+  const hp = { done: [{ id: 'filter.type', op: 'is', value: 'hp12' }] };
+  assert.ok(audibilityProblems(hp, Object.assign({}, base, { 'filter.type': 'hp12' })).length > 0, '18kHzのハイパス（無音）を見逃した');
+  // 深さを0にするステップ: 揺れていた音を止めるなら聴こえる変化。もともと揺れていないなら、何も変わらない
+  const stop = { done: [{ id: 'mod1.amt', op: 'lte', value: 0.01, show: 0 }] };
+  const wired = Object.assign({}, base, { 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.pitch', 'mod1.amt': 0.3 });
+  const stopped = Object.assign({}, wired, { 'mod1.amt': 0 });
+  assert.deepEqual(audibilityProblems(stop, stopped, wired), [], '揺れを止めるステップを、聴こえないと誤って判定した');
+  assert.ok(audibilityProblems(stop, stopped, stopped).length > 0, 'もともと揺れていないのに深さ0にするステップを見逃した');
+  const stopAndRate = { done: [{ id: 'mod1.amt', op: 'lte', value: 0.01, show: 0 }, { id: 'lfo1.rateHz', op: 'gte', value: 8 }] };
+  assert.ok(audibilityProblems(stopAndRate, Object.assign({}, stopped, { 'lfo1.rateHz': 8 }), wired).length > 0,
+    '揺れを止めながら速さを変えるステップ（速さの変化は聴こえない）を見逃した');
+});
+
+// 値が JSON で表せるものだけか（文字列・有限の数・真偽値・配列・プレーンなオブジェクト）を、中までたどって確かめる。
+// JSON に通した結果どうしを比べるだけでは、関数や undefined が混ざっていても通ってしまう
+function assertPlainData(value, path) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return;
+  if (typeof value === 'number') {
+    assert.ok(Number.isFinite(value), `${path}: 数が有限でない`);
+    return;
+  }
+  assert.equal(typeof value, 'object', `${path}: ${typeof value} はデータに入れられない`);
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => assertPlainData(v, `${path}[${i}]`));
+    return;
+  }
+  assert.equal(Object.getPrototypeOf(Object.getPrototypeOf(value)), null, `${path}: プレーンなオブジェクトではない`);
+  for (const [k, v] of Object.entries(value)) assertPlainData(v, `${path}.${k}`);
+}
+
+test('クエストは純粋データ（関数や undefined を含まない）', () => {
+  assertPlainData(QUESTS, 'QUESTS');
+  assertPlainData(QUEST_CHAPTERS, 'QUEST_CHAPTERS');
+});
+
+test('純粋データの点検は、関数や undefined を実際に検出できる', () => {
+  assert.throws(() => assertPlainData([{ say: () => 'x' }], 'x'));
+  assert.throws(() => assertPlainData({ a: undefined }, 'x'));
+  assert.throws(() => assertPlainData({ a: NaN }, 'x'));
+  assert.throws(() => assertPlainData({ a: new Date(0) }, 'x'));
+});
+
+// ---- 言葉の決まり（設計書「言葉の決まり」） ----
+// 画面のボタンは「LFO1をノブにつなぐ」。本文が別の言葉（割当・配線・変調）で同じ操作を指すと、
+// 画面のどれのことか分からなくなる。画面に出る文字列をまとめて点検する
+
+function collectStrings(value, out) {
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) value.forEach((v) => collectStrings(v, out));
+  else if (value && typeof value === 'object') Object.values(value).forEach((v) => collectStrings(v, out));
+  return out;
+}
+
+test('画面に出る文は、配線を「つなぐ」で書く（割当・配線・変調とは書かない）', () => {
+  const banned = /割当|割り当て|配線|変調/;
+  const sources = {
+    'content-quests.js': collectStrings([QUEST_CHAPTERS, QUESTS], []),
+    'content-recipes.js': collectStrings(RECIPES, []),
+    'content-params.js': collectStrings([ctx.PARAMS, ctx.MOD_DESTS], []),
+  };
+  for (const [file, strings] of Object.entries(sources)) {
+    for (const text of strings) {
+      assert.doesNotMatch(text, banned, `${file}: 「${text.slice(0, 40)}…」`);
+    }
+  }
+  // index.html は、コメントとスクリプトを除いた、画面に出る文字だけを見る
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<script[\s\S]*?<\/script>/g, '');
+  const hit = html.match(banned);
+  assert.equal(hit, null, `index.html: 「${hit && html.slice(Math.max(0, hit.index - 20), hit.index + 20)}」`);
+});
+
+test('言葉の点検は、決まりに反する文を実際に検出できる', () => {
+  assert.match('LFOを割り当てたノブ', /割当|割り当て|配線|変調/);
+  assert.deepEqual(collectStrings({ a: ['x', { b: 'y' }], c: 3 }, []), ['x', 'y']);
+});
+
+test('クエストの題名は重複せず12字以内、結果の1行は32字以内', () => {
+  const titles = QUESTS.map((q) => ctx.questInfo(q, RECIPES).title);
+  assert.equal(new Set(titles).size, titles.length);
+  for (const title of titles) assert.ok(title.length <= 12, title);
+  for (const q of STEP_QUESTS()) {
+    for (const step of q.steps) {
+      const first = step.learned.split('。')[0];
+      assert.ok(ctx.questStepHeadline(step).length <= 32, first);
+      if (step.short !== undefined) {
+        assert.ok(first.length > 32 && step.short.length > 0 && step.short.length < first.length, first);
+        let pos = 0;
+        for (const ch of first) if (ch === step.short[pos]) pos++;
+        assert.equal(pos, step.short.length, step.short);
+      }
+    }
+  }
+});
+
+// 本文の文字だけを数える。タグ・属性・コメント・スクリプト・空白は含めない。
+function visibleHtmlText() {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  return html.split('<body>')[1].replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').replace(/<[^>]*>/g, '');
+}
+
+test('画面と教材の表記を漢字にそろえる', () => {
+  const texts = collectStrings([QUEST_CHAPTERS, QUESTS, RECIPES, ctx.PARAMS, ctx.MOD_DESTS], []);
+  for (const text of texts.concat(visibleHtmlText())) {
+    assert.doesNotMatch(text, /つぎ|いまの|むずかし|なおす|ねらっ|まるい|うすい|きまぐれ|ゆらめ|くり返/);
+  }
+});
+
+test('画面に常設する本文の文字数を抑える', () => {
+  const count = visibleHtmlText().replace(/\s/g, '').length;
+  assert.ok(count > 0 && count <= 334, String(count));
+});

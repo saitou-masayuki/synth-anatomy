@@ -37,10 +37,98 @@ function recipeParamDistance(id, value, targetValue) {
   return Math.abs(normParam(id, value) - normParam(id, targetValue));
 }
 
+// お手本の音を決める全部のつまみ（既定パッチ + init + target）。
+// target は「課題で動かすつまみ」だけなので、それだけと突き合わせると、課題に出てこないつまみを
+// 動かした別の音（たとえばOSCのレベル0%＝無音）まで合格にしてしまう。答え合わせはこの全体と突き合わせる。
+// 全体の音量は音色ではなく聴きやすさの設定なので、含めない
+function recipeFullTarget(recipe) {
+  const full = Object.assign(defaultPatch(), recipe.init, recipe.target);
+  delete full['master.gain'];
+  return full;
+}
+
+// 同じ音とみなす、WT位置のずれの上限（つまみの回転量）。隣の波形が混ざる量から決めている:
+// 2%のずれなら、隣の波形は元の1割以下の大きさ（等パワーの混合で sin(0.06×π/2) ≒ 0.09）。
+// ほかのつまみの許容幅（6%）をそのまま使うと、隣の波形が3割近く混ざった別の音まで通してしまう
+var RECIPE_WT_SAME_TOL = 0.02;
+
+// LFOの揺れが実際に音へ届いているか（つながっていて、深さが0でない）
+function recipeRouteActive(patch) {
+  return patch['mod1.src'] === 'lfo1' && !!patch['mod1.dst'] && patch['mod1.dst'] !== 'none' && !!patch['mod1.amt'];
+}
+
+// 音に出ない違いを、お手本と同じ書き方に直したパッチを返す（元のパッチは書き換えない）。
+// 「同じ音なのに不正解」を作らないための決まりで、どれも音源の実装（synth-engine.js）に基づく:
+//   1. 「WTベーシック」は wavetables.js の並び（サイン→三角→ノコギリ→矩形）の表なので、WT位置が各波形の
+//      ちょうど上にあれば、クラシック波形を選んだのと同じ音になる（WT位置をLFOで揺らしている間は別の音）
+//   2. クラシック波形のとき、WT位置は音に出ない
+//   3. LFOがどこにもつながっていない（または深さ0）とき、LFOの波形・速さ・深さは音に出ない
+//   4. サステインが100%のとき、ディケイは音に出ない（下がっていく先が無い）
+//   5. LFOのサインと三角は、どちらもなめらかな往復で、耳では聴き分けにくい
+//   6. 深さの向き（プラス・マイナス）は、ノコギリ以外では揺れの始まりの位置がずれるだけ。LFOは鍵盤を
+//      押しても最初から揺れ直さないので、音の違いにならない（ノコギリだけは、上がる・下がるが入れ替わる）
+//   7. 音の高さは、オクターブ・半音・ファインの合計で決まる（オクターブ -1 と 半音 -12 は同じ高さ）
+// tol は、高さの合計を比べるときの許容幅（つまみの回転量。ファインなら 0.04 で±8セント）
+function recipeEquivalentPatch(patch, target, tol) {
+  let out = patch;
+  const set = (id, v) => {
+    if (out === patch) out = Object.assign({}, patch);
+    out[id] = v;
+  };
+  const want = target['oscA.wave'];
+  const classicTarget = !!want && want !== 'wt.basic';
+
+  if (classicTarget && patch['oscA.wave'] === 'wt.basic') {
+    const moving = patch['mod1.src'] === 'lfo1' && patch['mod1.dst'] === 'oscA.wtPos' && !!patch['mod1.amt'];
+    if (!moving) {
+      const frameNames = WAVETABLES['wt.basic'].frameNames;
+      const x = patch['oscA.wtPos'] * (frameNames.length - 1);
+      const idx = Math.round(x);
+      if (Math.abs(x - idx) / (frameNames.length - 1) <= RECIPE_WT_SAME_TOL + RECIPE_TOL_EPSILON) {
+        set('oscA.wave', frameNames[idx]);
+      }
+    }
+  }
+  if (classicTarget && out['oscA.wave'] !== 'wt.basic' && 'oscA.wtPos' in target) {
+    set('oscA.wtPos', target['oscA.wtPos']);
+  }
+  // お手本が配線の全部（つなぎ元・つなぎ先・深さ）を書いているときだけ判断する。一部しか書いていない
+  // お手本では、書いていないことを「つながっていない」と読み替えない
+  const targetStatesRoute = 'mod1.src' in target && 'mod1.dst' in target && 'mod1.amt' in target;
+  if (targetStatesRoute && !recipeRouteActive(out) && !recipeRouteActive(target)) {
+    for (const id of ['lfo1.shape', 'lfo1.rateHz', 'mod1.src', 'mod1.dst', 'mod1.amt']) {
+      if (id in target) set(id, target[id]);
+    }
+  }
+  if ('ampEnv.decay' in target && target['ampEnv.sustain'] >= 0.99 && out['ampEnv.sustain'] >= 0.99) {
+    set('ampEnv.decay', target['ampEnv.decay']);
+  }
+  if ('lfo1.shape' in target) {
+    const smooth = (shape) => shape === 'sine' || shape === 'tri';
+    if (smooth(target['lfo1.shape']) && smooth(out['lfo1.shape'])) set('lfo1.shape', target['lfo1.shape']);
+    const sawInvolved = target['lfo1.shape'] === 'saw' || out['lfo1.shape'] === 'saw';
+    if (!sawInvolved && 'mod1.amt' in target && out['mod1.amt'] * target['mod1.amt'] < 0) {
+      set('mod1.amt', -out['mod1.amt']);
+    }
+  }
+  if ('oscA.octave' in target && 'oscA.semi' in target && 'oscA.fine' in target) {
+    const cents = (p) => p['oscA.octave'] * 1200 + p['oscA.semi'] * 100 + p['oscA.fine'];
+    const fine = paramById('oscA.fine');
+    const allowed = (tol === undefined ? RECIPE_DEFAULT_TOL : tol) * (fine.max - fine.min);
+    if (Math.abs(cents(out) - cents(target)) <= allowed + 1e-9) {
+      set('oscA.octave', target['oscA.octave']);
+      set('oscA.semi', target['oscA.semi']);
+      set('oscA.fine', target['oscA.fine']);
+    }
+  }
+  return out;
+}
+
 // 現在のパッチをtargetと突き合わせ、許容誤差を超えてズレているブロック名だけを返す。
 // パラメーター名や具体的な値は一切含めない（「答え合わせ」はどれだけ・どこがではなく
 // 何個ズレているかしか教えない、という設計上の制約をここで担保する）
-function recipeJudgeAll(patch, target, tol) {
+function recipeJudgeAll(rawPatch, target, tol) {
+  const patch = recipeEquivalentPatch(rawPatch, target, tol);
   const t = tol === undefined ? RECIPE_DEFAULT_TOL : tol;
   const offBlocks = new Set();
   for (const [id, targetValue] of Object.entries(target)) {
@@ -54,7 +142,8 @@ function recipeJudgeAll(patch, target, tol) {
 // target全体の平均距離（0=完全一致、1=最大の隔たり）。答え合わせの「前回より
 // 近づいたか」のトレンド表示に使う。ブロック判定（最悪1件方式）とは目的が違い、
 // こちらは全体の進み具合を連続値で追いたいので平均を使う
-function recipeTotalDistance(patch, target) {
+function recipeTotalDistance(rawPatch, target) {
+  const patch = recipeEquivalentPatch(rawPatch, target);
   const ids = Object.keys(target).filter((id) => paramById(id));
   if (ids.length === 0) return 0;
   const sum = ids.reduce((acc, id) => acc + recipeParamDistance(id, patch[id], target[id]), 0);
@@ -66,7 +155,8 @@ function recipeTotalDistance(patch, target) {
 // recipeJudgeAll（「1つでも許容誤差を超えたらそのブロックはアウト」）と基準を揃えるため、
 // 平均ではなく最大距離を使う（平均だと、大きくズレた1件が他の近い項目に薄められてしまう）。
 // 対象パラメーターが無いブロック（そもそもズレようがない）は1を返す
-function recipeBlockCloseness(patch, target, block) {
+function recipeBlockCloseness(rawPatch, target, block) {
+  const patch = recipeEquivalentPatch(rawPatch, target);
   const ids = Object.keys(target).filter((id) => {
     const def = paramById(id);
     return def && def.block === block;

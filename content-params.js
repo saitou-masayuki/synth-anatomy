@@ -51,7 +51,7 @@ var PARAMS = [
     id: 'oscA.fine', block: 'oscA', name: 'ファイン', nameEn: 'Fine',
     type: 'float', ui: 'knob', min: -100, max: 100, default: 0, curve: 'lin',
     unit: 'cent', fmt: 'cent', smoothing: 0.01, phase: 1,
-    short: '半音の1/100単位の微調整。2つの音をわずかにズラすと厚みが出る',
+    short: '半音の1/100単位の微調整。ほかの楽器と高さをぴったり合わせるのに使う',
   },
   {
     id: 'oscA.level', block: 'oscA', name: 'レベル', nameEn: 'Level',
@@ -117,7 +117,7 @@ var PARAMS = [
     id: 'lfo1.shape', block: 'lfo1', name: '波形', nameEn: 'Shape',
     type: 'enum', ui: 'select', default: 'sine', phase: 1,
     values: [
-      { v: 'sine', name: 'サイン', short: 'なめらかな揺れ。ビブラート・ワウに' },
+      { v: 'sine', name: 'サイン', short: '滑らかな揺れ。ビブラート・ワウに' },
       { v: 'tri', name: '三角', short: '直線的な往復。サインより機械的' },
       { v: 'saw', name: 'ノコギリ', short: '徐々に上がって一気に戻る。ライザー的な揺れ' },
       { v: 'square', name: '矩形', short: '2つの値を行き来。トリル・オンオフ的な揺れ' },
@@ -134,19 +134,19 @@ var PARAMS = [
 
   // ---- モジュレーションスロット1（src×dst×amt。SerumのMATRIXの1行に相当） ----
   {
-    id: 'mod1.src', block: 'mod', name: '変調元', nameEn: 'Source',
+    id: 'mod1.src', block: 'mod', name: 'つなぐ元', nameEn: 'Source',
     type: 'enum', ui: 'select', default: 'none', phase: 1,
     values: [
-      { v: 'none', name: 'なし', short: '未接続' },
+      { v: 'none', name: 'なし', short: 'つないでいない' },
       { v: 'lfo1', name: 'LFO 1', short: '周期的な揺れで動かす' },
     ],
     short: '何で動かすか',
   },
   {
-    id: 'mod1.dst', block: 'mod', name: '変調先', nameEn: 'Dest',
+    id: 'mod1.dst', block: 'mod', name: 'つなぎ先', nameEn: 'Dest',
     type: 'enum', ui: 'select', default: 'none', phase: 1,
     values: [
-      { v: 'none', name: 'なし', short: '未接続' },
+      { v: 'none', name: 'なし', short: 'つないでいない' },
       { v: 'filter.cutoff', name: 'カットオフ', short: 'ワウ・ウォブルの定番' },
       { v: 'oscA.pitch', name: 'ピッチ', short: 'ビブラート・サイレン' },
       { v: 'oscA.wtPos', name: 'WT位置', short: '音色が勝手に動き続ける' },
@@ -173,11 +173,13 @@ var PARAMS = [
 // モジュレーション先の定義。mod*.dst の enum 値（none以外）と1対1で対応する。
 // kind: audio = AudioParamへ直接接続（サンプル精度） / control = 60HzのJS更新
 // range: 深さ100%のときの実振幅（cutoff/pitchはセント単位 = detune経由の対数変調）
+// knob: つなぐときに画面でクリックするノブ（ピッチには専用のノブが無いので、ファインのノブを使う）。
+//       画面の配線操作（app.js）と、クエストの内容の検査が、この対応を使う
 var MOD_DESTS = [
-  { id: 'filter.cutoff', kind: 'audio', range: 4800, name: 'カットオフ' },
-  { id: 'oscA.pitch', kind: 'audio', range: 1200, name: 'ピッチ' },
-  { id: 'oscA.wtPos', kind: 'control', range: 0.5, name: 'WT位置' },
-  { id: 'oscA.level', kind: 'audio', range: 1, name: 'OSC音量' },
+  { id: 'filter.cutoff', kind: 'audio', range: 4800, name: 'カットオフ', knob: 'filter.cutoff' },
+  { id: 'oscA.pitch', kind: 'audio', range: 1200, name: 'ピッチ', knob: 'oscA.fine' },
+  { id: 'oscA.wtPos', kind: 'control', range: 0.5, name: 'WT位置', knob: 'oscA.wtPos' },
+  { id: 'oscA.level', kind: 'audio', range: 1, name: 'OSC音量', knob: 'oscA.level' },
 ];
 
 // ---- 以下、純粋関数（PARAMSへの参照系ヘルパー） ----
