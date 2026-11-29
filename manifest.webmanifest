@@ -1,6 +1,6 @@
 {
-  "name": "シンセマスター",
-  "short_name": "シンセマスター",
+  "name": "Synth Anatomy",
+  "short_name": "Synth Anatomy",
   "description": "信号の流れが見えるブラウザシンセで、ソフトシンセのパラメーターの繋がりを体感して学ぶツール",
   "lang": "ja",
   "start_url": "./",

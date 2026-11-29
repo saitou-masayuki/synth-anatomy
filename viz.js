@@ -1,4 +1,4 @@
-// シンセ解剖図 — 可視化エンジン。
+// Synth Anatomy — 可視化エンジン。
 // 単一のrequestAnimationFrameループで全スコープ・モジュレーション線・モッドリングを更新する。
 // LFO/ENVの脈動は synth-engine.controlTick()（= mod-engine の数式ミラー）から受け取るため、
 // 音の揺れと表示が同じ式・同じ「聴こえている時刻」（outputLatency補正済み）で動く。

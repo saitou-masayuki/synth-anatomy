@@ -1,4 +1,4 @@
-# シンセマスター（旧称: シンセ解剖図 / リポジトリ名 synth-anatomy）
+# Synth Anatomy（旧称: シンセマスター・シンセ解剖図）
 
 **公開URL: https://synth-anatomy.pages.dev/**
 
