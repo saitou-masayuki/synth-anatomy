@@ -809,3 +809,116 @@ test('「動くアルペジオ」の完成形は、説明のとおり（カッ�
   // つないだ直後の説明「1秒に2回のテンポ」は、LFO1の速さの最初の値（2Hz）のこと
   assert.equal(ctx.defaultPatch()['lfo1.rateHz'], 2);
 });
+
+// ---- 耳で合わせる手順（2回目以降のノブは、数値を伏せる） ----
+
+const { questStepMode, questSeenKeys, questStepKeys, questStepDemoIds, questStepClues, questClueStages, questTaskLine } = ctx;
+
+// 道のりの順に、1本ずつクリアしながら進めたときの、各手順の出し方
+function modesInPathOrder() {
+  const done = {};
+  const out = [];
+  for (const row of questPathView(QUEST_CHAPTERS, QUESTS, {}).rows) {
+    for (const cell of row.cells) {
+      const q = cell.quest;
+      if (q.kind !== 'challenge') {
+        const seen = questSeenKeys(QUESTS, done);
+        q.steps.forEach((step, i) => out.push({ q, i, step, mode: questStepMode(q, i, seen) }));
+      }
+      done[q.id] = true;
+    }
+  }
+  return out;
+}
+
+test('道のりの順に進めたとき、見せる手順と耳で合わせる手順の数が、設計書の数字と合う', () => {
+  const count = { learn: { play: 0, show: 0, ear: 0 }, guide: { play: 0, show: 0, ear: 0 } };
+  for (const m of modesInPathOrder()) count[m.q.kind][m.mode] += 1;
+  // 内容を足したら、ここと docs/design.md の「耳で合わせる手順」の数字を、実物から数え直して写す
+  assert.deepEqual(count, { learn: { play: 4, show: 45, ear: 26 }, guide: { play: 9, show: 7, ear: 33 } });
+});
+
+test('clues を show にしているのは、決めた5本だけ（最初の1本・波形の比べ・原因を探す3本）', () => {
+  const shown = plain(QUESTS.filter((q) => q.clues !== undefined).map((q) => q.id));
+  assert.deepEqual(shown, ['osc-hello', 'lfo-shapes', 'design-diagnose', 'design-fix', 'design-source']);
+  for (const q of QUESTS.filter((x) => x.clues !== undefined)) {
+    assert.equal(q.clues, 'show', `${q.id}: clues に書けるのは 'show' だけ`);
+    assert.notEqual(q.kind, 'challenge', `${q.id}: 再現には手順が無い`);
+  }
+});
+
+test('耳で合わせる手順は、手本の音が今の音と違う（聴いて合わせる違いがある）', () => {
+  for (const m of modesInPathOrder().filter((x) => x.mode === 'ear')) {
+    const before = questWalk(m.q)[m.i].before;
+    assert.ok(questStepDemoIds(m.step, before).length > 0, `${where(m.q, m.i)}: 手本どおりに変えるものが無い`);
+    assert.ok(!m.step.noEffect, `${where(m.q, m.i)}: 音が変わらない手順は、耳では合わせられない`);
+    assert.ok(!questStepKeys(m.step).includes('master.gain'), `${where(m.q, m.i)}: 音量は、手本では聴けない`);
+  }
+});
+
+test('耳で合わせる手順の札と1行に、答えの数字・選択肢の名前・つなぎ先が出ない（手本どおりに進めた、どの時点でも）', () => {
+  const session = (i) => ({ stepIdx: i, reached: i, events: {}, finished: false });
+  for (const m of modesInPathOrder().filter((x) => x.mode === 'ear')) {
+    const walk = questWalk(m.q)[m.i];
+    // 答えになる文字: 見せる手順の札に出る値（「800Hz」「矩形」「LFO1 → カットオフ」）
+    const answers = ctx.questStepChips(m.step, walk.after, {}).filter((c) => c.type !== 'play')
+      .map((c) => c.text.replace(/^[↑↓] /, ''));
+    for (const patch of [walk.before, walk.after]) {
+      const chips = questStepClues(m.step, patch, { play: true }, 0, null);
+      const text = chips.map((c) => (c.name || '') + ' ' + c.text).join(' / ');
+      for (const a of answers) assert.ok(!text.includes(a), `${where(m.q, m.i)}: 伏せた札に答え「${a}」が出ている: ${text}`);
+      assert.ok(chips.every((c) => !c.met), `${where(m.q, m.i)}: 伏せた札に達成の印が出ている`);
+    }
+    const line = questTaskLine(m.q, RECIPES, session(m.i), true);
+    assert.ok(!/[0-9０-９]/.test(line), `${where(m.q, m.i)}: 伏せた1行に数字がある: ${line}`);
+    assert.ok(questClueStages(m.step).includes('demo'), `${where(m.q, m.i)}: 最後のヒント（実演）が無い`);
+  }
+});
+
+test('耳で合わせる手順の手本は、ほかのノブをどう動かしたあとでも、その手順の条件を満たす', () => {
+  const { questStepFixed, questStepSample, defaultPatch } = ctx;
+  for (const m of modesInPathOrder().filter((x) => x.mode === 'ear')) {
+    const walk = questWalk(m.q);
+    const fixed = questStepFixed(m.step, walk[m.i].before);
+    // 入った時点の音・最初の状態・完成形の、どれに重ねても合格する
+    for (const live of [walk[m.i].before, defaultPatch(), questFinalPatch(m.q)]) {
+      const sample = questStepSample(fixed, live);
+      assert.ok(paramConds(m.step).every((c) => questCondMet(c, sample)), `${where(m.q, m.i)}: 手本の設定が、手順の条件を満たさない`);
+    }
+  }
+});
+
+test('耳で合わせる手順の答えが、その間に画面へ出る言葉（題名・札・事実・導入・直前の説明）に書かれていない', () => {
+  // questStepMode の決まり（questAnswerNamed）とは別の数え方で確かめる: 手本どおりに動かす設定の、見せる手順なら札に出る値
+  for (const m of modesInPathOrder().filter((x) => x.mode === 'ear')) {
+    const walk = questWalk(m.q)[m.i];
+    const moving = questStepDemoIds(m.step, walk.before);
+    const answers = ctx.questStepChips(m.step, walk.after, {})
+      .filter((c) => c.type !== 'play' && moving.includes(c.type === 'wire' ? 'mod1.dst' : c.id))
+      .map((c) => c.text.replace(/^[↑↓] /, '').replace(/^LFO1 → /, ''));
+    const shown = [m.q.title, m.q.usedIn, m.q.usedFact, m.q.intro, m.i > 0 ? m.q.steps[m.i - 1].learned : ''].filter(Boolean);
+    for (const a of answers) {
+      const numeric = /^[0-9.+\-−]/.test(a);
+      for (const text of shown) {
+        const at = text.indexOf(a);
+        const inside = numeric && at > 0 && /[0-9.]/.test(text[at - 1]); // 「100%」の中の「0%」は数えない
+        assert.ok(at < 0 || inside, `${where(m.q, m.i)}: 答え「${a}」が出ている: ${text}`);
+      }
+    }
+  }
+});
+
+test('高さのノブを2つ以上使う手順は、クリア済みのやり直しでも値つき', () => {
+  const allDone = Object.fromEntries(QUESTS.map((q) => [q.id, true]));
+  const seen = questSeenKeys(QUESTS, allDone);
+  const pitch = ['oscA.octave', 'oscA.semi', 'oscA.fine'];
+  let found = 0;
+  for (const q of STEP_QUESTS()) {
+    q.steps.forEach((step, i) => {
+      if (questStepKeys(step).filter((k) => pitch.includes(k)).length < 2) return;
+      found += 1;
+      assert.equal(questStepMode(q, i, seen), 'show', where(q, i));
+    });
+  }
+  assert.ok(found >= 2, '高さのノブを2つ使う手順が見つからない（内容が変わった）');
+});
