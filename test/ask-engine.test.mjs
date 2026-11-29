@@ -374,6 +374,9 @@ test('途中で切れた答え・断られた答え・エラーを見分ける',
   assert.equal(runStream(['{"error":"empty"}\n']).error, 'empty');
   assert.equal(runStream(['{"error":"upstream"}\n']).error, 'unavailable');
   assert.equal(runStream(['{"error":"what"}\n']).error, 'unavailable');
+  // 答えが途中まで届いてから止まったときは、「使えない」ではなく「途中で切れた」
+  assert.deepEqual(runStream(['{"t":"途中まで"}\n{"error":"upstream"}\n']), { text: '途中まで', done: false, cut: false, error: 'broken' });
+  assert.equal(runStream(['{"t":"途中まで"}\n{"error":"busy"}\n']).error, 'busy', '混雑は、途中でも混雑と伝える');
 });
 
 test('終わりの合図が無いまま流れが終わったら、「途中で切れた」とする', () => {

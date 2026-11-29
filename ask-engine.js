@@ -214,7 +214,11 @@ function askApply(state, event) {
     return { text: s.text + add, done: false, cut: false, error: null };
   }
   if (event.done === true) return { text: s.text, done: true, cut: event.cut === true, error: null };
-  if (typeof event.error === 'string') return { text: s.text, done: false, cut: false, error: askErrorKind(event.error) };
+  if (typeof event.error === 'string') {
+    // 答えが途中まで届いてから止まったときは、「使えない」ではなく「途中で切れた」と伝える
+    const kind = askErrorKind(event.error);
+    return { text: s.text, done: false, cut: false, error: kind === 'unavailable' && s.text ? 'broken' : kind };
+  }
   return s;
 }
 

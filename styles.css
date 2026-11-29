@@ -574,7 +574,7 @@ body.audition-target .quest-target { display: none; }
 .ask-input:focus-visible { outline: 2px dashed var(--text); outline-offset: 2px; }
 .ask-input:disabled { opacity: .55; }
 .ask-answer {
-  margin: 8px 0 2px; height: 6.4em; overflow-y: auto; font-size: 13.5px; line-height: 1.6;
+  margin: 8px 0 2px; height: 4.8em; overflow-y: auto; font-size: 13.5px; line-height: 1.6;
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .ask-answer.note { color: var(--text-dim); }
@@ -641,6 +641,9 @@ body.assign-mode .param.quest-focus .knob:not(.assignable) { animation: none; }
   .coach-actions .btn-quiet, .coach-actions .btn-go { min-height: 44px; padding: 6px 9px; font-size: 12px; }
   .coach-progress { justify-content: space-between; }
   .coach-details { max-height: 24vh; overflow-y: auto; }
+  /* 幅が狭いと1行に入る文字が少ないので、答えの欄を高くする。入力欄と「送る」は、指で押せる大きさにする */
+  .ask-answer { height: 8em; }
+  .ask-input, .ask-form .btn-go { min-height: 44px; }
 }
 
 /* 指で操作する端末では、画面の幅に関係なく、クエストの画面で押す部品を44px以上にする
@@ -648,6 +651,7 @@ body.assign-mode .param.quest-focus .knob:not(.assignable) { animation: none; }
 @media (pointer: coarse) {
   .th-cell { width: 44px; height: 44px; font-size: 15px; }
   .btn-primary, .btn-quiet, .btn-go, .coach-actions .btn-quiet { min-height: 44px; }
+  .ask-input { min-height: 44px; }
 }
 
 @media (max-width: 900px) and (max-height: 560px) {
