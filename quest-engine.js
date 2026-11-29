@@ -405,10 +405,12 @@ function questInfo(quest, recipes) {
 
 // 帯に出す「課題の1行」。再現はお手本のねらい、実験・レシピは今の手順の指示。
 // クリアしたあとや、元の課題が見つからないときは空（画面に undefined を出さない）
-function questTaskLine(quest, recipes, session) {
+// hidden = 今の手順が、値を伏せて耳で合わせる手順か。指示文（say）には数字が入っているので、決まった1行に替える
+function questTaskLine(quest, recipes, session, hidden) {
   if (quest.kind === 'challenge') return questInfo(quest, recipes).goal;
   const step = session && !session.finished ? (quest.steps || [])[session.stepIdx] : null;
-  return step ? step.say : '';
+  if (!step) return '';
+  return hidden ? QUEST_EAR_LINES[quest.kind] : step.say;
 }
 
 // どこで使われている音か（実在の音との結びつき）。実験・レシピはクエスト自身、再現は元の課題に書く。
@@ -456,10 +458,13 @@ function questAutoTarget(quest, rules) {
 //          shown: この挑戦で自動の見本を出したステップ番号の配列 }
 //   クリア済みのやり直し・止めたあと・見せたステップ・戻されたステップ・実演する動きが無いステップ・
 //   ノブがもう合っているステップでは出さない
-function questAutoDemo(quest, session, auto, patch, rules) {
+// stepMode = 今の手順の出し方（questStepMode）。耳で合わせる手順では出さない
+// （実演は、ノブを答えの位置まで回して見せる。出すのは、ヒントの最後の段だけ）
+function questAutoDemo(quest, session, auto, patch, rules, stepMode) {
   const rule = (rules || QUEST_AUTO)[quest.kind];
   const mode = rule ? rule.demo : 'off';
   if (mode !== 'each' && mode !== 'first') return false;
+  if (stepMode === 'ear') return false;
   if (!session || session.finished || !auto || auto.cleared || auto.skipped) return false;
   if (session.stepIdx < session.reached) return false; // 戻されたステップ（一度は自分でできている）
   if ((auto.shown || []).includes(session.stepIdx)) return false;
@@ -500,4 +505,127 @@ function questFlowNext(flow, hintsLeft) {
   if (flow.checked) return !flow.hinted && hintsLeft > 0 ? 'hint' : null;
   if (!flow.compared) return 'compare';
   return flow.touched ? 'check' : null;
+}
+
+// ---- 耳で合わせる手順（2回目以降のノブは、数値を伏せる） ----
+// 初めて触るノブの手順は、値つきの札とノブの目印で見せる（実験は、アプリが先に実演する）。
+// 2回目以降のノブの手順は、値を伏せて、手本の音を聴いて耳で合わせる。「ヒント」を押すたびに、
+// 向き → 範囲（値とノブの目印）→ 実演 の順に見える。
+//   実験の手本: 今の音に、その手順を手本どおりにした変更だけを重ねた音（questStepSample）
+//   レシピの手本: 完成形のまま
+// 決まりはここ1か所。'ear' を 'show' に変えると、その種類は全部の手順を値つきで出す（今までどおり）
+var QUEST_CLUES = { learn: 'ear', guide: 'ear' };
+
+// 値を伏せている間に、帯へ出す1行。指示文（say）の代わり。どのノブかは、下の札（「カットオフ ?」）が示す
+var QUEST_EAR_LINES = { learn: '手本と同じ音にして、弾こう', guide: '手本の音に近づけて、弾こう' };
+
+// 「触ったことがあるか」を数える鍵。ノブはIDごと、選択肢（波形・タイプ）とつなぎ先は値ごと。
+// 矩形を初めて選ぶ手順は、波形の部品を前に触っていても「初めて」になる（聴いたことの無い音は、耳では選べない）
+function questCondKey(cond) {
+  const def = paramById(cond.id);
+  return cond.id === 'mod1.dst' || (def && def.type === 'enum') ? cond.id + '=' + cond.value : cond.id;
+}
+
+// 手順で触るものの鍵（重複なし）。つなぐ元（mod1.src）は、画面に部品が無いので数えない
+function questStepKeys(step) {
+  const conds = questParamConds(step).filter((c) => paramById(c.id) && c.id !== 'mod1.src');
+  return [...new Set(conds.map(questCondKey))];
+}
+
+// クリア済みのクエスト（実験・レシピ）で触ったものの鍵。done は { クエストID: true }
+function questSeenKeys(quests, done) {
+  const seen = new Set();
+  for (const quest of quests) {
+    if (!(done || {})[quest.id]) continue;
+    for (const step of (quest.steps || [])) {
+      for (const key of questStepKeys(step)) seen.add(key);
+    }
+  }
+  return [...seen];
+}
+
+// 手順の出し方。'play' 鳴らすだけ / 'show' 値つきで見せる / 'ear' 値を伏せて耳で合わせる。
+// seen = クリア済みのクエストで触ったものの鍵（questSeenKeys）。今のクエストの前の手順で触ったものも数える。
+// 何度目でも見せる手順:
+//   音量（手本の音量は、自分の設定に合わせて鳴らす。音量の違いは、手本では聴けない）
+//   noEffect（動かしても音が変わらないことを確かめる手順。耳では合わせられない）
+//   clues が 'show' のクエスト（原因を探す・操作そのものを覚える、など。値を読むことに意味がある）
+function questStepMode(quest, i, seen, rules) {
+  const step = (quest.steps || [])[i];
+  const keys = step ? questStepKeys(step) : [];
+  if (keys.length === 0) return 'play';
+  if ((rules || QUEST_CLUES)[quest.kind] !== 'ear' || quest.clues === 'show' || step.noEffect) return 'show';
+  if (keys.includes('master.gain')) return 'show';
+  const known = new Set(seen || []);
+  for (let j = 0; j < i; j++) {
+    for (const key of questStepKeys(quest.steps[j])) known.add(key);
+  }
+  return keys.every((key) => known.has(key)) ? 'ear' : 'show';
+}
+
+// ヒントの段（押すたびに1つ進む）。'dir' 向き / 'range' 値とノブの目印 / 'demo' 実演。
+// 選択肢とつなぎ先には向きが無いので、最初の段を省く
+function questClueStages(step) {
+  const stages = ['range', 'demo'];
+  return Object.keys(questKnobTargets(step)).length > 0 ? ['dir'].concat(stages) : stages;
+}
+
+// 値を見せてよいか。level = 開いたヒントの数。範囲まで開いたら、見せる手順と同じ出し方にする
+function questClueShown(step, level) {
+  return level > questClueStages(step).indexOf('range');
+}
+
+// 向きのヒント。今の値から見て、合格の位置がどちらにあるか（'up' 上げる / 'down' 下げる / 'ok' もう合っている）。
+// 画面は、開いた時点の向きを出し続ける（回すたびに決め直すと、矢印が反転する位置で答えが分かる）
+function questStepDirections(step, patch) {
+  const dirs = {};
+  const targets = questKnobTargets(step);
+  const conds = questParamConds(step);
+  for (const id of Object.keys(targets)) {
+    if (conds.filter((c) => c.id === id).every((c) => questCondMet(c, patch))) dirs[id] = 'ok';
+    else dirs[id] = normParam(id, patch[id]) < targets[id].at ? 'up' : 'down';
+  }
+  return dirs;
+}
+
+const QUEST_DIR_TEXT = { up: '↑', down: '↓', ok: 'そのまま' };
+
+// 帯に出す札。耳で合わせる手順では、値を「?」にする（level = 開いたヒントの数、dirs = 開いた時点の向き）。
+// 伏せている間は、達成の印（met）も出さない。回しながら印を見れば、耳を使わずに合わせられてしまうため
+function questStepClues(step, patch, events, level, dirs) {
+  const chips = questStepChips(step, patch, events);
+  if (questClueShown(step, level || 0)) return chips;
+  return chips.map((chip) => {
+    if (chip.type === 'play') return { type: 'play', text: chip.text, met: false, hidden: true };
+    if (chip.type === 'wire') return { type: 'wire', text: 'LFO1 → ?', met: false, hidden: true };
+    const dir = dirs ? dirs[chip.id] : undefined;
+    return { type: 'param', id: chip.id, name: chip.name, text: QUEST_DIR_TEXT[dir] || '?', met: false, hidden: true };
+  });
+}
+
+// 耳で合わせる手順の、手本の音。今の音に、その手順を手本どおりにした変更だけを重ねる。
+// changes は、手順に入った時点で決めておく（questStepChanges。「以下・以上」の手順は、今の値で止める位置が変わるため）。
+// ほかのノブは今の音に従うので、前の手順で寄り道していても、手本と今の音の違いはその手順の分だけになる
+function questStepSample(changes, livePatch) {
+  return Object.assign({}, livePatch, changes);
+}
+
+// 耳で合わせる手順に入ったとき、その手順の手本の音を自動で鳴らすか。実験だけ
+// （レシピの手本は完成形のまま。開いたときに1回鳴らしているので、手順ごとには鳴らさない）。
+// クリア済みのやり直しでも鳴らす（手本の音が、課題そのものなので）。止めた人・もう鳴らした手順では鳴らさない
+function questAutoSample(quest, session, auto, stepMode) {
+  if (quest.kind !== 'learn' || stepMode !== 'ear') return false;
+  if (!session || session.finished || !auto || auto.skipped) return false;
+  return !(auto.shown || []).includes(session.stepIdx);
+}
+
+// ---- 再現の「近さの枠」（ブロックの縁が、お手本に近いほど太く光る） ----
+// 難しいランクほど、手がかりを減らす。
+//   live   ノブを回すたびに変わる
+//   check 「答え合わせ」を押した時点の近さだけを出す（そのあと動かしたブロックの枠は、古いので消す）
+//   off    出さない
+var QUEST_PROXIMITY = { B: 'live', A: 'check', S: 'off' };
+
+function questProximityRule(rank) {
+  return QUEST_PROXIMITY[rank] || 'off';
 }

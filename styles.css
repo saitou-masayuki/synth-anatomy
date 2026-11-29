@@ -571,6 +571,9 @@ body.train-home #modeTabs, body.train-home #presetSelect, body.train-home #prese
   transform: rotate(45deg); margin-right: 2px;
 }
 .step-chip.play-next { background: var(--accent); color: var(--accent-ink); }
+/* 値を伏せている札（耳で合わせる手順）。「?」と、ヒントの向き（↑↓）を基調色で出す */
+.step-chip.chip-hidden { border-style: dashed; }
+.step-chip.chip-hidden b { color: var(--accent); }
 /* ノブの上の目印: 細い弧が合格の範囲、太い線が止める位置。値の弧（基調色）と紛れないよう、文字色で描く */
 .quest-target { fill: none; stroke: var(--text); stroke-width: 2; pointer-events: none; }
 .quest-target path { opacity: .55; }
