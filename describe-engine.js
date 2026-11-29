@@ -33,7 +33,7 @@ var DESCRIBE = {
   },
   'oscA.wtPos': () => ({
     effect: 'サイン→三角→ノコギリ→矩形の間を連続移動。「削る」のではなく波形自体が変わるのがウェーブテーブルの本質です',
-    watch: 'OSC出口の波形の形がなめらかに変わるのに注目',
+    watch: 'OSC出口の波形の形が滑らかに変わるのに注目',
   }),
   'oscA.octave': (prev, next) => ({
     effect: next > prev ? '音がオクターブ単位で高くなります' : '音がオクターブ単位で低くなります。-1〜-2はベースの定番',
@@ -72,7 +72,7 @@ var DESCRIBE = {
     if (patch['filter.type'] === 'hp12') {
       return next > prev
         ? {
-          effect: '低い成分が下から削られて、音が軽くうすくなります。上げきると、音がほとんど消えます。' + wah,
+          effect: '低い成分が下から削られて、音が軽く薄くなります。上げきると、音がほとんど消えます。' + wah,
           watch: 'FILTER出口のスペクトルの左側（低域）が沈むのに注目',
         }
         : {
@@ -202,7 +202,7 @@ function describeNoHarmonics(patch) {
 
 // 倍音の無い音にフィルターをかけても、音色（倍音のバランス）は変わらない。変わるのは音量で、
 // ローパスなら音の高さより下まで下げたとき、ハイパスなら音の高さより上まで上げたときに、音そのものが小さくなる
-var DESCRIBE_NO_HARMONICS = 'いまの波形は倍音がほとんど無いので、フィルターを動かしても音色はあまり変わらず、変わるのは主に音量です。ノコギリや矩形にすると違いがはっきりします';
+var DESCRIBE_NO_HARMONICS = '今の波形は倍音がほとんど無いので、フィルターを動かしても音色はあまり変わらず、変わるのは主に音量です。ノコギリや矩形にすると違いがはっきりします';
 var DESCRIBE_LFO_UNWIRED = 'LFO1 がどのノブにもつながっていないので、音は変わりません。「LFO1をノブにつなぐ」でつなぐと効きます';
 var DESCRIBE_LFO_WT_OFF = 'LFO1 は WT位置につながっていますが、波形が「WTベーシック」ではないので、音は揺れません。波形を「WTベーシック」にすると効きます';
 
@@ -218,7 +218,7 @@ function describeCaveat(id, patch) {
     case 'ampEnv.decay':
       // 「変わらない」と言えるのは100%のときだけ（95%でも、下がり方は少し変わる）
       return patch['ampEnv.sustain'] >= 0.99
-        ? 'いまはサステインが100%なので、ディケイを変えても音は変わりません（下がっていく先が無いため）。サステインを下げると効きます'
+        ? '今はサステインが100%なので、ディケイを変えても音は変わりません（下がっていく先が無いため）。サステインを下げると効きます'
         : null;
     case 'filter.cutoff':
     case 'filter.type':
@@ -230,7 +230,7 @@ function describeCaveat(id, patch) {
         : null;
     case 'oscA.wtPos':
       return patch['oscA.wave'] !== 'wt.basic'
-        ? 'いまの波形は「WTベーシック」ではないので、WT位置を回しても音は変わりません。波形を「WTベーシック」にすると効きます'
+        ? '今の波形は「WTベーシック」ではないので、WT位置を回しても音は変わりません。波形を「WTベーシック」にすると効きます'
         : null;
     case 'lfo1.shape':
     case 'lfo1.rateHz': {

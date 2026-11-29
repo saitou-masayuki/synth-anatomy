@@ -41,25 +41,17 @@
       </div>
       <div class="bar-right">
         <span class="view-tabs" id="modeTabs">
-          <button id="modeSimple" type="button">かんたん表示</button>
-          <button id="modeFull" type="button">くわしい表示</button>
+          <button id="modeSimple" type="button">簡単表示</button>
+          <button id="modeFull" type="button">詳しい表示</button>
         </span>
-        <select id="presetSelect" title="保存した音を呼び出す"></select>
+        <select id="presetSelect" aria-label="保存した音を呼び出す"></select>
         <button class="text-btn" id="presetSave" type="button">音を保存</button>
         <button class="text-btn" id="presetInit" type="button">最初に戻す</button>
-        <button class="icon-btn" id="themeBtn" type="button" title="明るさ切替">◐</button>
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="明るさ切替">◐</button>
       </div>
     </header>
 
-    <div id="modeDesc"></div>
-
     <main id="main">
-      <div id="introBanner" hidden>
-        <span id="introText">はじめての方へ: 「鍛える」では、ノブを1つ動かすところから順番に、音作りを身につけられます。</span>
-        <button class="text-btn" id="introGo" type="button">鍛えるを開く</button>
-        <button class="text-btn" id="introClose" type="button">閉じる</button>
-      </div>
-
       <!-- 鍛えるの最初の画面（道のり）。クエストに挑戦していない間だけ表示し、シンセ本体は隠す -->
       <section id="trainHome" hidden></section>
 
@@ -126,20 +118,13 @@
           <div class="mod-assign">
             <button class="assign-btn" id="assignBtn" type="button">LFO1をノブにつなぐ</button>
             <div class="assigned" id="assignedList"></div>
-            <div style="font-size:10.5px; color: var(--text-faint); line-height:1.5;">
-              揺れているノブでは、外周のリングが揺れの範囲を示し、点が実際の位置を動きます（深さが0%のときは出ません。Serum/Vitalのモッドリングと同じ表示）
-            </div>
           </div>
         </section>
       </div>
       </div>
 
-      <section id="lessonPanel" class="block" hidden>
-        <div id="lessonBody"></div>
-      </section>
-
       <div id="readout">
-        <span class="ro-badge">今なにが起きた？</span>
+        <span class="ro-badge">今何が起きた？</span>
         <div class="ro-body">
           <div class="ro-action" id="roAction">鍵盤を弾いてみよう</div>
           <div class="ro-detail" id="roDetail">音が出たらノブを回すと、ここに「何をしたか・音がどうなるか・どこを見るか」が表示されます。PCキーボード（A W S E D…）でも演奏できます。</div>
@@ -149,14 +134,13 @@
 
       <div id="kbWrap">
         <svg id="kb"></svg>
-        <div class="kb-hint">クリック/タッチで演奏 ・ PCキー: A W S E D F T G Y H U J K … ・ Z/X でオクターブ移動 ・ ドラッグで音を滑らせられます</div>
+        <div class="kb-hint">PCキー: A W S E D F T G Y H U J K ・ Z / X でオクターブ</div>
       </div>
     </main>
 
     <footer>
-      <span class="lg-audio">━▶ 音声の流れ</span>
-      <span class="lg-mod">〜▶ モジュレーション（揺れ）</span>
-      <span>ノブ: 縦ドラッグで変更 / Shift+ドラッグで微調整 / ホイール / ダブルクリックで初期値</span>
+      <span class="lg-audio">音声の流れ</span>
+      <span class="lg-mod">揺れ</span>
     </footer>
   </div>
 

@@ -613,3 +613,57 @@ test('実験・レシピの題名とねらいは、クエスト自身のもの�
 test('元の課題が見つからない再現クエストは、IDを題名にして画面に undefined を出さない', () => {
   assert.deepEqual(plain(questInfo({ id: 'gone', kind: 'challenge', recipe: 'gone' }, [])), { title: 'gone', goal: '' });
 });
+
+test('ノブの印は回転量で示し、選択肢・つなぎ先・演奏を除く', () => {
+  const id = 'filter.cutoff';
+  const n = (v) => ctx.normParam(id, v);
+  const targets = (done) => plain(ctx.questKnobTargets({ done }));
+  const cond = (op, value, show) => ({ id, op, value, show });
+  assert.deepEqual(targets([cond('near', 1000)])[id],
+    { lo: n(1000) - ctx.RECIPE_DEFAULT_TOL, hi: n(1000) + ctx.RECIPE_DEFAULT_TOL, at: n(1000) });
+  assert.deepEqual(targets([{ ...cond('near', 20), tol: 0.1 }])[id], { lo: 0, hi: 0.1, at: 0 });
+  assert.deepEqual(targets([{ ...cond('near', 18000), tol: 0.1 }])[id], { lo: 0.9, hi: 1, at: 1 });
+  assert.deepEqual(targets([cond('gte', 800)])[id], { lo: n(800), hi: 1, at: n(800) });
+  assert.deepEqual(targets([cond('lte', 1500, 1200)])[id], { lo: 0, hi: n(1500), at: n(1200) });
+  const bounds = [cond('lte', 1500, 1200), cond('gte', 800)];
+  for (const pair of [bounds, bounds.slice().reverse()]) {
+    assert.deepEqual(targets(pair)[id], { lo: n(800), hi: n(1500), at: n(1200) });
+  }
+  const at = ctx.normParam('oscA.octave', -1);
+  assert.deepEqual(targets([{ id: 'oscA.octave', op: 'is', value: -1 },
+    { id: 'oscA.wave', op: 'is', value: 'square' }, { id: 'mod1.dst', op: 'is', value: 'none' },
+    { id: 'mod1.src', op: 'is', value: 'none' }, { ev: 'play' }]), { 'oscA.octave': { lo: at, hi: at, at } });
+});
+
+test('札は条件順に並び、同じノブの範囲とつなぐ操作をまとめる', () => {
+  const step = { done: [
+    { id: 'oscA.wave', op: 'is', value: 'sine' }, { id: 'filter.cutoff', op: 'gte', value: 800 },
+    { ev: 'play' }, { id: 'filter.cutoff', op: 'lte', value: 1500, show: 1000 },
+    { id: 'mod1.src', op: 'is', value: 'lfo1' }, { id: 'mod1.dst', op: 'is', value: 'oscA.pitch' },
+  ] };
+  const patch = patchWith({ 'oscA.wave': 'sine', 'filter.cutoff': 1800, 'mod1.dst': 'oscA.pitch' });
+  assert.deepEqual(plain(ctx.questStepChips(step, patch, {})), [
+    { type: 'param', id: 'oscA.wave', name: 'OSC A 波形', text: 'サイン', met: true },
+    { type: 'param', id: 'filter.cutoff', name: 'カットオフ', text: '1kHz', met: false },
+    { type: 'play', text: '弾く', met: false }, { type: 'wire', text: 'LFO1 → ファイン', met: false },
+  ]);
+  Object.assign(patch, { 'filter.cutoff': 900, 'mod1.src': 'lfo1' });
+  assert.ok(ctx.questStepChips(step, patch, { play: true }).every((c) => c.met));
+});
+
+test('札は方向・整数・近似値をノブと同じ単位で示す', () => {
+  const step = { done: [
+    { id: 'lfo1.shape', op: 'is', value: 'tri' }, { id: 'oscA.octave', op: 'is', value: -1 },
+    { id: 'ampEnv.attack', op: 'lte', value: 0.03, show: 0.01 }, { id: 'filter.cutoff', op: 'gte', value: 8000 },
+    { id: 'mod1.amt', op: 'near', value: 0.5 }, { id: 'mod1.dst', op: 'is', value: 'none' },
+  ] };
+  const chips = plain(ctx.questStepChips(step, defaultPatch(), {}));
+  assert.equal(chips[0].name, 'LFO1 波形');
+  assert.deepEqual(chips.map((c) => c.text), ['三角', '-1oct', '↓ 10ms', '↑ 8kHz', '50%', 'LFO1 を外す']);
+});
+
+test('結果の1行は short を優先し、無ければ最初の句点の手前まで', () => {
+  assert.equal(ctx.questStepHeadline({ learned: '一文目。二文目。' }), '一文目');
+  assert.equal(ctx.questStepHeadline({ learned: '句点なし' }), '句点なし');
+  assert.equal(ctx.questStepHeadline({ learned: '長い説明。', short: '説明' }), '説明');
+});

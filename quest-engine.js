@@ -42,6 +42,74 @@ function questParamConds(step) {
   return ((step && step.done) || []).filter((c) => !c.ev);
 }
 
+// 同じノブの上下限は一組として扱う。show はどちらの条件に書いてもよい。
+function questShownValue(conditions) {
+  const shown = conditions.find((c) => c.show !== undefined);
+  return shown ? shown.show : conditions[0].value;
+}
+
+function questKnobTargets(step) {
+  const targets = {};
+  const conds = questParamConds(step);
+  for (const c of conds) {
+    const def = paramById(c.id);
+    if (!def || def.ui !== 'knob' || targets[c.id]) continue;
+    const group = conds.filter((other) => other.id === c.id);
+    const at = normParam(c.id, questShownValue(group));
+    let lo = at, hi = at;
+    if (c.op === 'near') {
+      const tol = c.tol === undefined ? RECIPE_DEFAULT_TOL : c.tol;
+      lo = Math.max(0, at - tol);
+      hi = Math.min(1, at + tol);
+    } else if (c.op === 'gte' || c.op === 'lte') {
+      const lower = group.find((bound) => bound.op === 'gte');
+      const upper = group.find((bound) => bound.op === 'lte');
+      lo = lower ? normParam(c.id, lower.value) : 0;
+      hi = upper ? normParam(c.id, upper.value) : 1;
+    }
+    targets[c.id] = { lo, hi, at };
+  }
+  return targets;
+}
+
+const QUEST_BLOCK_NAMES = { oscA: 'OSC A', filter: 'FILTER', ampEnv: 'ENV1', lfo1: 'LFO1', mod: 'LFO1', master: 'OUT' };
+
+function questStepChips(step, patch, events) {
+  const chips = [];
+  const seen = new Set();
+  const conds = (step && step.done) || [];
+  for (const c of conds) {
+    if (c.ev === 'play') {
+      chips.push({ type: 'play', text: '弾く', met: questCondMet(c, patch, events) });
+      continue;
+    }
+    const def = paramById(c.id);
+    if (!def || c.id === 'mod1.src' || seen.has(c.id)) continue;
+    seen.add(c.id);
+    if (c.id === 'mod1.dst') {
+      const dest = MOD_DESTS.find((d) => d.id === c.value);
+      const text = dest ? 'LFO1 → ' + paramById(dest.knob).name : 'LFO1 を外す';
+      const met = conds.filter((other) => other.id === c.id || other.id === 'mod1.src')
+        .every((other) => questCondMet(other, patch));
+      chips.push({ type: 'wire', text, met });
+      continue;
+    }
+    const group = conds.filter((other) => other.id === c.id);
+    const met = group.every((other) => questCondMet(other, patch));
+    const ambiguous = PARAMS.some((p) => p.name === def.name && p.block !== def.block);
+    const name = ambiguous ? QUEST_BLOCK_NAMES[def.block] + ' ' + def.name : def.name;
+    let text = fmtValue(c.id, questShownValue(group));
+    if (group.length === 1 && c.op === 'lte') text = '↓ ' + text;
+    if (group.length === 1 && c.op === 'gte') text = '↑ ' + text;
+    chips.push({ type: 'param', id: c.id, name, text, met });
+  }
+  return chips;
+}
+
+function questStepHeadline(step) {
+  return step.short || step.learned.split('。')[0];
+}
+
 // ステップの完了判定。条件が1つも無いステップは完了にしない（勝手に先へ進ませない）
 function questStepMet(step, patch, events) {
   const conds = (step && step.done) || [];

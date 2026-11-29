@@ -117,7 +117,7 @@ var PARAMS = [
     id: 'lfo1.shape', block: 'lfo1', name: '波形', nameEn: 'Shape',
     type: 'enum', ui: 'select', default: 'sine', phase: 1,
     values: [
-      { v: 'sine', name: 'サイン', short: 'なめらかな揺れ。ビブラート・ワウに' },
+      { v: 'sine', name: 'サイン', short: '滑らかな揺れ。ビブラート・ワウに' },
       { v: 'tri', name: '三角', short: '直線的な往復。サインより機械的' },
       { v: 'saw', name: 'ノコギリ', short: '徐々に上がって一気に戻る。ライザー的な揺れ' },
       { v: 'square', name: '矩形', short: '2つの値を行き来。トリル・オンオフ的な揺れ' },

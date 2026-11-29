@@ -41,7 +41,7 @@ test('章とクエストが存在し、IDが重複しない', () => {
   const questIds = QUESTS.map((q) => q.id);
   assert.equal(new Set(questIds).size, questIds.length, 'クエストIDが重複');
   for (const c of QUEST_CHAPTERS) {
-    assert.ok(c.title && c.sub, `${c.id}: 章の title / sub がない`);
+    assert.ok(c.title && c.tag && c.tag.length <= 6, `${c.id}: 章の題名または6字以内の tag がない`);
   }
 });
 
@@ -471,4 +471,41 @@ test('画面に出る文は、配線を「つなぐ」で書く（割当・配�
 test('言葉の点検は、決まりに反する文を実際に検出できる', () => {
   assert.match('LFOを割り当てたノブ', /割当|割り当て|配線|変調/);
   assert.deepEqual(collectStrings({ a: ['x', { b: 'y' }], c: 3 }, []), ['x', 'y']);
+});
+
+test('クエストの題名は重複せず12字以内、結果の1行は32字以内', () => {
+  const titles = QUESTS.map((q) => ctx.questInfo(q, RECIPES).title);
+  assert.equal(new Set(titles).size, titles.length);
+  for (const title of titles) assert.ok(title.length <= 12, title);
+  for (const q of STEP_QUESTS()) {
+    for (const step of q.steps) {
+      const first = step.learned.split('。')[0];
+      assert.ok(ctx.questStepHeadline(step).length <= 32, first);
+      if (step.short !== undefined) {
+        assert.ok(first.length > 32 && step.short.length > 0 && step.short.length < first.length, first);
+        let pos = 0;
+        for (const ch of first) if (ch === step.short[pos]) pos++;
+        assert.equal(pos, step.short.length, step.short);
+      }
+    }
+  }
+});
+
+// 本文の文字だけを数える。タグ・属性・コメント・スクリプト・空白は含めない。
+function visibleHtmlText() {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  return html.split('<body>')[1].replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').replace(/<[^>]*>/g, '');
+}
+
+test('画面と教材の表記を漢字にそろえる', () => {
+  const texts = collectStrings([QUEST_CHAPTERS, QUESTS, RECIPES, ctx.PARAMS, ctx.MOD_DESTS], []);
+  for (const text of texts.concat(visibleHtmlText())) {
+    assert.doesNotMatch(text, /つぎ|いまの|むずかし|なおす|ねらっ|まるい|うすい|きまぐれ|ゆらめ|くり返/);
+  }
+});
+
+test('画面に常設する本文の文字数を抑える', () => {
+  const count = visibleHtmlText().replace(/\s/g, '').length;
+  assert.ok(count > 0 && count <= 334, String(count));
 });

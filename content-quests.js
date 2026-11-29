@@ -31,18 +31,18 @@
 // 手本どおりに進めた各ステップが「聴こえる状態」かどうかも、テストが機械的に点検する。
 
 var QUEST_CHAPTERS = [
-  { id: 'osc', title: '音の素材', sub: 'OSC A（オシレーター）で、波形と高さを選ぶ' },
-  { id: 'filter', title: '削る', sub: 'FILTER（フィルター）で、明るさとクセを決める' },
-  { id: 'env', title: '時間で変える', sub: 'ENV1（エンベロープ）で、鳴り始めから消えるまでの形を決める' },
-  { id: 'lfo', title: '揺らす', sub: 'LFO1 で、ノブを自動で動かす' },
-  { id: 'design', title: '組み立てる', sub: '覚えた部品を組み合わせて、ねらった音を作る' },
+  { id: 'osc', title: '音の素材', tag: 'OSC' },
+  { id: 'filter', title: '削る', tag: 'FILTER' },
+  { id: 'env', title: '時間で変える', tag: 'ENV' },
+  { id: 'lfo', title: '揺らす', tag: 'LFO' },
+  { id: 'design', title: '組み立てる', tag: '総合' },
 ];
 
 var QUESTS = [
   // ===== 1章 音の素材 =====
   {
     id: 'osc-hello', chapter: 'osc', kind: 'learn',
-    title: '音を出して、音量を合わせる',
+    title: '音量を合わせる',
     goal: '鍵盤で音を出し、2か所ある音量のノブの違いを知る',
     intro: 'まずは音を出すところから。音が出ないときは、端末の音量と消音の設定を確かめましょう。パソコンならAやSのキーでも弾けます。',
     audition: { notes: [60, 64, 67], dur: 0.6 },
@@ -66,7 +66,7 @@ var QUESTS = [
         say: 'OUTの「音量」を40%くらいに合わせて、弾こう',
         focus: ['master.gain'],
         done: [{ id: 'master.gain', op: 'near', value: 0.4 }, { ev: 'play' }],
-        learned: 'ノブの下の数字を見ながら、値を合わせられました。OUTの音量は、すべての加工が終わった最後の出口の音量です。耳を守るため、上げすぎに注意しましょう。',
+        learned: 'ノブの下の数字を見ながら、値を合わせられました。OUTの音量は、全ての加工が終わった最後の出口の音量です。耳を守るため、上げすぎに注意しましょう。',
         watch: 'master',
       },
       {
@@ -91,7 +91,7 @@ var QUESTS = [
         say: 'OSC Aの「波形」をサインにして、弾こう',
         focus: ['oscA.wave'],
         done: [{ id: 'oscA.wave', op: 'is', value: 'sine' }, { ev: 'play' }],
-        learned: '丸くて素直な「ポー」という音。OSC出口のスペクトルの山が1本だけになりました。倍音を含まない、いちばんシンプルな波です。',
+        learned: '丸くて素直な「ポー」という音。OSC出口のスペクトルの山が1本だけになりました。倍音を含まない、一番シンプルな波です。',
         watch: 'oscA',
       },
       {
@@ -112,7 +112,7 @@ var QUESTS = [
         say: 'OSC Aの「波形」をノコギリに戻して、弾こう',
         focus: ['oscA.wave'],
         done: [{ id: 'oscA.wave', op: 'is', value: 'saw' }, { ev: 'play' }],
-        learned: 'いちばん明るくジリジリした音。スペクトルの山がすき間なく並びます。全部の倍音を含むので、次の章のFILTERで削る素材にいちばん向いています。',
+        learned: '一番明るくジリジリした音。スペクトルの山が隙間なく並びます。全部の倍音を含むので、次の章のFILTERで削る素材に一番向いています。',
         watch: 'oscA',
       },
     ],
@@ -151,7 +151,8 @@ var QUESTS = [
         say: '「半音」を0stに戻し、「ファイン」を+90c以上に回して弾こう',
         focus: ['oscA.semi', 'oscA.fine'],
         done: [{ id: 'oscA.semi', op: 'is', value: 0 }, { id: 'oscA.fine', op: 'gte', value: 90, show: 100 }, { ev: 'play' }],
-        learned: 'ファインはセント（半音の100分の1）刻みの微調整で、+100cでちょうど半音1つ分。ふだんは数セントだけ動かして、音程をぴったり合わせるのに使います。',
+        learned: 'ファインはセント（半音の100分の1）刻みの微調整で、+100cでちょうど半音1つ分。普段は数セントだけ動かして、音程をぴったり合わせるのに使います。',
+        short: 'ファインはセント刻みの微調整で、+100cでちょうど半音1つ分',
         watch: 'oscA',
       },
     ],
@@ -159,7 +160,7 @@ var QUESTS = [
   },
   {
     id: 'osc-wt', chapter: 'osc', kind: 'learn',
-    title: 'WT位置で波形を変形させる',
+    title: 'WT位置で変形',
     goal: 'ウェーブテーブル（何枚かの波形を順に並べた表）の読み出し位置を動かし、素材そのものが変わるのを見る',
     intro: 'WT は、ウェーブテーブルの略です。WTベーシックは、サイン→三角→ノコギリ→矩形の4枚を順に並べた表で、「WT位置」のノブで表のどこを読むかを選びます。このノブが効くのは、波形がWTベーシックのときだけです。',
     audition: { notes: [57], dur: 4 },
@@ -187,10 +188,10 @@ var QUESTS = [
         watch: 'oscA',
       },
       {
-        say: '「くり返す」で鳴らしながら、「WT位置」を100%まで回そう',
+        say: '「繰り返す」で鳴らしながら、「WT位置」を100%まで回そう',
         focus: ['oscA.wtPos'],
         done: [{ id: 'oscA.wtPos', op: 'gte', value: 0.95, show: 1 }, { ev: 'play' }],
-        learned: '最後は矩形に。回している間、音色がなめらかに変わり続けました。波形（素材）そのものが、少しずつ入れ替わっていくのがウェーブテーブルです。',
+        learned: '最後は矩形に。回している間、音色が滑らかに変わり続けました。波形（素材）そのものが、少しずつ入れ替わっていくのがウェーブテーブルです。',
         watch: 'oscA',
       },
     ],
@@ -226,7 +227,7 @@ var QUESTS = [
         watch: 'oscA',
       },
       {
-        say: '「いまの音」のボタンか鍵盤で、メロディを弾こう',
+        say: '「今の音」のボタンか鍵盤で、メロディを弾こう',
         focus: [],
         done: [{ ev: 'play' }],
         learned: 'ピコピコ音の完成。使ったのは、波形・オクターブ・レベルの3つだけ。素材と高さを選ぶのが、音作りの第一歩です。',
@@ -256,7 +257,7 @@ var QUESTS = [
         say: '「カットオフ」をさらに200Hz以下まで下げて、弾こう',
         focus: ['filter.cutoff'],
         done: [{ id: 'filter.cutoff', op: 'lte', value: 200 }, { ev: 'play' }],
-        learned: '低い成分しか残らず、毛布をかぶせたようなぼやけた音に。下げすぎると、もとの高さの成分まで削れて音量も小さくなります。',
+        learned: '低い成分しか残らず、毛布をかぶせたようなぼやけた音に。下げすぎると、元の高さの成分まで削れて音量も小さくなります。',
         watch: 'filter',
       },
       {
@@ -301,7 +302,7 @@ var QUESTS = [
         watch: 'filter',
       },
       {
-        say: '「くり返す」で鳴らしながら、「カットオフ」を3〜6kHzへ上げよう',
+        say: '「繰り返す」で鳴らしながら、「カットオフ」を3〜6kHzへ上げよう',
         focus: ['filter.cutoff'],
         done: [{ id: 'filter.cutoff', op: 'gte', value: 3000, show: 4500 }, { id: 'filter.cutoff', op: 'lte', value: 6000 }, { ev: 'play' }],
         learned: '山が右へ動き、「ミュー」と声のように明るく変わりました。強調された山ごと動くので、ただ削るよりも変化がはっきり聴こえます。',
@@ -326,7 +327,7 @@ var QUESTS = [
   },
   {
     id: 'filter-types', chapter: 'filter', kind: 'learn',
-    title: '削る場所を変える（タイプ）',
+    title: '削る場所を変える',
     goal: 'ハイパス・バンドパスに切り替えて、削る場所の違いを聴く',
     intro: 'FILTERの「タイプ」は、どちら側を削るかの切り替えです。ローパスは低い方を、ハイパスは高い方を、バンドパスは真ん中だけを通します。カットオフは最初から1kHzにしてあります。',
     audition: { notes: [48, 55, 60], dur: 0.7 },
@@ -344,6 +345,7 @@ var QUESTS = [
         focus: ['filter.cutoff'],
         done: [{ id: 'filter.cutoff', op: 'lte', value: 200 }, { ev: 'play' }],
         learned: 'ハイパスでは、カットオフを下げるほど削る量が減って、元の音に近づきます。ローパスとは、回す向きの意味が逆です。',
+        short: 'ハイパスでは、カットオフを下げるほど元の音に近づきます',
         watch: 'filter',
       },
       {
@@ -357,7 +359,7 @@ var QUESTS = [
         say: '「タイプ」をローパスに戻して、弾こう',
         focus: ['filter.type'],
         done: [{ id: 'filter.type', op: 'is', value: 'lp12' }, { ev: 'play' }],
-        learned: '1kHzより上が削られた、こもった音になりました。同じカットオフでも、タイプしだいで残る場所が変わります。',
+        learned: '1kHzより上が削られた、こもった音になりました。同じカットオフでも、タイプ次第で残る場所が変わります。',
         watch: 'filter',
       },
     ],
@@ -390,10 +392,11 @@ var QUESTS = [
         focus: ['filter.reso'],
         done: [{ id: 'filter.reso', op: 'near', value: 0.6 }, { ev: 'play' }],
         learned: 'カットオフの位置に山ができて、鼻にかかったようなクセが加わりました。カットオフが低いので、クセがはっきり聴こえます。',
+        short: 'カットオフの位置に山ができて、クセが加わりました',
         watch: 'filter',
       },
       {
-        say: '「いまの音」のボタンを押して、フレーズとして聴こう',
+        say: '「今の音」のボタンを押して、フレーズとして聴こう',
         focus: [],
         done: [{ ev: 'play' }],
         learned: '太いベースの完成。素材を低くして、削って、削り目を強調する。この3手はベース作りの定番です。',
@@ -407,7 +410,7 @@ var QUESTS = [
   // ===== 3章 時間で変える =====
   {
     id: 'env-attack', chapter: 'env', kind: 'learn',
-    title: 'アタック：鳴り始めの速さ',
+    title: 'アタック',
     goal: 'アタック（押してから最大の音量になるまでの時間）で、音の立ち上がりを変える',
     intro: 'ここからは音量の「時間の形」です。ENV1ブロックのグラフ（エンベロープの形と現在位置）を見ながら進めましょう。まずは鳴り始めのアタックです。ms は1000分の1秒、s は秒です。',
     audition: { notes: [60], dur: 1.5 },
@@ -439,7 +442,7 @@ var QUESTS = [
   },
   {
     id: 'env-release', chapter: 'env', kind: 'learn',
-    title: 'リリース：離したあとの余韻',
+    title: 'リリース',
     goal: 'リリース（鍵盤を離してから音が消えるまでの時間）で、余韻の長さを変える',
     intro: 'アタックは、鍵盤を押さえている間の話でした。リリースは、鍵盤を離したあとの話です。',
     audition: { notes: [60], dur: 0.4 },
@@ -464,6 +467,7 @@ var QUESTS = [
         focus: ['ampEnv.release'],
         done: [{ id: 'ampEnv.release', op: 'gte', value: 1.5, show: 2 }, { ev: 'play' }],
         learned: '次の鍵盤を弾くと、前の余韻はそこで終わって新しい音に切り替わります。このシンセは同時に1音だけ鳴らす（モノフォニック）ので、和音も鳴りません。',
+        short: '次の鍵盤を弾くと、前の余韻は終わって新しい音に切り替わります',
         watch: 'ampEnv',
       },
     ],
@@ -471,7 +475,7 @@ var QUESTS = [
   },
   {
     id: 'env-decay', chapter: 'env', kind: 'learn',
-    title: 'サステインとディケイ：押さえている間',
+    title: 'サステインとディケイ',
     goal: 'サステイン（押さえている間に保つ音量）とディケイ（そこまで下がる時間）の関係を知る',
     intro: '鍵盤を押さえ続けると、音量は「最大 → サステインの高さ」へ下がって落ち着きます。その下がるのにかかる時間がディケイです。',
     audition: { notes: [60, 67], dur: 1.5 },
@@ -488,7 +492,8 @@ var QUESTS = [
         say: '「ディケイ」を1.50sくらいまで長くして、弾こう',
         focus: ['ampEnv.decay'],
         done: [{ id: 'ampEnv.decay', op: 'gte', value: 1.2, show: 1.5 }, { ev: 'play' }],
-        learned: '消えるまでの時間がのびて、ピアノのように余韻を残しながら小さくなりました。ディケイは、最大の音量からサステインまで下がる時間です。',
+        learned: '消えるまでの時間が延びて、ピアノのように余韻を残しながら小さくなりました。ディケイは、最大の音量からサステインまで下がる時間です。',
+        short: 'ピアノのように余韻を残しながら小さくなりました',
         watch: 'ampEnv',
       },
       {
@@ -568,7 +573,7 @@ var QUESTS = [
   // ===== 4章 揺らす =====
   {
     id: 'lfo-connect', chapter: 'lfo', kind: 'learn',
-    title: 'LFOをつなぐ：音量を揺らす',
+    title: 'LFOをつなぐ',
     goal: 'LFO1をノブにつないで、「深さ」と「速さ」で揺れがどう変わるかを知る',
     intro: 'LFO（エルエフオー）は、人の代わりにノブを周期的に回し続ける仕掛けです。まずは音量のノブ（OSC Aのレベル）につなぎます。揺れが聴きやすいように、サステインを100%、レベルを60%にしてあります。',
     audition: { notes: [60], dur: 4 },
@@ -593,6 +598,7 @@ var QUESTS = [
         focus: ['mod1.amt'],
         done: [{ id: 'mod1.amt', op: 'near', value: 0.5 }, { ev: 'play' }],
         learned: '揺れ幅が半分になり、音が消えずに大きくなったり小さくなったりします。リングの長さが、そのまま揺れ幅です。',
+        short: '音が消えずに大きくなったり小さくなったりします',
         watch: 'oscA',
       },
       {
@@ -614,7 +620,7 @@ var QUESTS = [
   },
   {
     id: 'lfo-vibrato', chapter: 'lfo', kind: 'learn',
-    title: '音の高さを揺らす：ビブラート',
+    title: 'ビブラート',
     goal: 'LFO1をピッチ（音の高さ）につなぎ、ほんの少しだけ揺らして歌うような音にする',
     intro: '今度はLFO1を音の高さにつなぎます。ピッチ専用のノブは無いので、OSC Aの「ファイン」のノブをクリックすると、ピッチにつながります。',
     audition: { notes: [67], dur: 4 },
@@ -625,6 +631,7 @@ var QUESTS = [
         focus: ['@assign', 'oscA.fine'],
         done: [{ id: 'mod1.src', op: 'is', value: 'lfo1' }, { id: 'mod1.dst', op: 'is', value: 'oscA.pitch' }, { ev: 'play' }],
         learned: '深さ50%だと、音の高さが上下に半オクターブも揺れて、サイレンのような音に。ピッチは少しの揺れでも目立つので、深さはほんの少しで十分です。',
+        short: '深さ50%だと、音の高さが上下に揺れて、サイレンのような音に',
         watch: 'oscA',
       },
       {
@@ -646,7 +653,7 @@ var QUESTS = [
   },
   {
     id: 'lfo-wah', chapter: 'lfo', kind: 'learn',
-    title: '明るさを揺らす：ワウ',
+    title: 'ワウ',
     goal: 'LFO1をカットオフにつないで、音の明るさを自動で開け閉めする',
     intro: 'カットオフを揺らすと、音が「ワウワウ」としゃべるように動きます。揺らす前に、揺れの中心になるカットオフの位置を先に決めておくのがコツです。',
     audition: { notes: [48], dur: 4 },
@@ -671,6 +678,7 @@ var QUESTS = [
         focus: ['filter.reso'],
         done: [{ id: 'filter.reso', op: 'gte', value: 0.4, show: 0.55 }, { id: 'filter.reso', op: 'lte', value: 0.7 }, { ev: 'play' }],
         learned: '強調された山も一緒に動くので、「ワウ」がしゃべるようにはっきりしました。カットオフを揺らすときは、レゾナンスがよく効きます。',
+        short: '強調された山も一緒に動くので、「ワウ」がはっきりしました',
         watch: 'filter',
       },
       {
@@ -685,17 +693,17 @@ var QUESTS = [
   },
   {
     id: 'lfo-shapes', chapter: 'lfo', kind: 'learn',
-    title: '揺れの形を変える：LFOの波形',
+    title: 'LFOの波形',
     goal: 'LFO1の波形を切り替えて、同じつなぎ方でも揺れの性格が変わることを聴く',
     intro: 'LFOにも波形があります。今回はLFO1を最初から音の高さにつないであります。LFO1ブロックの「波形」を切り替えて、揺れ方を聴き比べましょう（OSC Aの「波形」とは別の切り替えです）。',
     audition: { notes: [64], dur: 4 },
     init: { 'ampEnv.sustain': 1, 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.pitch', 'mod1.amt': 0.25, 'lfo1.rateHz': 1 },
     steps: [
       {
-        say: 'まずはそのまま弾いて、なめらかな揺れ（サイン）を聴こう',
+        say: 'まずはそのまま弾いて、滑らかな揺れ（サイン）を聴こう',
         focus: [],
         done: [{ ev: 'play' }],
-        learned: '音の高さが、ウィーン、ウィーンとなめらかに上下しています。LFO1の波形がサインなので、揺れもなめらかな波の形です。',
+        learned: '音の高さが、ウィーン、ウィーンと滑らかに上下しています。LFO1の波形がサインなので、揺れも滑らかな波の形です。',
         watch: 'oscA',
       },
       {
@@ -709,7 +717,7 @@ var QUESTS = [
         say: 'LFO1の「波形」をノコギリにして、弾こう',
         focus: ['lfo1.shape'],
         done: [{ id: 'lfo1.shape', op: 'is', value: 'saw' }, { ev: 'play' }],
-        learned: 'じわーっと上がって、一気に戻る音に。くり返すと、警報のサイレンや、せり上がる効果音のように聴こえます。',
+        learned: 'じわーっと上がって、一気に戻る音に。繰り返すと、警報のサイレンや、せり上がる効果音のように聴こえます。',
         watch: 'oscA',
       },
       {
@@ -727,11 +735,11 @@ var QUESTS = [
         watch: 'oscA',
       },
     ],
-    insight: 'LFOの波形＝揺れの性格。なめらか・カクカク・一方通行・でたらめを使い分けると、同じつなぎ方でも別の音になります。',
+    insight: 'LFOの波形＝揺れの性格。滑らか・カクカク・一方通行・でたらめを使い分けると、同じつなぎ方でも別の音になります。',
   },
   {
     id: 'lfo-gate', chapter: 'lfo', kind: 'guide',
-    title: 'ババババと刻む音（ゲート）',
+    title: '刻む音（ゲート）',
     goal: 'ヘリコプターのように、音が「ババババ」と細かく刻まれる音を作る',
     intro: 'LFO1の矩形の揺れを音量につなぐと、音をオン・オフで刻めます。ダンス音楽でよく使われる「ゲート」という効果です。',
     audition: { notes: [48], dur: 3 },
@@ -748,7 +756,7 @@ var QUESTS = [
         say: '「LFO1をノブにつなぐ」→光ったOSC Aの「レベル」をクリックして、弾こう',
         focus: ['@assign', 'oscA.level'],
         done: [{ id: 'mod1.src', op: 'is', value: 'lfo1' }, { id: 'mod1.dst', op: 'is', value: 'oscA.level' }, { ev: 'play' }],
-        learned: 'LFO1が音量を揺らし始めました（トレモロ）。いまはまだ、なめらかなサインの揺れです。',
+        learned: 'LFO1が音量を揺らし始めました（トレモロ）。今はまだ、滑らかなサインの揺れです。',
         watch: 'oscA',
       },
       {
@@ -763,6 +771,7 @@ var QUESTS = [
         focus: ['mod1.amt'],
         done: [{ id: 'mod1.amt', op: 'near', value: 0.9 }, { ev: 'play' }],
         learned: '小さい側の音量がほぼ0になり、音が切れては鳴る「刻み」がはっきりしました。',
+        short: '音が切れては鳴る「刻み」がはっきりしました',
         watch: 'oscA',
       },
       {
@@ -779,7 +788,7 @@ var QUESTS = [
         learned: 'ゲートの完成。LFO1を矩形にして音量につなぐと、音を自動で刻めます。',
       },
     ],
-    insight: '矩形のLFO×音量＝刻み。サインならなめらかなトレモロ、矩形ならオン・オフのゲートになる。',
+    insight: '矩形のLFO×音量＝刻み。サインなら滑らかなトレモロ、矩形ならオン・オフのゲートになる。',
   },
   { id: 'tremolo', chapter: 'lfo', kind: 'challenge', recipe: 'tremolo' },
   { id: 'wobble', chapter: 'lfo', kind: 'challenge', recipe: 'wobble' },
@@ -789,7 +798,7 @@ var QUESTS = [
   // ===== 5章 組み立てる =====
   {
     id: 'design-diagnose', chapter: 'design', kind: 'learn',
-    title: 'どこで音が変わる？出口を読む',
+    title: '出口を読む',
     goal: '音が OSC A → FILTER → AMP の順に加工される流れを、3つの出口の表示で確かめる',
     intro: '音は OSC A → FILTER → AMP → OUT の順に流れます。各ブロックの出口の表示を見れば、どこで音が変わったかが分かります。お手本の音をまねするときの「診断」の練習です。',
     audition: { notes: [48], dur: 1.5 },
@@ -800,6 +809,7 @@ var QUESTS = [
         focus: [],
         done: [{ ev: 'play' }],
         learned: 'OSC出口はギザギザのノコギリ、FILTER出口は角が取れた丸い形、AMP出口は時間とともに小さくなって消えます。音は、流れの順に加工されています。',
+        short: 'OSC出口はノコギリ、FILTER出口は角が取れた丸い形',
         watch: 'filter',
       },
       {
@@ -807,6 +817,7 @@ var QUESTS = [
         focus: ['filter.cutoff'],
         done: [{ id: 'filter.cutoff', op: 'gte', value: 3000 }, { ev: 'play' }],
         learned: 'FILTER出口とAMP出口は明るい形に変わりましたが、OSC出口は変わりません。ノブは、自分のブロックの出口と、それより後ろ（音の流れの先）だけを変えます。',
+        short: 'FILTER出口とAMP出口は変わり、OSC出口は変わりません',
         watch: 'filter',
       },
       {
@@ -820,7 +831,7 @@ var QUESTS = [
         say: 'OSC Aの「波形」を矩形にして、弾こう',
         focus: ['oscA.wave'],
         done: [{ id: 'oscA.wave', op: 'is', value: 'square' }, { ev: 'play' }],
-        learned: '今度は3つの出口すべての形が変わりました。流れのいちばん前の素材を変えると、後ろ全部に影響します。違いを聴いたら、前の出口から順に探すのが診断のコツです。',
+        learned: '今度は3つの出口全ての形が変わりました。流れの一番前の素材を変えると、後ろ全部に影響します。違いを聴いたら、前の出口から順に探すのが診断のコツです。',
         watch: 'oscA',
       },
     ],
@@ -828,7 +839,7 @@ var QUESTS = [
   },
   {
     id: 'design-fix', chapter: 'design', kind: 'learn',
-    title: '困った音をなおす',
+    title: '困った音を直す',
     goal: '聴こえ方の困りごとから、原因のブロックとノブを見つけて直す',
     intro: 'わざと4か所おかしくした音を用意しました。まず鳴らして、どこが変か聴いてから直しましょう。',
     audition: { notes: [60, 64, 67], dur: 1 },
@@ -878,6 +889,7 @@ var QUESTS = [
         focus: [],
         done: [{ ev: 'play' }],
         learned: 'FILTER出口のスペクトルは波打つのに、OSC出口の波形は止まったままです。揺れの出どころはFILTER、つまり削り方の揺れです。',
+        short: 'FILTER出口は波打つのに、OSC出口は止まったまま',
         watch: 'filter',
       },
       {
@@ -892,6 +904,7 @@ var QUESTS = [
         focus: ['mod1.amt'],
         done: [{ id: 'mod1.amt', op: 'gte', value: 0.9 }, { ev: 'play' }],
         learned: 'WT位置がほぼ0〜100%を往復し、サインから矩形まで形が入れ替わります。WT位置への深さ100%は、上下に50%ぶん動かす量です。',
+        short: 'サインから矩形まで形が入れ替わります',
         watch: 'oscA',
       },
       {
@@ -931,13 +944,14 @@ var QUESTS = [
         focus: ['ampEnv.sustain', 'ampEnv.release'],
         done: [{ id: 'ampEnv.sustain', op: 'near', value: 1 }, { id: 'ampEnv.release', op: 'near', value: 0.1 }, { ev: 'play' }],
         learned: '押さえている間は鳴り続け、離すとすぐ止まる、機械らしいキレのある時間の形になりました。',
+        short: '押さえている間は鳴り続け、離すとすぐ止まる',
         watch: 'ampEnv',
       },
       {
         say: '揺れ: 「LFO1をノブにつなぐ」→OSC Aの「ファイン」をクリックして、弾こう',
         focus: ['@assign', 'oscA.fine'],
         done: [{ id: 'mod1.src', op: 'is', value: 'lfo1' }, { id: 'mod1.dst', op: 'is', value: 'oscA.pitch' }, { ev: 'play' }],
-        learned: 'LFO1が音の高さを揺らし始めました。いまはまだ、なめらかに上下するサインの揺れです。',
+        learned: 'LFO1が音の高さを揺らし始めました。今はまだ、滑らかに上下するサインの揺れです。',
         watch: 'oscA',
       },
       {
