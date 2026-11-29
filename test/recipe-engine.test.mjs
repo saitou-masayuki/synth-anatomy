@@ -370,3 +370,122 @@ test('高さの合計は、課題ごとの許容幅で比べる（チューニ�
   assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': -92 }), []);
   assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': -90 }), ['oscA']);
 });
+
+test('高さの合否は合計で決める: 同じだけずれた音は、どのノブで作っても同じ結果になる（半音-1 と ファイン-100）', () => {
+  // ノブごとに比べると、半音1つのずれ（回転量 1/24）は許容幅の内側、ファイン100セントのずれは外側になり、
+  // 同じ高さの音なのに合否が分かれていた（Codex の監査の指摘）
+  const full = recipeFullTarget({ init: {}, target: { 'oscA.wave': 'square' } });
+  const judge = (overrides) => plain(recipeJudgeAll(Object.assign(defaultPatch(), { 'oscA.wave': 'square' }, overrides), full));
+  assert.deepEqual(judge({ 'oscA.semi': -1 }), ['oscA'], '半音1つ低い音が合格している');
+  assert.deepEqual(judge({ 'oscA.fine': -100 }), ['oscA']);
+  assert.deepEqual(judge({ 'oscA.semi': 1 }), ['oscA'], '半音1つ高い音が合格している');
+  assert.deepEqual(judge({ 'oscA.octave': 1, 'oscA.semi': -11 }), ['oscA'], '別のノブの組み合わせで作った、半音1つ高い音が合格している');
+  // 許容幅（既定は ±12セント）の内側は、どのノブで作っても合格
+  assert.deepEqual(judge({ 'oscA.fine': 12 }), []);
+  assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': -90 }), []);
+  assert.deepEqual(judge({ 'oscA.fine': 13 }), ['oscA']);
+  assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': -87 }), ['oscA']);
+});
+
+test('高さの近さも合計で決まる: 同じだけずれた音は同じ近さ、ずれが小さいほど近い', () => {
+  const full = recipeFullTarget({ init: {}, target: { 'oscA.wave': 'square' } });
+  const near = (overrides) => recipeBlockCloseness(Object.assign(defaultPatch(), { 'oscA.wave': 'square' }, overrides), full, 'oscA');
+  assert.equal(near({ 'oscA.semi': -1 }), near({ 'oscA.fine': -100 }));
+  assert.equal(near({ 'oscA.octave': 1 }), near({ 'oscA.semi': 12 }));
+  assert.ok(near({ 'oscA.fine': -30 }) > near({ 'oscA.fine': -60 }));
+  assert.ok(near({ 'oscA.fine': -60 }) > near({ 'oscA.semi': -1 }));
+  assert.equal(near({}), 1);
+  assert.equal(near({ 'oscA.octave': -1, 'oscA.semi': 12 }), 1);
+});
+
+test('高さの言い換えは、お手本のファインが端に近くても、ずれを許容幅の内側に丸め込まない', () => {
+  // お手本のファインが +95 のとき、+20セント高い音を「端（+100）で止める」と、差が5セントになって合格してしまう
+  const full = recipeFullTarget({ init: {}, target: { 'oscA.fine': 95 } });
+  const judge = (overrides) => plain(recipeJudgeAll(Object.assign(defaultPatch(), overrides), full));
+  assert.deepEqual(judge({ 'oscA.fine': 95 }), []);
+  assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': 15 }), ['oscA']);
+  assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': -5 }), []);
+});
+
+test('高さが大きくずれているときも、合計のずれが小さくなれば「近づいた」と分かる（答え合わせの勢いの表示）', () => {
+  // ずれを全部ファインに寄せるだけだと、半音1つ以上のずれはどれも同じ距離になり、2オクターブ違いから1オクターブ違いへ
+  // 近づいても「ほぼ同じ」と出てしまう。ファインに入りきらないぶんは、半音・オクターブの距離として残す
+  const full = recipeFullTarget({ init: {}, target: { 'oscA.wave': 'square' } });
+  const dist = (overrides) => recipeTotalDistance(Object.assign(defaultPatch(), { 'oscA.wave': 'square' }, overrides), full);
+  assert.ok(dist({ 'oscA.octave': 2 }) > dist({ 'oscA.octave': 1 }), '2オクターブ違いと1オクターブ違いが、同じ距離になっている');
+  assert.ok(dist({ 'oscA.octave': 1 }) > dist({ 'oscA.semi': 5 }));
+  assert.ok(dist({ 'oscA.semi': 5 }) > dist({ 'oscA.semi': 1 }));
+  assert.ok(dist({ 'oscA.semi': 1 }) > dist({ 'oscA.fine': 40 }));
+  assert.ok(dist({ 'oscA.fine': 40 }) > dist({}));
+  // 同じ高さなら、どのノブで作っても同じ距離
+  assert.equal(dist({ 'oscA.octave': 1 }), dist({ 'oscA.semi': 12 }));
+  assert.equal(dist({ 'oscA.octave': -1, 'oscA.semi': 5 }), dist({ 'oscA.semi': -7 }));
+  // 低いほうへのずれも同じ
+  assert.ok(dist({ 'oscA.octave': -2 }) > dist({ 'oscA.octave': -1 }));
+});
+
+// ---- 2回目の監査の指摘: 高さの距離を1本の物差しにする ----
+
+test('高さの距離: 100セントまではファインの回転量と同じ、それより上は対数でゆっくり増える', () => {
+  const d = ctx.recipePitchDistance;
+  assert.equal(d(0), 0);
+  assert.ok(Math.abs(d(12) - 0.06) < 1e-9, '12セント = 許容幅0.06の境目');
+  assert.ok(Math.abs(d(100) - 0.5) < 1e-9);
+  assert.equal(d(-100), d(100), '高いほう・低いほうで同じ距離');
+  // 大きくずれているときも、近づけば距離が縮む（頭打ちにしない）
+  assert.ok(d(101) > d(100) && d(165) > d(101) && d(365) > d(165) && d(1200) > d(365) && d(2400) > d(1200));
+  assert.ok(d(4800) <= 1 && d(9600) === 1);
+});
+
+test('答え合わせの勢い: 同じ高さの音は、どのノブで作っても前回と同じ距離になる（チューニング）', () => {
+  // 勢い（近づいた・遠ざかった）は課題のノブで数えるが、高さはお手本の全体から合計で求める。
+  // 課題のノブ（半音・ファイン）だけで比べると、同じ高さでも「遠ざかった」と出ていた
+  const recipe = { init: { 'oscA.semi': 4, 'oscA.fine': -35 }, target: { 'oscA.semi': 0, 'oscA.fine': 0 }, tol: 0.04 };
+  const full = recipeFullTarget(recipe);
+  const dist = (overrides) => recipeTotalDistance(Object.assign(defaultPatch(), overrides), recipe.target, recipe.tol, full);
+  assert.equal(dist({ 'oscA.fine': 10 }), dist({ 'oscA.semi': 1, 'oscA.fine': -90 }));
+  assert.ok(dist({ 'oscA.fine': 10 }) > 0);
+  assert.equal(dist({ 'oscA.semi': 1, 'oscA.fine': -100 }), 0, '同じ高さなのに、距離が0でない');
+  // 開始時（+365セント）から近づけていくと、距離が縮み続ける
+  assert.ok(dist({ 'oscA.semi': 4, 'oscA.fine': -35 }) > dist({ 'oscA.semi': 2, 'oscA.fine': -35 }));
+  assert.ok(dist({ 'oscA.semi': 2, 'oscA.fine': -35 }) > dist({ 'oscA.semi': 1 }));
+  assert.ok(dist({ 'oscA.semi': 1 }) > dist({ 'oscA.fine': 30 }));
+  // 課題に高さのノブがオクターブしか無いときも、高さのずれは勢いに数える
+  const bass = { init: {}, target: { 'oscA.octave': -1 } };
+  const bassFull = recipeFullTarget(bass);
+  const bassDist = (overrides) => recipeTotalDistance(Object.assign(defaultPatch(), overrides), bass.target, undefined, bassFull);
+  assert.ok(bassDist({ 'oscA.octave': 1 }) > bassDist({ 'oscA.octave': 0 }));
+  assert.equal(bassDist({ 'oscA.semi': -12 }), 0);
+});
+
+test('近さの枠: 課題の許容幅で決まる（不合格なのに、いちばん太い枠にならない）', () => {
+  const recipe = { init: {}, target: { 'oscA.semi': 0, 'oscA.fine': 0 }, tol: 0.04 };
+  const full = recipeFullTarget(recipe);
+  const near = (overrides) => recipeBlockCloseness(Object.assign(defaultPatch(), overrides), full, 'oscA', recipe.tol);
+  // ±8セントまでが合格。+10セントは不合格なので、近さは1より小さい
+  assert.deepEqual(plain(recipeJudgeAll(Object.assign(defaultPatch(), { 'oscA.fine': 10 }), full, recipe.tol)), ['oscA']);
+  assert.ok(near({ 'oscA.fine': 10 }) < 1);
+  assert.equal(near({ 'oscA.fine': 8 }), 1);
+  // 大きなずれから近づけていくと、枠が太くなり続ける
+  assert.ok(near({ 'oscA.semi': 4, 'oscA.fine': -35 }) < near({ 'oscA.semi': 2, 'oscA.fine': -35 }));
+  assert.ok(near({ 'oscA.semi': 2, 'oscA.fine': -35 }) < near({ 'oscA.semi': 1 }));
+  assert.ok(near({ 'oscA.semi': 1 }) < near({ 'oscA.fine': 30 }));
+});
+
+test('具体的なヒントの出し分け: 課題のノブが合っていて、課題に出てこないノブだけがずれているブロックを見分ける', () => {
+  // 「はじける音」で、波形は合っているのに半音だけ動かした人に「波形を矩形にしてみて」と出していた
+  const recipe = { init: {}, target: { 'oscA.wave': 'square', 'ampEnv.sustain': 0, 'ampEnv.decay': 0.1 } };
+  const solved = Object.assign(defaultPatch(), recipe.target);
+  const kind = (overrides, block) => ctx.recipeBlockHintKind(Object.assign({}, solved, overrides), recipe, block);
+  assert.equal(kind({ 'oscA.semi': 1 }, 'oscA'), 'extra');
+  assert.equal(kind({ 'oscA.level': 0.3 }, 'oscA'), 'extra');
+  assert.equal(kind({ 'oscA.wave': 'saw' }, 'oscA'), 'target');
+  assert.equal(kind({ 'oscA.wave': 'saw', 'oscA.semi': 1 }, 'oscA'), 'target', '課題のノブもずれているときは、課題のヒントを出す');
+  assert.equal(kind({ 'ampEnv.attack': 1 }, 'ampEnv'), 'extra');
+  assert.equal(kind({ 'ampEnv.sustain': 0.5 }, 'ampEnv'), 'target');
+  // 課題に出てこないブロックは、いつも「動かさない」ほう
+  assert.equal(kind({ 'filter.cutoff': 500 }, 'filter'), 'extra');
+  // 課題に高さのノブ（オクターブ）があるときの高さのずれは、課題のノブのずれ
+  const bass = { init: {}, target: { 'oscA.wave': 'square', 'oscA.octave': -1 } };
+  assert.equal(ctx.recipeBlockHintKind(Object.assign(defaultPatch(), bass.target, { 'oscA.semi': 1 }), bass, 'oscA'), 'target');
+});

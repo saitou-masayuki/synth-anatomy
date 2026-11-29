@@ -28,6 +28,23 @@ var SynthEngine = (() => {
   let lfoPhase = { phase0: 0, tRef: 0 };
 
   const LFO_OSC_TYPE = { sine: 'sine', tri: 'triangle', saw: 'sawtooth', square: 'square' };
+  // 矩形・ノコギリは、発振器の組み込みの波ではなく、±1の波を自前の係数で作って鳴らす。組み込みの波は、
+  // 平らな部分が±0.85ほどしか無く、表示・説明（±1の式）より揺れ幅が小さくなる（mod-engine.js の lfoWaveCoeffs）
+  const LFO_WAVE_HARMONICS = 1024;
+  const lfoWaves = {};
+
+  function applyLfoShape(osc, shape) {
+    if (shape === 'sh') return; // S&Hは発振器を使わない（shSrc）
+    const coeffs = lfoWaveCoeffs(shape, LFO_WAVE_HARMONICS);
+    if (!coeffs) {
+      osc.type = LFO_OSC_TYPE[shape] || 'sine';
+      return;
+    }
+    if (!lfoWaves[shape]) {
+      lfoWaves[shape] = ctx.createPeriodicWave(new Float32Array(coeffs.real), new Float32Array(coeffs.imag), { disableNormalization: true });
+    }
+    osc.setPeriodicWave(lfoWaves[shape]);
+  }
 
   function ensureAudio() {
     if (!ctx) {
@@ -125,7 +142,7 @@ var SynthEngine = (() => {
     // audioDriveTick()（タイマー駆動ミラー）で更新する
     n.lfoOsc = ctx.createOscillator();
     n.lfoOsc.frequency.value = patch['lfo1.rateHz'];
-    n.lfoOsc.type = LFO_OSC_TYPE[patch['lfo1.shape']] || 'sine';
+    applyLfoShape(n.lfoOsc, patch['lfo1.shape']);
     n.shSrc = ctx.createConstantSource();
     n.shSrc.offset.value = 0;
 
@@ -367,7 +384,7 @@ var SynthEngine = (() => {
       case 'filter.cutoff':
       case 'filter.reso': applyFilter(); break;
       case 'lfo1.shape': {
-        if (value !== 'sh') nodes.lfoOsc.type = LFO_OSC_TYPE[value];
+        applyLfoShape(nodes.lfoOsc, value);
         applyModRouting(); // S&H⇔通常波形で変調元ノードが替わる
         break;
       }
