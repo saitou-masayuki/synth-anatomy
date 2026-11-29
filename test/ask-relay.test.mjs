@@ -107,6 +107,9 @@ const QUESTION = { q: 'カットオフとは？', ctx: 'クエスト: 2-1 カッ
 
 // 回数の制限は、付けていなければ無い。数える道を通すテストでは、環境変数で付ける
 const LIMIT = { day: 45, person: 15 };
+// bothTest の2回目（制限なし・データベースなし）の間だけ、上の既定を打ち消す
+const OPEN_ENV = { ASK_DB: undefined, ASK_DAILY_LIMIT: undefined, ASK_PER_PERSON_LIMIT: undefined };
+let modeEnv = {};
 
 async function setup(envOverrides = {}) {
   const db = await openD1();
@@ -114,7 +117,7 @@ async function setup(envOverrides = {}) {
   const background = [];
   const env = {
     ANTHROPIC_API_KEY: KEY, ASK_DB: db,
-    ASK_DAILY_LIMIT: String(LIMIT.day), ASK_PER_PERSON_LIMIT: String(LIMIT.person), ...envOverrides,
+    ASK_DAILY_LIMIT: String(LIMIT.day), ASK_PER_PERSON_LIMIT: String(LIMIT.person), ...modeEnv, ...envOverrides,
   };
   const deps = { fetch: upstream, now: () => NOW, waitUntil: (p) => background.push(p) };
   return { db, upstream, env, deps, background };
@@ -126,6 +129,17 @@ const dbTest = (name, options, fn) => {
   const run = typeof options === 'function' ? options : fn;
   const extra = typeof options === 'function' ? {} : options;
   return test(name, { ...extra, skip: haveDb ? false : 'node:sqlite が無い（Node.js 22.13 以上で動く）' }, run);
+};
+
+// 回数の制限を付けたときと、付けないとき（データベースも無い）の両方で、同じことを確かめる
+const bothTest = (name, options, fn) => {
+  const run = typeof options === 'function' ? options : fn;
+  const extra = typeof options === 'function' ? {} : options;
+  dbTest(`${name}（制限あり）`, extra, run);
+  test(`${name}（制限なし・データベースなし）`, extra, async () => {
+    modeEnv = OPEN_ENV;
+    try { await run(); } finally { modeEnv = {}; }
+  });
 };
 
 // ---------- 1問の費用の上限の根拠 ----------
@@ -232,21 +246,32 @@ test('システムの指示に書いた「向き」は、この音源で本当�
   says('矩形は2つの値を行き来し、S&H はでたらめに切り替わる');
   assert.deepEqual([...new Set(saw.map((_, i) => lfoValue('square', i / 20, 1)))].sort(), [-1, 1]);
   assert.ok(new Set([0, 1, 2, 3, 4, 5].map((n) => lfoValue('sh', n + 0.5, 1))).size > 3);
-  // サステインが高いと、押している間の音量はディケイで変わらない。0% なら、ディケイが長いほど長く残る
-  says('サステインが高い（40%以上）と、押している間は鳴り続ける');
-  says('サステインが低い（40%未満）なら、弾いたあとの余韻の長さはディケイで決まり');
-  const held = (sustain, decay) => envHeldValue({ attack: 0.005, decay, sustain }, 1.2);
+  // 押している間は、サステインの大きさまで下がって鳴り続ける。離したあとの余韻は、リリースだけで決まる
+  says('押している間の音量は、ディケイの時間をかけてサステインの大きさまで下がり、そこで鳴り続ける');
+  says('高いままディケイを短くしても、短い音にならない');
+  says('鍵盤を離したあとの余韻の長さは、リリースだけで決まる');
+  const held = (sustain, decay, t = 1.2) => envHeldValue({ attack: 0.005, decay, sustain }, t);
+  for (const sustain of [0.8, 0.3, 0.1]) assert.ok(Math.abs(held(sustain, 0.3, 4) - sustain) < 0.01, `サステイン ${sustain} で鳴り続けない`);
   assert.ok(Math.abs(held(0.8, 0.1) - held(0.8, 0.3)) < 0.02, 'サステイン80%では、ディケイを変えても押している間の音量は同じ');
   assert.ok(held(0, 2) > held(0, 0.2) + 0.1, 'サステイン0%では、ディケイが長いほど音が残る');
-  // フィルターの向き（音源は Web Audio の標準のフィルター。種類の名前と向きの対応だけをここで固定する）
+  // 離した瞬間の音量に対して、0.3秒後にどれだけ残っているか
+  const left = (adsr) => engine.envValue({ attack: 0.005, ...adsr }, 2.3, 0.3) / envHeldValue({ attack: 0.005, ...adsr }, 2);
+  for (const base of [{ decay: 0.1, sustain: 0.8 }, { decay: 2, sustain: 0.3 }]) {
+    assert.ok(left({ ...base, release: 1 }) > left({ ...base, release: 0.1 }) + 0.3, '離したあとは、リリースが長いほど残る');
+  }
+  assert.ok(Math.abs(left({ decay: 0.1, sustain: 0.8, release: 0.5 }) - left({ decay: 2, sustain: 0.3, release: 0.5 })) < 1e-9, '離したあとの残り方が、リリース以外で変わる');
+  // フィルターの向き。音源は Web Audio の標準のフィルターなので、画面の名前と、実際に選ばれる種類の対応を、音源のコードから読む
   says('ローパスは高い音を削る。カットオフを下げるほど暗く丸い、上げるほど明るい');
   says('ハイパスは低い音を削る。カットオフを上げるほど低音が抜けて軽く薄い、下げると低音が戻る');
   says('バンドパスはカットオフの付近だけを残す');
-  assert.deepEqual(Array.from(param('filter.type').values, (v) => v.name).sort(), ['ハイパス', 'バンドパス', 'ローパス'].sort());
+  const source = readFileSync(new URL('../synth-engine.js', import.meta.url), 'utf8');
+  const map = runInContext('(' + /const map = (\{[^}]+\});\s*nodes\.filter\.type = map\[patch\['filter\.type'\]\]/.exec(source)[1] + ')', createContext({}));
+  const kinds = Object.fromEntries(Array.from(param('filter.type').values, (choice) => [choice.name, map[choice.v]]));
+  assert.deepEqual(kinds, { ローパス: 'lowpass', ハイパス: 'highpass', バンドパス: 'bandpass' });
 });
 
 test('システムの指示は、再現の答えを言わせない決まりを書いている', () => {
-  for (const text of ['聞かれても言わない', '役目で言う', '推測で勧めず', 'ズレていないブロックは、直す所に挙げない', '片方だけのこともある', '原因と言い切れるノブだけ']) {
+  for (const text of ['聞かれても言わない', '役目で言う', 'どれが正解か・合っているかは答えず', '推測で勧めず', 'ズレていないブロックを、直す所に挙げない', '今の設定そのものが原因のときは、どのブロックの原因でも言う', '片方だけのこともある', '原因と言い切れるノブだけ']) {
     assert.ok(ASK_SYSTEM_PROMPT.includes(text), `システムの指示に「${text}」が無い`);
   }
   // つなぎ先の言い換えは、画面のつなぎ先と1対1（つなぎ先が増えたら、言い換えも足す）
@@ -414,7 +439,7 @@ test('Claude API へ送る内容は、モデル・出力の上限・システム
   assert.equal(body.system, ASK_SYSTEM_PROMPT);
   assert.deepEqual(body.output_config, { effort: 'low' }, '短い答えなので、考える量を少なくして早く返す');
   assert.ok(!('thinking' in body), 'Claude Opus 5.5 は、考える部分を止められない（disabled を送ると 400）');
-  assert.ok(body.max_tokens >= 1200, '考える部分も出力の上限に数えるので、考えた分で答えが切れない大きさにする');
+  assert.equal(body.max_tokens, 1500, '考える部分も出力の上限に数える。測った答えは、考える部分と合わせて最大450トークン');
   assert.equal(body.messages.length, 1);
   assert.equal(body.messages[0].role, 'user');
   assert.equal(body.messages[0].content, askUserMessage('カットオフとは？', 'クエスト: 2-1'));
@@ -501,10 +526,29 @@ test('終わり方ごとに、別々の結果を返す', async () => {
   assert.deepEqual(await run([START, stopWith('refusal'), { type: 'message_stop' }]), [{ error: 'refusal' }]);
   assert.deepEqual(await run([START, textDelta('それは'), stopWith('refusal'), { type: 'message_stop' }]),
     [{ t: 'それは' }, { error: 'refusal' }]);
+  // 考える部分だけで上限に達した（Claude Opus 5.5 の流れ: 空の thinking_delta のあとに signature_delta）。
+  // 考える部分の通知を「答えが届いた」と数えると、画面には何も出ないまま「終わり」になる
+  const thinkingOnly = [
+    START,
+    { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'EqQBCgIYAh' } },
+    { type: 'content_block_stop', index: 0 },
+  ];
+  assert.deepEqual(await run([...thinkingOnly, stopWith('max_tokens'), { type: 'message_stop' }]), [{ error: 'empty' }]);
+  assert.deepEqual(await run([...thinkingOnly, textDelta('答え', 1), stopWith('end_turn'), { type: 'message_stop' }]), [{ t: '答え' }, { done: true }]);
   // ふつうに終わったが、答えの文字が無い
   assert.deepEqual(await run([START, stopWith('end_turn'), { type: 'message_stop' }]), [{ error: 'empty' }]);
   // 空の文字だけの差分は、答えに数えない
   assert.deepEqual(await run([START, textDelta(''), stopWith('end_turn'), { type: 'message_stop' }]), [{ error: 'empty' }]);
+});
+
+test('断られたと分かった時点で終える。直後に接続が切れても「途中で切れた」と取り違えない', { timeout: 3000 }, async () => {
+  const lines = await readLines(askSseToNdjson(streamOf(sseText([START, textDelta('それは'), stopWith('refusal')]))));
+  assert.deepEqual(lines, [{ t: 'それは' }, { error: 'refusal' }]);
+  // 終わりの合図も切断も来ないまま開きっぱなしでも、待たずに終える
+  const open = new ReadableStream({ start(controller) { controller.enqueue(encoder.encode(sseText([START, stopWith('refusal')]))); } });
+  assert.deepEqual(await readLines(askSseToNdjson(open)), [{ error: 'refusal' }]);
 });
 
 test('終わりの合図が来ないまま接続が切れたら、エラーとして知らせる（黙って終わらない）', async () => {
@@ -601,7 +645,7 @@ test('改行が CR だけで、終わりの合図のあとも接続が開いた�
 // ---------- 1日の回数の設定 ----------
 
 test('回数の制限は、付けていなければ無い。環境変数で付けられる', () => {
-  for (const env of [{}, undefined, null, { ASK_DAILY_LIMIT: undefined, ASK_PER_PERSON_LIMIT: null }]) {
+  for (const env of [{}, undefined, null, { ASK_DAILY_LIMIT: undefined, ASK_PER_PERSON_LIMIT: undefined }]) {
     assert.deepEqual(askLimitsFromEnv(env), { perDay: null, perPerson: null });
   }
   assert.deepEqual(askLimitsFromEnv({ ASK_DAILY_LIMIT: '100', ASK_PER_PERSON_LIMIT: '30' }), { perDay: 100, perPerson: 30 });
@@ -612,7 +656,7 @@ test('回数の制限は、付けていなければ無い。環境変数で付�
 });
 
 test('付けた制限が読めない値のときは、「制限なし」ではなく「止める」として扱う（打ち間違いで制限が外れないように）', () => {
-  for (const bad of ['', 'abc', '-1', '1.5', '1e9', '9999999', ' 10 ', '10x', '１０', 10.5, -1, NaN, Infinity, true, {}, []]) {
+  for (const bad of [null, '', 'abc', '-1', '1.5', '1e9', '9999999', ' 10 ', '10x', '１０', 10.5, -1, NaN, Infinity, true, {}, []]) {
     assert.deepEqual(askLimitsFromEnv({ ASK_DAILY_LIMIT: bad }), { perDay: 0, perPerson: null }, String(bad));
     assert.deepEqual(askLimitsFromEnv({ ASK_PER_PERSON_LIMIT: bad }), { perDay: null, perPerson: 0 }, String(bad));
   }
@@ -1131,7 +1175,7 @@ async function captureErrors(run) {
   return logged;
 }
 
-dbTest('Claude API がエラーを返したら、中身を利用者へ流さずに短い種類だけ返す', async () => {
+bothTest('Claude API がエラーを返したら、中身を利用者へ流さずに短い種類だけ返す', async () => {
   const errorBody = (type) => JSON.stringify({ type: 'error', error: { type, message: 'SECRET-UPSTREAM-DETAIL' }, request_id: 'req_SECRET' });
   // 本人が直すまで続く失敗は upstream（画面は「今は使えません」と出して、送り直しを止める）。
   // 少し待てば直る失敗は busy（画面は「混み合っています」と出して、送り直せる）
@@ -1198,7 +1242,7 @@ dbTest('429 は2種類を見分ける。回数の制限は「混雑」、月の�
   }
 });
 
-dbTest('エラーの本文は、届き方（かたまりの大きさ）が違っても、同じ読み取り結果になる', async () => {
+bothTest('エラーの本文は、届き方（かたまりの大きさ）が違っても、同じ読み取り結果になる', async () => {
   const short = JSON.stringify({ type: 'error', error: { type: 'api_error', message: 'x'.repeat(2500) }, request_id: 'req_1' });
   const long = JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'y'.repeat(9000) }, request_id: 'req_2' });
   for (const [text, type] of [[short, 'api_error'], [long, 'overloaded_error']]) {
@@ -1215,7 +1259,7 @@ dbTest('エラーの本文は、届き方（かたまりの大きさ）が違っ
   }
 });
 
-dbTest('Claude API が別の住所への転送を返しても、従わない（鍵のヘッダーを転送先へ送らない）', async () => {
+bothTest('Claude API が別の住所への転送を返しても、従わない（鍵のヘッダーを転送先へ送らない）', async () => {
   const { upstream, env, deps } = await withUpstream(() => new Response(null, { status: 302, headers: { Location: 'https://evil.example/v1/messages' } }));
   let res;
   await captureErrors(async () => { res = await handleAsk(post(QUESTION), env, deps); });
@@ -1225,7 +1269,7 @@ dbTest('Claude API が別の住所への転送を返しても、従わない（�
   assert.equal(upstream.calls[0].init.redirect, 'manual');
 });
 
-dbTest('エラーの本文が大きい・途中で止まるときも、ため込まず・待たせ続けない', async () => {
+bothTest('エラーの本文が大きい・途中で止まるときも、ため込まず・待たせ続けない', async () => {
   // 終わらない大きな本文: 種類が分かる分だけ読んで打ち切る
   let pulled = 0;
   let cancelled = false;
@@ -1252,7 +1296,7 @@ dbTest('エラーの本文が大きい・途中で止まるときも、ため込
   assert.ok(Date.now() - started < 2000, '本文を待ち続けている');
 });
 
-dbTest('利用者が待つのをやめたら、Claude API の呼び出しも止める（返事が届く前でも）', async () => {
+bothTest('利用者が待つのをやめたら、Claude API の呼び出しも止める（返事が届く前でも）', async () => {
   let upstreamAborted = false;
   let markWaiting;
   const waiting = new Promise((resolve) => { markWaiting = resolve; });
@@ -1294,6 +1338,19 @@ dbTest('届いた時点で利用者がもういないときは、数えないし
   assert.deepEqual(logged, []);
 });
 
+test('回数の制限が無くても、届いた時点で利用者がもういなければ、Claude は呼ばない', async () => {
+  const upstream = fakeUpstream();
+  const client = new AbortController();
+  client.abort();
+  const request = {
+    method: 'POST', url: URL_ASK, signal: client.signal, body: streamOf(JSON.stringify(QUESTION)),
+    headers: new Headers({ 'Content-Type': 'application/json', Origin: ORIGIN }),
+  };
+  const res = await handleAsk(request, { ANTHROPIC_API_KEY: KEY }, { fetch: upstream });
+  assert.deepEqual([res.status, await res.json()], [503, { ask: 1, ok: false, error: 'busy' }]);
+  assert.equal(upstream.calls.length, 0);
+});
+
 dbTest('回数を数えている間に利用者がいなくなったら、Claude API は呼ばない', async () => {
   const { db, upstream, env, deps } = await setup();
   const client = new AbortController();
@@ -1312,7 +1369,7 @@ dbTest('回数を数えている間に利用者がいなくなったら、Claude
   assert.equal(upstream.calls.length, 0, '読む相手がいないのに Claude API を呼んでいる');
 });
 
-dbTest('答えを流している途中で利用者がやめたときも、Claude API からの読み取りを止める', async () => {
+bothTest('答えを流している途中で利用者がやめたときも、Claude API からの読み取りを止める', async () => {
   let upstreamAborted = false;
   const { env, deps } = await withUpstream((url, init) => new Response(new ReadableStream({
     start(controller) {
@@ -1334,7 +1391,7 @@ dbTest('答えを流している途中で利用者がやめたときも、Claude
   await reader.cancel();
 });
 
-dbTest('Claude API に届かない・時間切れのときも、短い種類だけ返す', async () => {
+bothTest('Claude API に届かない・時間切れのときも、短い種類だけ返す', async () => {
   const down = await withUpstream(() => { throw new TypeError('fetch failed: SECRET-NETWORK-DETAIL'); });
   let res;
   const logged = await captureErrors(async () => { res = await handleAsk(post(QUESTION), down.env, down.deps); });
@@ -1352,7 +1409,7 @@ dbTest('Claude API に届かない・時間切れのときも、短い種類だ�
   assert.deepEqual(await res.json(), { ask: 1, ok: false, error: 'busy' });
 });
 
-dbTest('答えを流している途中で時間切れになったら、Claude API からの読み取りを止めて知らせる', async () => {
+bothTest('答えを流している途中で時間切れになったら、Claude API からの読み取りを止めて知らせる', async () => {
   let aborted = false;
   const { env, deps } = await withUpstream((url, init) => {
     const body = new ReadableStream({
@@ -1370,7 +1427,7 @@ dbTest('答えを流している途中で時間切れになったら、Claude AP
   assert.equal(aborted, true);
 });
 
-dbTest('答えが終わったら、時間切れの見張りを片付ける（あとから止めに行かない）', async () => {
+bothTest('答えが終わったら、時間切れの見張りを片付ける（あとから止めに行かない）', async () => {
   let abortedLater = false;
   const { env, deps } = await withUpstream((url, init) => {
     init.signal.addEventListener('abort', () => { abortedLater = true; });
@@ -1394,7 +1451,7 @@ dbTest('Claude API が失敗しても、試した回数は戻さない（失敗�
   assert.equal(db.rows().find((r) => r.k === `${DAY}|all`).n, 2);
 });
 
-dbTest('鍵は、どの応答にも出てこない', async () => {
+bothTest('鍵は、どの応答にも出てこない', async () => {
   const { env, deps } = await setup();
   const responses = [
     await handleAsk(get(), env, deps),
