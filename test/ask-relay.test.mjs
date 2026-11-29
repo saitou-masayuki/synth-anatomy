@@ -116,7 +116,11 @@ async function setup(envOverrides = {}) {
 
 // node:sqlite が無い Node.js では、データベースを使うテストを飛ばす（test/d1-sqlite.mjs）
 const haveDb = (await openD1()) !== null;
-const dbTest = (name, fn) => test(name, { skip: haveDb ? false : 'node:sqlite が無い（Node.js 22.13 以上で動く）' }, fn);
+const dbTest = (name, options, fn) => {
+  const run = typeof options === 'function' ? options : fn;
+  const extra = typeof options === 'function' ? {} : options;
+  return test(name, { ...extra, skip: haveDb ? false : 'node:sqlite が無い（Node.js 22.13 以上で動く）' }, run);
+};
 
 // ---------- 費用の上限（月2ドル）の根拠 ----------
 
@@ -500,6 +504,53 @@ test('読む側が途中でやめたら、Claude API からの読み取りも止
   assert.equal(ended, 1);
 });
 
+// 取り消し（cancel）がいつまでも終わらない上流。届いた分を渡したあとは、閉じもしない
+function stuckStream(text, size = 1 << 20) {
+  const bytes = encoder.encode(text);
+  let at = 0;
+  let cancelAsked = false;
+  const stream = new ReadableStream({
+    pull(controller) {
+      if (at >= bytes.length) return new Promise(() => {}); // 何も届かないまま、接続だけが開いている
+      controller.enqueue(bytes.slice(at, at + size));
+      at += size;
+      return undefined;
+    },
+    cancel() {
+      cancelAsked = true;
+      return new Promise(() => {});
+    },
+  });
+  stream.cancelAsked = () => cancelAsked;
+  return stream;
+}
+
+test('上流の取り消しが終わらなくても、終わりの行を流して後片付けを済ませる（待たせ続けない）', { timeout: 3000 }, async () => {
+  let ended = 0;
+  const upstream = stuckStream(sseText(HELLO));
+  const lines = await readLines(askSseToNdjson(upstream, () => { ended += 1; }));
+  assert.deepEqual(lines.at(-1), { done: true });
+  assert.equal(ended, 1, '後片付け（時間切れの見張りの解除など）が呼ばれていない');
+  assert.equal(upstream.cancelAsked(), true, '上流の読み取りを止めていない');
+
+  // 読む側がやめたときも同じ
+  let ended2 = 0;
+  const upstream2 = stuckStream(sseText([START, textDelta('途中')]));
+  const reader = askSseToNdjson(upstream2, () => { ended2 += 1; }).getReader();
+  await reader.read();
+  await reader.cancel();
+  assert.equal(ended2, 1);
+  assert.equal(upstream2.cancelAsked(), true);
+});
+
+test('改行が CR だけで、終わりの合図のあとも接続が開いたままでも、待たずに終わる', { timeout: 3000 }, async () => {
+  const cr = sseText(HELLO).replace(/\n/g, '\r');
+  for (const size of [1, 2, 3, 11, 1 << 20]) {
+    const lines = await readLines(askSseToNdjson(stuckStream(cr, size)));
+    assert.deepEqual(lines, [{ t: 'カットオフは、' }, { t: '音を削り始める高さです。' }, { done: true }], `${size} バイトずつ`);
+  }
+});
+
 // ---------- 1日の回数の設定 ----------
 
 test('1日の回数は、決めた値が既定。環境変数で変えられるが、おかしな値は無視する', () => {
@@ -676,6 +727,22 @@ dbTest('大きすぎる本文は、読みながら打ち切って断る（申告
   assert.equal(db.calls.length, 0);
 });
 
+dbTest('大きすぎる本文の読み取りの取り消しが終わらなくても、すぐに断る', { timeout: 3000 }, async () => {
+  const { env, deps } = await setup();
+  let cancelAsked = false;
+  const stuck = new ReadableStream({
+    pull(controller) { controller.enqueue(encoder.encode('x'.repeat(1024))); },
+    cancel() { cancelAsked = true; return new Promise(() => {}); },
+  });
+  const request = {
+    method: 'POST', url: URL_ASK, body: stuck,
+    headers: new Headers({ 'Content-Type': 'application/json', Origin: ORIGIN, 'CF-Connecting-IP': '203.0.113.7' }),
+  };
+  const res = await handleAsk(request, env, deps);
+  assert.equal(res.status, 413);
+  assert.equal(cancelAsked, true, '本文の読み取りを止めていない');
+});
+
 dbTest('形のおかしい質問・長すぎる質問は断る。数えないし、Claude も呼ばない', async () => {
   const { db, upstream, env, deps } = await setup();
   const bad = await handleAsk(post('{"q":""}'), env, deps);
@@ -780,14 +847,17 @@ dbTest('回数を数える日付は、本文を読み終えたときの日付（
   let clock = beforeMidnight;
   deps.now = () => clock;
   const payload = encoder.encode(JSON.stringify(QUESTION));
-  let sent = false;
-  // 本文を受け取っている間に、日付が変わる
+  const half = Math.floor(payload.length / 2);
+  // 本文は2つに分かれて届く。前半が届いたあと、後半を渡す直前に日付が変わる
+  // （「最初のかたまりを読んだときの日付」で数える作りも、ここで見つかる）
   const slowBody = new ReadableStream({
-    pull(controller) {
-      if (sent) { controller.close(); return; }
-      sent = true;
-      clock = afterMidnight;
-      controller.enqueue(payload);
+    start(controller) {
+      controller.enqueue(payload.slice(0, half));
+      setTimeout(() => {
+        clock = afterMidnight;
+        controller.enqueue(payload.slice(half));
+        controller.close();
+      }, 20);
     },
   });
   const request = {
@@ -815,7 +885,8 @@ dbTest('本文を少しずつ送って待たせ続ける相手は、時間で打
   const started = Date.now();
   const res = await handleAsk(request, env, deps);
   assert.equal(res.status, 408);
-  assert.deepEqual(await res.json(), { ask: 1, ok: false, error: 'bad_request' });
+  // 通信が遅かっただけなので、送り直せる種類で返す（画面が「今は使えません」と出して、送信を止めないように）
+  assert.deepEqual(await res.json(), { ask: 1, ok: false, error: 'busy' });
   assert.ok(Date.now() - started < 2000);
   assert.equal(cancelled, true, '本文の読み取りを止めていない');
   assert.equal(upstream.calls.length, 0);
@@ -925,7 +996,7 @@ dbTest('Claude API がエラーを返したら、中身を利用者へ流さず�
     [403, 'permission_error', 502, 'upstream'],
     [404, 'not_found_error', 502, 'upstream'],
     [413, 'request_too_large', 502, 'upstream'],
-    [429, 'rate_limit_error', 503, 'busy'],
+    [429, 'rate_limit_error', 503, 'busy'], // 回数の制限。月の上限の 429 は、下の別のテストで確かめる
     [500, 'api_error', 503, 'busy'],
     [504, 'timeout_error', 503, 'busy'],
     [529, 'overloaded_error', 503, 'busy'],
@@ -943,6 +1014,58 @@ dbTest('Claude API がエラーを返したら、中身を利用者へ流さず�
       assert.ok(!line.includes(KEY), '鍵を記録に出している');
       assert.ok(!line.includes(QUESTION.q) && !line.includes(QUESTION.ctx), '質問の中身を記録に出している');
     }
+  }
+});
+
+dbTest('429 は2種類を見分ける。回数の制限は「混雑」、月の上限は「続く失敗」（送り直すたびに今日の回数だけが減らないように）', async () => {
+  const body = (details) => JSON.stringify({
+    type: 'error',
+    error: { type: 'rate_limit_error', message: 'SECRET-UPSTREAM-DETAIL', ...(details ? { details } : {}) },
+    request_id: 'req_SECRET',
+  });
+  const spend = { error_code: 'enforced_spend_limit_reached', error_visibility: 'user_facing' };
+  const cases = [
+    // [本文, retry-after, 期待する種類, 説明]
+    [body(spend), null, 'upstream', '月の上限（Claude API は retry-after を付けない）'],
+    [body(spend), '60', 'upstream', '月の上限の印があれば、retry-after が付いていても続く失敗'],
+    [body(null), '5', 'busy', '回数の制限'],
+    [body(null), null, 'busy', '本文を読めて、月の上限の印が無ければ、回数の制限'],
+    ['', '5', 'busy', '本文を読めなくても、retry-after があれば回数の制限'],
+    ['<html>Too Many Requests</html>', null, 'upstream', '本文を読めず、retry-after も無ければ、続く失敗として止める'],
+    // 本文が上限より長くて JSON として閉じていなくても、先頭にある印は拾う
+    [body({ ...spend, note: 'x'.repeat(6000) }), null, 'upstream', '長い本文の月の上限'],
+  ];
+  for (const [text, retryAfter, expectError, label] of cases) {
+    const headers = { 'content-type': 'application/json', ...(retryAfter ? { 'retry-after': retryAfter } : {}) };
+    const { env, deps } = await withUpstream(() => new Response(text, { status: 429, headers }));
+    let res;
+    const logged = await captureErrors(async () => { res = await handleAsk(post(QUESTION), env, deps); });
+    assert.equal(res.status, expectError === 'busy' ? 503 : 502, label);
+    const reply = await res.text();
+    assert.deepEqual(JSON.parse(reply), { ask: 1, ok: false, error: expectError }, label);
+    assert.ok(!reply.includes('SECRET'), '上流の文言を流している');
+    assert.ok(logged.every((line) => !line.includes('SECRET')), '上流の文言を記録に出している');
+    if (text.includes('enforced_spend_limit_reached')) {
+      assert.ok(logged.some((line) => line.includes('429') && line.includes('enforced_spend_limit_reached')),
+        `${label}: 細かい原因を記録に残していない（本人が原因を調べられない）`);
+    }
+  }
+});
+
+dbTest('エラーの本文は、届き方（かたまりの大きさ）が違っても、同じ読み取り結果になる', async () => {
+  const short = JSON.stringify({ type: 'error', error: { type: 'api_error', message: 'x'.repeat(2500) }, request_id: 'req_1' });
+  const long = JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'y'.repeat(9000) }, request_id: 'req_2' });
+  for (const [text, type] of [[short, 'api_error'], [long, 'overloaded_error']]) {
+    const seen = new Set();
+    for (const size of [1, 7, 1000, 2000, 1 << 20]) {
+      const { env, deps } = await withUpstream(() => new Response(streamOf(text, size), { status: 500 }));
+      const logged = await captureErrors(async () => { await handleAsk(post(QUESTION), env, deps); });
+      const line = logged.find((l) => l.includes('Claude API がエラーを返した'));
+      assert.ok(line, '記録が無い');
+      seen.add(line);
+      assert.ok(line.includes(type), `${size} バイトずつ: 種類を読めていない（${line}）`);
+    }
+    assert.equal(seen.size, 1, `届き方で記録が変わる: ${[...seen].join(' / ')}`);
   }
 });
 
@@ -985,20 +1108,62 @@ dbTest('エラーの本文が大きい・途中で止まるときも、ため込
 
 dbTest('利用者が待つのをやめたら、Claude API の呼び出しも止める（返事が届く前でも）', async () => {
   let upstreamAborted = false;
-  const { env, deps } = await withUpstream((url, init) => new Promise((resolve, reject) => {
+  let markWaiting;
+  const waiting = new Promise((resolve) => { markWaiting = resolve; });
+  const { upstream, env, deps } = await withUpstream((url, init) => new Promise((resolve, reject) => {
     init.signal.addEventListener('abort', () => { upstreamAborted = true; reject(new DOMException('aborted', 'AbortError')); });
+    markWaiting(); // Claude API の返事を待ち始めた
   }));
   const client = new AbortController();
   const request = new Request(URL_ASK, {
     method: 'POST', signal: client.signal, body: JSON.stringify(QUESTION),
     headers: { 'Content-Type': 'application/json', Origin: ORIGIN, 'CF-Connecting-IP': '203.0.113.7' },
   });
-  setTimeout(() => client.abort(), 20);
   let res;
-  const logged = await captureErrors(async () => { res = await handleAsk(request, env, deps); });
+  const logged = await captureErrors(async () => {
+    const pending = handleAsk(request, env, deps);
+    await waiting;  // 回数を数え終えて、Claude API を呼んだあとで中断する（時間ではなく、合図で合わせる）
+    client.abort();
+    res = await pending;
+  });
+  assert.equal(upstream.calls.length, 1);
   assert.equal(upstreamAborted, true, 'Claude API の呼び出しが続いている');
   assert.equal(res.status, 503);
   assert.deepEqual(logged, [], '利用者がやめただけなので、失敗としては記録しない');
+});
+
+dbTest('届いた時点で利用者がもういないときは、数えないし、Claude も呼ばない', async () => {
+  const { db, upstream, env, deps } = await setup();
+  const client = new AbortController();
+  client.abort();
+  const request = {
+    method: 'POST', url: URL_ASK, signal: client.signal, body: streamOf(JSON.stringify(QUESTION)),
+    headers: new Headers({ 'Content-Type': 'application/json', Origin: ORIGIN, 'CF-Connecting-IP': '203.0.113.7' }),
+  };
+  let res;
+  const logged = await captureErrors(async () => { res = await handleAsk(request, env, deps); });
+  assert.equal(res.status, 503);
+  assert.equal(upstream.calls.length, 0, '読む相手がいないのに Claude API を呼んでいる');
+  assert.equal(db.calls.length, 0, '読む相手がいないのに回数を数えている');
+  assert.deepEqual(logged, []);
+});
+
+dbTest('回数を数えている間に利用者がいなくなったら、Claude API は呼ばない', async () => {
+  const { db, upstream, env, deps } = await setup();
+  const client = new AbortController();
+  // 回数を数える書き込みの最中に、利用者がいなくなる
+  const prepare = db.prepare.bind(db);
+  db.prepare = (sql) => {
+    if (/INSERT INTO ask_usage/.test(sql)) client.abort();
+    return prepare(sql);
+  };
+  const request = {
+    method: 'POST', url: URL_ASK, signal: client.signal, body: streamOf(JSON.stringify(QUESTION)),
+    headers: new Headers({ 'Content-Type': 'application/json', Origin: ORIGIN, 'CF-Connecting-IP': '203.0.113.7' }),
+  };
+  const res = await handleAsk(request, env, deps);
+  assert.equal(res.status, 503);
+  assert.equal(upstream.calls.length, 0, '読む相手がいないのに Claude API を呼んでいる');
 });
 
 dbTest('答えを流している途中で利用者がやめたときも、Claude API からの読み取りを止める', async () => {

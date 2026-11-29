@@ -258,7 +258,7 @@ export function askSseToNdjson(upstream, onEnd) {
   const reader = upstream.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  let pendingCr = false; // 直前のかたまりが \r で終わった（次が \n なら、合わせて1つの改行）
+  let skipLf = false; // 直前のかたまりが \r で終わった（次のかたまりが \n で始まるなら、同じ1つの改行なので読み飛ばす）
   let stopReason = null;
   let sawText = false;
   let closed = false;
@@ -266,15 +266,15 @@ export function askSseToNdjson(upstream, onEnd) {
 
   const line = (obj) => encoder.encode(JSON.stringify(obj) + '\n');
 
-  async function finish(controller, last, cancelUpstream) {
+  // 終わりの行を流して閉じる。後片付け（onEnd）は、上流の取り消しを待たずに先に済ませる
+  // （取り消しの完了が遅れても、時間切れの見張りなどを残さない）
+  function finish(controller, last, cancelUpstream) {
     if (closed) return;
     closed = true;
     controller.enqueue(line(last));
     controller.close();
-    if (cancelUpstream) {
-      try { await reader.cancel(); } catch { /* もう閉じている */ }
-    }
     if (onEnd) onEnd();
+    if (cancelUpstream) reader.cancel().catch(() => {});
   }
 
   function lastLine() {
@@ -338,42 +338,41 @@ export function askSseToNdjson(upstream, onEnd) {
         try {
           chunk = await reader.read();
         } catch {
-          await finish(controller, { error: 'upstream' }, false);
+          finish(controller, { error: 'upstream' }, false);
           return;
         }
         if (chunk.done) {
-          // 改行が CR だけの流れでは、最後の CR を「次が LF かもしれない」と保留している。流れの終わりなら、改行として読む
-          if (pendingCr) {
-            pendingCr = false;
-            buffer += '\n';
-          }
           // 終わりの合図（message_stop）が来ないまま切れていたら、エラーとして知らせる
-          await finish(controller, takeEvents(controller) || { error: 'upstream' }, false);
+          finish(controller, takeEvents(controller) || { error: 'upstream' }, false);
           return;
         }
-        let piece = (pendingCr ? '\r' : '') + decoder.decode(chunk.value, { stream: true });
-        pendingCr = piece.endsWith('\r');
-        if (pendingCr) piece = piece.slice(0, -1);
+        // 改行は LF・CRLF・CR のどれでも受ける。CR は届いた時点で改行として読み（次を待たない）、
+        // かたまりの境目をまたいで CR の直後に LF が来たときだけ、その LF を読み飛ばす
+        let piece = decoder.decode(chunk.value, { stream: true });
+        if (piece !== '') { // 文字の途中で切れたかたまりは、まだ1文字も出てこない
+          if (skipLf && piece.startsWith('\n')) piece = piece.slice(1);
+          skipLf = piece.endsWith('\r');
+        }
         buffer += piece.replace(/\r\n?/g, '\n');
 
         const before = produced;
         const end = takeEvents(controller);
         if (end) {
-          await finish(controller, end, true);
+          finish(controller, end, true);
           return;
         }
         if (buffer.length > MAX_EVENT_CHARS) {
-          await finish(controller, { error: 'upstream' }, true);
+          finish(controller, { error: 'upstream' }, true);
           return;
         }
         if (produced !== before) return;
       }
     },
-    async cancel() {
+    cancel() {
       if (closed) return;
       closed = true;
-      try { await reader.cancel(); } catch { /* もう閉じている */ }
       if (onEnd) onEnd();
+      reader.cancel().catch(() => {});
     },
   });
 }
@@ -485,7 +484,7 @@ export async function askReadBody(request, maxBytes, timeoutMs) {
       if (done) break;
       total += value.byteLength;
       if (total > maxBytes) {
-        try { await reader.cancel(); } catch { /* もう閉じている */ }
+        reader.cancel().catch(() => {}); // 取り消しの完了は待たない（待つと、返事まで止まることがある）
         return { error: 'too_long' };
       }
       chunks.push(value);
@@ -527,31 +526,56 @@ async function checkStatus(request, env, now) {
   return reply(200);
 }
 
-// Claude API がエラーを返したときの、エラーの種類（記録用）。
-// 読むのは、種類が分かるところまで（先頭の2,000字）。本文が大きくても、全部はため込まない。
-// 本文が途中で止まったときは、呼び出し側の時間切れ（controller.abort）で読み取りが打ち切られ、'unknown' になる
-async function upstreamErrorType(response) {
+// Claude API がエラーを返したときの、エラーの種類（type）と細かい原因（details.error_code）。
+// 読むのは先頭の ERROR_BODY_BYTES バイトまで（バイト数で切るので、かたまりの届き方が違っても結果は同じ）。
+// 本文が大きくても全部はため込まず、収まらなければ、読めた分から種類だけを拾う。
+// 本文が途中で止まったときは、呼び出し側の時間切れ（controller.abort）で読み取りが打ち切られる
+const ERROR_BODY_BYTES = 4096;
+async function upstreamErrorInfo(response) {
+  const info = { type: 'unknown', code: '' };
+  const safe = (value) => (typeof value === 'string' && /^[a-z_]{1,60}$/.test(value) ? value : '');
+  let text = '';
   try {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-    let text = '';
-    while (text.length < 2000) {
+    let room = ERROR_BODY_BYTES;
+    while (room > 0) {
       const { done, value } = await reader.read();
       if (done) break;
-      text += decoder.decode(value, { stream: true });
+      const part = value.byteLength > room ? value.subarray(0, room) : value;
+      text += decoder.decode(part, { stream: true });
+      room -= part.byteLength;
     }
     reader.cancel().catch(() => {});
-    const type = JSON.parse(text).error.type;
-    return typeof type === 'string' && /^[a-z_]{1,40}$/.test(type) ? type : 'unknown';
   } catch {
-    return 'unknown';
+    return info;
   }
+  try {
+    const error = JSON.parse(text).error;
+    info.type = safe(error.type) || 'unknown';
+    info.code = safe(error.details && error.details.error_code);
+  } catch {
+    // 収まらなかった（JSON として閉じていない）ときは、読めた分から拾う
+    const type = /"error"\s*:\s*\{[^{}]*?"type"\s*:\s*"([a-z_]{1,60})"/.exec(text);
+    const code = /"error_code"\s*:\s*"([a-z_]{1,60})"/.exec(text);
+    if (type) info.type = type[1];
+    if (code) info.code = code[1];
+  }
+  return info;
 }
 
 // Claude API の失敗が、少し待てば直る種類か（混雑・一時的な不具合）。
-// 鍵の誤り（401）・月の上限（400）・支払い（402）・権限（403）などは、本人が直すまで続く
-function upstreamIsTransient(status) {
-  return status === 408 || status === 409 || status === 429 || status >= 500;
+// 鍵の誤り（401）・月の上限（400）・支払い（402）・権限（403）などは、本人が直すまで続く。
+// 429 には2種類ある。回数の制限（少し待てば直る。retry-after のヘッダーが付く）と、月の上限（待っても直らない。
+// Claude API は、細かい原因に enforced_spend_limit_reached を付け、retry-after を付けない）。
+// 見分けは本文を先に見る。月の上限の印があれば「続く」、本文を読めて印が無ければ「少し待てば直る」。
+// 本文を読めなかったときだけ、ヘッダーで決める（retry-after が無ければ「続く」）
+function upstreamIsTransient(status, info, headers) {
+  if (status === 429) {
+    if (info.code === 'enforced_spend_limit_reached') return false;
+    return info.type !== 'unknown' || headers.get('retry-after') !== null;
+  }
+  return status === 408 || status === 409 || status >= 500;
 }
 
 // POST: 質問を受けて、答えを流す
@@ -562,13 +586,16 @@ async function answer(request, env, deps) {
   if (!/^application\/json(\s*;|$)/.test(type)) return reply(415, 'bad_request');
   const body = await askReadBody(request, ASK_LIMITS.bodyBytes, deps.bodyTimeoutMs || BODY_TIMEOUT_MS);
   if (body.error === 'too_long') return reply(413, 'too_long');
-  if (body.error === 'slow') return reply(408, 'bad_request');
+  if (body.error === 'slow') return reply(408, 'busy'); // 通信が遅かっただけ。送り直せる種類として返す
   if (body.error) return reply(400, 'bad_request');
   const parsed = askParseBody(body.text);
   if (!parsed.ok) return reply(400, parsed.error);
 
   // 2. 設定が無ければ、数えずに止める
   if (!configured(env)) return reply(503, 'unconfigured');
+  // 読む相手がもういない（送った直後に「止める」を押した・ページを閉じた）ときも、数えずに終える
+  const clientSignal = request.signal;
+  if (clientSignal && clientSignal.aborted) return reply(503, 'busy');
 
   // 3. 回数制限。順番は、全体の残りを読む → 1人ぶんを数える → 全体を数える。
   //    - 全体を先に数えると、自分の枠が切れた1人が、費用をかけずに全員の枠を使い切れてしまう
@@ -609,11 +636,12 @@ async function answer(request, env, deps) {
     clientGone = true;
     controller.abort();
   };
-  const clientSignal = request.signal;
   if (clientSignal && typeof clientSignal.addEventListener === 'function') {
     if (clientSignal.aborted) onClientAbort();
     else clientSignal.addEventListener('abort', onClientAbort, { once: true });
   }
+  // 回数を数えている間にいなくなっていたら、Claude API は呼ばない
+  if (clientGone) return reply(503, 'busy');
   let timer = setTimeout(() => controller.abort(), deps.headerTimeoutMs || HEADER_TIMEOUT_MS);
   const cleanUp = () => {
     clearTimeout(timer);
@@ -648,10 +676,10 @@ async function answer(request, env, deps) {
     // 鍵の誤り（401）・月の上限に達した（400）などは、本人が Cloudflare の記録で原因を見られるようにする。
     // 利用者へは、種類だけを返す（Claude API の文言は流さない）。
     // エラーの本文を読む間も、時間切れの見張りは掛けたままにする（本文が止まっても、待たせ続けない）
-    const errorType = await upstreamErrorType(upstream);
+    const info = await upstreamErrorInfo(upstream);
     cleanUp();
-    console.error('ask: Claude API がエラーを返した', upstream.status, errorType);
-    return upstreamIsTransient(upstream.status) ? reply(503, 'busy') : reply(502, 'upstream');
+    console.error('ask: Claude API がエラーを返した', upstream.status, info.type, info.code);
+    return upstreamIsTransient(upstream.status, info, upstream.headers) ? reply(503, 'busy') : reply(502, 'upstream');
   }
 
   clearTimeout(timer);
