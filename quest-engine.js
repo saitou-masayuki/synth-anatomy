@@ -550,17 +550,52 @@ function questSeenKeys(quests, done) {
 //   音量（手本の音量は、自分の設定に合わせて鳴らす。音量の違いは、手本では聴けない）
 //   noEffect（動かしても音が変わらないことを確かめる手順。耳では合わせられない）
 //   clues が 'show' のクエスト（原因を探す・操作そのものを覚える、など。値を読むことに意味がある）
+//   高さのノブ（オクターブ・半音・ファイン）を2つ以上使う手順（同じ高さを別の組み合わせで作れる。
+//     「半音0・ファイン+100」と「半音+1・ファイン0」は同じ音なので、耳では、どちらのノブをどれだけかを決められない）
+//   答えが、画面に出ている言葉に書いてある手順（questAnswerNamed）
 function questStepMode(quest, i, seen, rules) {
   const step = (quest.steps || [])[i];
   const keys = step ? questStepKeys(step) : [];
   if (keys.length === 0) return 'play';
   if ((rules || QUEST_CLUES)[quest.kind] !== 'ear' || quest.clues === 'show' || step.noEffect) return 'show';
   if (keys.includes('master.gain')) return 'show';
+  if (keys.filter((key) => RECIPE_PITCH_KNOBS.includes(key)).length >= 2) return 'show';
   const known = new Set(seen || []);
   for (let j = 0; j < i; j++) {
     for (const key of questStepKeys(quest.steps[j])) known.add(key);
   }
-  return keys.every((key) => known.has(key)) ? 'ear' : 'show';
+  if (!keys.every((key) => known.has(key))) return 'show';
+  return questAnswerNamed(quest, i) ? 'show' : 'ear';
+}
+
+// text に answer が書いてあるか。「100%」の中の「0%」や「1500Hz」の中の「500Hz」のように、
+// 数字の途中から始まる一致は数えない
+function questTextHas(text, answer) {
+  const numeric = /^[0-9.+\-−]/.test(answer);
+  let from = 0;
+  for (;;) {
+    const at = text.indexOf(answer, from);
+    if (at < 0) return false;
+    if (!(numeric && at > 0 && /[0-9.]/.test(text[at - 1]))) return true;
+    from = at + 1;
+  }
+}
+
+// 手順の答え（見せる手順なら札に出る値。「矩形」「500Hz」「カットオフ」）が、その手順の間に画面へ出ている言葉
+// （題名・実在の音の札と事実・導入・直前の手順の説明）に書いてあるか。
+// 書いてあるなら伏せない。札だけ「?」にしても、横に答えが出ていては意味が無い。
+// 数えるのは、その手順で動かす設定だけ（もう合っている波形の名前が説明に出ていても、答えではない）
+function questAnswerNamed(quest, i) {
+  const step = quest.steps[i];
+  const walk = questWalk(quest)[i];
+  const moving = new Set(questStepDemoIds(step, walk.before));
+  const texts = [quest.title, quest.usedIn, quest.usedFact, quest.intro, i > 0 ? quest.steps[i - 1].learned : '']
+    .filter(Boolean).join('\n');
+  return questStepChips(step, walk.after, {}).some((chip) => {
+    if (chip.type === 'play') return false;
+    if (!moving.has(chip.type === 'wire' ? 'mod1.dst' : chip.id)) return false;
+    return questTextHas(texts, chip.text.replace(/^[↑↓] /, '').replace(/^LFO1 → /, ''));
+  });
 }
 
 // ヒントの段（押すたびに1つ進む）。'dir' 向き / 'range' 値とノブの目印 / 'demo' 実演。
@@ -603,11 +638,21 @@ function questStepClues(step, patch, events, level, dirs) {
   });
 }
 
-// 耳で合わせる手順の、手本の音。今の音に、その手順を手本どおりにした変更だけを重ねる。
-// changes は、手順に入った時点で決めておく（questStepChanges。「以下・以上」の手順は、今の値で止める位置が変わるため）。
-// ほかのノブは今の音に従うので、前の手順で寄り道していても、手本と今の音の違いはその手順の分だけになる
-function questStepSample(changes, livePatch) {
-  return Object.assign({}, livePatch, changes);
+// 耳で合わせる手順の手本で、固定する設定。手順に入った時点で決める（「以下・以上」の手順は、今の値で止める位置が変わるため）。
+// 手順の条件に出てくる設定は、全部を固定する。もう合っている設定は、入った時点の値のまま
+// （固定しないと、あとでその設定を動かした人の手本が、手順の条件から外れる。手本どおりにしても進めなくなる）
+function questStepFixed(step, patch) {
+  const fixed = {};
+  for (const c of questParamConds(step)) {
+    if (paramById(c.id)) fixed[c.id] = patch[c.id];
+  }
+  return Object.assign(fixed, questStepChanges(step, patch));
+}
+
+// 耳で合わせる手順の、手本の音。今の音に、その手順で固定する設定（questStepFixed）を重ねる。
+// 手順に出てこないノブは今の音に従うので、前の手順で寄り道していても、手本と今の音の違いはその手順の分だけになる
+function questStepSample(fixed, livePatch) {
+  return Object.assign({}, livePatch, fixed);
 }
 
 // 耳で合わせる手順に入ったとき、その手順の手本の音を自動で鳴らすか。実験だけ
@@ -628,4 +673,15 @@ var QUEST_PROXIMITY = { B: 'live', A: 'check', S: 'off' };
 
 function questProximityRule(rank) {
   return QUEST_PROXIMITY[rank] || 'off';
+}
+
+// 答え合わせの時点の枠（frames = { ブロックの要素のid: 近さ }）のうち、今の近さ（now）と変わっていないものだけを残す。
+// 音を変えたブロックの古い近さを見せない。動かしたノブが、ほかのブロックの近さを変えることもある
+// （波形を基本波形に替えると、WT位置へのつなぎは音に効かなくなる）ので、動かしたノブではなく、近さそのもので決める
+function questFramesKept(frames, now) {
+  const kept = {};
+  for (const id of Object.keys(frames || {})) {
+    if (now[id] !== undefined && Math.abs(now[id] - frames[id]) < 1e-9) kept[id] = frames[id];
+  }
+  return kept;
 }

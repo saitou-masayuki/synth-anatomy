@@ -1049,3 +1049,70 @@ test('questProximityRule: 近さの枠は、ランクが上がるほど減らす
   assert.equal(questProximityRule('D'), 'off');
   assert.equal(questProximityRule(undefined), 'off');
 });
+
+// ---- Codex の監査（2026-11-29）で見つかった経路 ----
+
+const { questStepFixed, questFramesKept, questAnswerNamed } = ctx;
+
+test('questStepFixed: 手本で固定するのは、手順の条件に出てくる設定の全部（もう合っているものは、入った時点の値）', () => {
+  // WT位置はもう95%以上。波形だけを変える手順
+  const step = { done: [{ id: 'oscA.wave', op: 'is', value: 'wt.harm' }, { id: 'oscA.wtPos', op: 'gte', value: 0.95 }, { ev: 'play' }] };
+  const entry = patchWith({ 'oscA.wave': 'wt.pulse', 'oscA.wtPos': 1 });
+  const fixed = plain(questStepFixed(step, entry));
+  assert.deepEqual(fixed, { 'oscA.wave': 'wt.harm', 'oscA.wtPos': 1 });
+  // あとでWT位置を0%にしても、手本は手順の条件を満たしたまま（手本どおりにしても進めない、を防ぐ）
+  const sample = questStepSample(fixed, patchWith({ 'oscA.wave': 'wt.pulse', 'oscA.wtPos': 0, 'filter.cutoff': 500 }));
+  assert.equal(step.done.filter((c) => !c.ev).every((c) => questCondMet(c, sample)), true);
+  assert.equal(sample['filter.cutoff'], 500); // 手順に出てこないノブは、今の音に従う
+});
+
+test('questStepMode: 高さのノブを2つ以上使う手順は、何度目でも見せる（同じ高さを別の組み合わせで作れるため）', () => {
+  const q = {
+    id: 't-pitch', chapter: 'c1', kind: 'learn', init: {},
+    steps: [
+      { say: 's', done: [{ id: 'oscA.semi', op: 'is', value: 7 }, { ev: 'play' }], learned: 'l' },
+      { say: 's', done: [{ id: 'oscA.fine', op: 'gte', value: 90 }, { ev: 'play' }], learned: 'l' },
+      { say: 's', done: [{ id: 'oscA.semi', op: 'is', value: 0 }, { id: 'oscA.fine', op: 'gte', value: 90 }, { ev: 'play' }], learned: 'l' },
+      { say: 's', done: [{ id: 'oscA.semi', op: 'is', value: 5 }, { ev: 'play' }], learned: 'l' },
+    ],
+  };
+  assert.deepEqual(q.steps.map((_, i) => questStepMode(q, i, [])), ['show', 'show', 'show', 'ear']);
+});
+
+test('questStepMode: 答えが題名・札・事実・導入・直前の説明に書いてある手順は、伏せない', () => {
+  const base = {
+    id: 't-named', chapter: 'c1', kind: 'guide', init: {},
+    steps: [
+      { say: 's', done: [{ id: 'oscA.wave', op: 'is', value: 'tri' }, { ev: 'play' }], learned: '柔らかい音になりました。' },
+      { say: 's', done: [{ id: 'filter.cutoff', op: 'near', value: 500 }, { ev: 'play' }], learned: 'こもりました。' },
+    ],
+  };
+  const seen = ['oscA.wave=tri', 'filter.cutoff'];
+  assert.deepEqual(base.steps.map((_, i) => questStepMode(base, i, seen)), ['ear', 'ear']);
+  for (const key of ['title', 'usedIn', 'usedFact', 'intro']) {
+    const named = Object.assign({}, base, { [key]: 'ファミコンの三角波のベース' });
+    assert.equal(questAnswerNamed(named, 0), true, key);
+    assert.deepEqual(named.steps.map((_, i) => questStepMode(named, i, seen)), ['show', 'ear'], key);
+  }
+  // 直前の手順の説明に、次の手順の値が書いてある
+  const told = JSON.parse(JSON.stringify(base));
+  told.steps[0].learned = '次は500Hzまで下げます。';
+  assert.deepEqual(told.steps.map((_, i) => questStepMode(told, i, seen)), ['ear', 'show']);
+  // 「1500Hz」の中の「500Hz」は、答えが書いてあることにしない
+  told.steps[0].learned = '1500Hzより上が削れています。';
+  assert.equal(questAnswerNamed(told, 1), false);
+  // もう合っている設定（この手順では動かさない）の名前は、答えではない
+  const kept = JSON.parse(JSON.stringify(base));
+  kept.steps[1].done.unshift({ id: 'oscA.wave', op: 'is', value: 'tri' });
+  kept.steps[0].learned = '三角の柔らかい音になりました。';
+  assert.equal(questAnswerNamed(kept, 1), false);
+});
+
+test('questFramesKept: 答え合わせの時点の枠は、今の近さと変わっていないものだけ残す', () => {
+  const frames = { 'block-oscA': 1, 'block-filter': 0.4, 'block-lfo1': 0 };
+  // フィルターを動かした（近さが変わった）・LFO1 は音に効かなくなって枠の対象から外れた
+  assert.deepEqual(plain(questFramesKept(frames, { 'block-oscA': 1, 'block-filter': 0.7 })), { 'block-oscA': 1 });
+  // 値が変わっていなければ（初期値のノブをダブルクリックしただけ）、消さない
+  assert.deepEqual(plain(questFramesKept(frames, frames)), frames);
+  assert.deepEqual(plain(questFramesKept(null, frames)), {});
+});

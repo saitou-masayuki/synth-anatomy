@@ -772,6 +772,8 @@ function releaseHeldPerformanceNotes() {
     if (r) r.classList.remove('on');
   }
   document.body.classList.remove('playing');
+  // 鍵盤を離したとき（noteOff）と同じく、余韻が消える時刻を記録する（自動の見本・手本が、余韻に割り込まない）
+  if (notes.length > 0) ownPhraseUntil = Math.max(ownPhraseUntil, performance.now() + ownTailMs());
 }
 
 function setupKeyboardInput() {
@@ -982,7 +984,7 @@ const lesson = {
   auto: null,        // 自動の見本の記録 { cleared: 開く前からクリア済みか, skipped: 自動の見本を止めたか, shown: 出したステップ番号 }
   judged: null,      // 直近の答え合わせで、合っていた・ズレていたブロック { ok: [], off: [] }。ラックの見出しに印を出す
   clue: null,        // 今の手順の出し方と、開いたヒント { idx: 手順の番号, mode: 'play'|'show'|'ear', level: 開いたヒントの数,
-                     //   dirs: 向き（開いた時点で固定）, changes: 手本どおりの変更（入った時点で固定）, heard: 手本を聴いたか }
+                     //   dirs: 向き（開いた時点で固定）, changes: 手本で固定する設定（入った時点で決める）, heard: 手本を最後まで聴いたか }
   seen: null,        // クリア済みのクエストで触ったものの鍵（始めたときに決める。「初めてのノブか」の判断に使う）
   frames: null,      // 答え合わせをした時点の近さの枠（ランクAで使う）{ ブロックの要素のid: 近さ }
 };
@@ -1068,7 +1070,13 @@ function lessonRequiredParamIds(target) {
 // 挑戦中のクエストで触るノブ。再現は課題のお手本から、実験・レシピは手順から決める
 function questVisibleParamIds() {
   if (lesson.view !== 'make' || !lesson.quest) return [];
-  return lesson.recipe ? lessonRequiredParamIds(lesson.recipe.target) : questUsedParamIds(lesson.quest);
+  if (lesson.recipe) return lessonRequiredParamIds(lesson.recipe.target);
+  const ids = new Set(questUsedParamIds(lesson.quest));
+  // つなぐ手順があるクエストでは、つなぎ先の候補のノブを全部出す。簡単表示で、正解のノブだけが
+  // 見えていると、つなぎ先を伏せても、そこで答えが分かる
+  const wires = lesson.quest.steps.some((step) => questParamConds(step).some((c) => c.id === 'mod1.dst'));
+  if (wires) for (const knob of Object.values(DEST_TO_ASSIGN_KNOB)) ids.add(knob);
+  return [...ids];
 }
 
 // ---- いま触る部品を光らせる（実験・レシピのステップ） ----
@@ -1087,9 +1095,15 @@ function applyQuestFocus() {
     const step = q.steps[lesson.session.stepIdx];
     // 手順は終わったが、手順に無いつまみがお手本からずれている: 戻すべきつまみを光らせる
     // （配線まわりは画面に直接のつまみが無いので、「つなぐ」ボタンを光らせる）
-    const focus = lesson.stray.length > 0
+    let focus = lesson.stray.length > 0
       ? lesson.stray.map((id) => (HIDDEN_PARAMS.has(id) ? '@assign' : id))
       : (step && step.focus) || [];
+    // 値を伏せている間は、手順の条件に出てこない部品を光らせない。つなぐ手順の focus には、つなぎ先のノブ
+    // （正解）が入っている。光らせるのは「LFO1をノブにつなぐ」のボタンまで
+    if (stepHidden()) {
+      const condIds = new Set(questParamConds(step).map((c) => c.id));
+      focus = focus.filter((f) => f.startsWith('@') || condIds.has(f));
+    }
     // 値を伏せている手順（耳で合わせる）では、止める位置の目印を出さない
     const targets = lesson.stray.length || stepHidden() ? {} : questKnobTargets(step);
     for (const f of focus) {
@@ -1194,6 +1208,9 @@ function stopAudition() {
   setAuditionTargetView(false);
   loopOn = false;
   auditionKind = null;
+  // 自動で鳴らした手本を途中で止めた人には、その挑戦の残りで自動では鳴らさない（「止める」・ヒント・今の音・
+  // ループ・鍵盤の、どれで止めても同じ）。「手本」のボタンは、聴き終えていないので光ったまま
+  if (autoSamplePlaying && lesson.auto) lesson.auto.skipped = true;
   autoSamplePlaying = false;
   ownPhraseUntil = 0;
   SynthEngine.stopPhrase();
@@ -1206,7 +1223,7 @@ function stopAudition() {
 // 帯の「止める」・Esc・ロック中のシンセ本体へのタッチで、試聴や見本を止める。
 // 自動で出した見本を止めた人は、もう分かっている。その挑戦の残りでは、自動では出さない（「見本」を押せば出る）
 function stopByUser() {
-  if (((demo.running && demo.auto) || autoSamplePlaying) && lesson.auto) lesson.auto.skipped = true;
+  if (demo.running && demo.auto && lesson.auto) lesson.auto.skipped = true;
   stopAudition();
   cancelAnnounce(); // 「見本を再生します」などの、待っている案内を読ませない
 }
@@ -1278,6 +1295,7 @@ function auditionTarget(audition, targetPatch, onEnd) {
   persistNow();
   setAuditionLock(true);
   setAuditionTargetView(true);
+  const clue = lesson.clue;
   const started = playAuditionPhrase(audition, {
     patch: auditionPatch(targetPatch),
     onNoteOn: scheduleTargetGhostCapture(audition),
@@ -1287,6 +1305,8 @@ function auditionTarget(audition, targetPatch, onEnd) {
       setAuditionLock(false);
       auditionKind = null;
       autoSamplePlaying = false;
+      // 「聴いた」に数えるのは、最後まで鳴ったときだけ（途中で止めたら、「手本」を光らせたままにする）
+      if (clue && lesson.clue === clue) clue.heard = true;
       syncAuditionButtons();
       if (onEnd) onEnd();
     },
@@ -1295,7 +1315,6 @@ function auditionTarget(audition, targetPatch, onEnd) {
   if (started === undefined) { stopAudition(); return; }
   auditionKind = 'target';
   noteFlow('target');
-  if (lesson.clue) lesson.clue.heard = true;
   syncAuditionButtons();
 }
 
@@ -1700,9 +1719,14 @@ function enterStep() {
   const step = q.steps[s.stepIdx];
   const patch = SynthEngine.ownPatch;
   let mode = questStepMode(q, s.stepIdx, lesson.seen);
-  // もう合っていて、変えるものが無い手順は、伏せる意味が無い（あとは鳴らすだけ）
-  if (mode === 'ear' && questStepDemoIds(step, patch).length === 0) mode = 'show';
-  lesson.clue = { idx: s.stepIdx, mode, level: 0, dirs: null, changes: questStepChanges(step, patch), heard: false };
+  // ノブがもう合格の範囲に入っている手順は、伏せる意味が無い（あとは鳴らすだけ。手本を鳴らしてノブをロックしない）
+  if (mode === 'ear' && questParamConds(step).every((c) => questCondMet(c, patch))) mode = 'show';
+  // 戻された手順（一度は自分でできている）は、値つきで出す。戻された手順は、ノブが合えば鳴らさなくても進むので、
+  // 伏せたままだと、回しているうちに帯が変わる位置で答えが分かる
+  if (mode === 'ear' && s.stepIdx < s.reached) mode = 'show';
+  // レシピの手本は完成形のまま変わらない。一度最後まで聴いていれば、次の手順でも「聴いた」ままにする
+  const heard = q.kind === 'guide' && !!(lesson.clue && lesson.clue.heard);
+  lesson.clue = { idx: s.stepIdx, mode, level: 0, dirs: null, changes: questStepFixed(step, patch), heard };
   // 実験の手本は手順ごとに変わる。前の手順の手本の破線を残さない（レシピの手本は完成形のままなので残す）
   if (q.kind === 'learn') Viz.clearTargetGhosts();
 }
@@ -2743,9 +2767,8 @@ function lessonOnParamChange(id) {
     // （「鍛える」へ戻ったときに、変える前の答え合わせの印がそのまま出ないように）
     staleJudgeMark(id); // 動かしたブロックの印は古くなる
     noteFlow('change'); // 次に押すのは「聴き比べ」
-    // 答え合わせのときの枠（ランクA）も、動かしたブロックの分は古くなるので消す
-    const moved = paramById(id);
-    if (lesson.frames && moved) delete lesson.frames[BLOCK_DOM_ID[moved.block]];
+    // 答え合わせのときの枠（ランクA）は、近さが変わったブロックの分を消す（プリセットを読み込んだときも同じ）
+    if (lesson.frames) lesson.frames = questFramesKept(lesson.frames, proximityNow());
     if (lesson.view === 'make') applyProximityFrames();
     return;
   }

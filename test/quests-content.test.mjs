@@ -835,7 +835,7 @@ test('道のりの順に進めたとき、見せる手順と耳で合わせる�
   const count = { learn: { play: 0, show: 0, ear: 0 }, guide: { play: 0, show: 0, ear: 0 } };
   for (const m of modesInPathOrder()) count[m.q.kind][m.mode] += 1;
   // 内容を足したら、ここと docs/design.md の「耳で合わせる手順」の数字を、実物から数え直して写す
-  assert.deepEqual(count, { learn: { play: 4, show: 45, ear: 26 }, guide: { play: 9, show: 1, ear: 39 } });
+  assert.deepEqual(count, { learn: { play: 4, show: 45, ear: 26 }, guide: { play: 9, show: 7, ear: 33 } });
 });
 
 test('clues を show にしているのは、決めた5本だけ（最初の1本・波形の比べ・原因を探す3本）', () => {
@@ -873,4 +873,52 @@ test('耳で合わせる手順の札と1行に、答えの数字・選択肢の�
     assert.ok(!/[0-9０-９]/.test(line), `${where(m.q, m.i)}: 伏せた1行に数字がある: ${line}`);
     assert.ok(questClueStages(m.step).includes('demo'), `${where(m.q, m.i)}: 最後のヒント（実演）が無い`);
   }
+});
+
+test('耳で合わせる手順の手本は、ほかのノブをどう動かしたあとでも、その手順の条件を満たす', () => {
+  const { questStepFixed, questStepSample, defaultPatch } = ctx;
+  for (const m of modesInPathOrder().filter((x) => x.mode === 'ear')) {
+    const walk = questWalk(m.q);
+    const fixed = questStepFixed(m.step, walk[m.i].before);
+    // 入った時点の音・最初の状態・完成形の、どれに重ねても合格する
+    for (const live of [walk[m.i].before, defaultPatch(), questFinalPatch(m.q)]) {
+      const sample = questStepSample(fixed, live);
+      assert.ok(paramConds(m.step).every((c) => questCondMet(c, sample)), `${where(m.q, m.i)}: 手本の設定が、手順の条件を満たさない`);
+    }
+  }
+});
+
+test('耳で合わせる手順の答えが、その間に画面へ出る言葉（題名・札・事実・導入・直前の説明）に書かれていない', () => {
+  // questStepMode の決まり（questAnswerNamed）とは別の数え方で確かめる: 手本どおりに動かす設定の、見せる手順なら札に出る値
+  for (const m of modesInPathOrder().filter((x) => x.mode === 'ear')) {
+    const walk = questWalk(m.q)[m.i];
+    const moving = questStepDemoIds(m.step, walk.before);
+    const answers = ctx.questStepChips(m.step, walk.after, {})
+      .filter((c) => c.type !== 'play' && moving.includes(c.type === 'wire' ? 'mod1.dst' : c.id))
+      .map((c) => c.text.replace(/^[↑↓] /, '').replace(/^LFO1 → /, ''));
+    const shown = [m.q.title, m.q.usedIn, m.q.usedFact, m.q.intro, m.i > 0 ? m.q.steps[m.i - 1].learned : ''].filter(Boolean);
+    for (const a of answers) {
+      const numeric = /^[0-9.+\-−]/.test(a);
+      for (const text of shown) {
+        const at = text.indexOf(a);
+        const inside = numeric && at > 0 && /[0-9.]/.test(text[at - 1]); // 「100%」の中の「0%」は数えない
+        assert.ok(at < 0 || inside, `${where(m.q, m.i)}: 答え「${a}」が出ている: ${text}`);
+      }
+    }
+  }
+});
+
+test('高さのノブを2つ以上使う手順は、クリア済みのやり直しでも値つき', () => {
+  const allDone = Object.fromEntries(QUESTS.map((q) => [q.id, true]));
+  const seen = questSeenKeys(QUESTS, allDone);
+  const pitch = ['oscA.octave', 'oscA.semi', 'oscA.fine'];
+  let found = 0;
+  for (const q of STEP_QUESTS()) {
+    q.steps.forEach((step, i) => {
+      if (questStepKeys(step).filter((k) => pitch.includes(k)).length < 2) return;
+      found += 1;
+      assert.equal(questStepMode(q, i, seen), 'show', where(q, i));
+    });
+  }
+  assert.ok(found >= 2, '高さのノブを2つ使う手順が見つからない（内容が変わった）');
 });
