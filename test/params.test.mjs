@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 // content-params.js（純粋データ+純粋関数）を vm で評価する
 const src = readFileSync(new URL('../content-params.js', import.meta.url), 'utf8');
-const ctx = createContext({});
+const ctx = createContext({ URLSearchParams });
 runInContext(src, ctx);
 const { PARAMS, MOD_DESTS, paramById, normParam, denormParam, clampParam, fmtValue, defaultPatch } = ctx;
 
@@ -175,4 +175,18 @@ test('配線の行き先は、つなぐときにクリックするノブ（画�
     assert.equal(knob.phase, 1, `${d.id}: ${d.knob} は画面に出ない`);
   }
   assert.equal(MOD_DESTS.find((d) => d.id === 'oscA.pitch').knob, 'oscA.fine');
+});
+
+test('URLの古い音を補い、壊れたURLと知らない値は設定へ入れない', () => {
+  const old = { 'oscA.wave': 'square', 'mod1.amt': 0.2, 'env2.attack': 'x', 'mod4.src': 'lfo1' };
+  const encoded = encodeURIComponent(JSON.stringify(old));
+  for (const marker of ['?', '#']) {
+    const p = ctx.patchFromUrl(new URL('https://example.test/' + marker + 'patch=' + encoded));
+    assert.equal(p['oscA.wave'], 'square');
+    assert.equal(p['mod1.amt'], 0.2);
+    assert.equal(p['env2.attack'], 0.005);
+    assert.equal(p['mod4.src'], 'none');
+  }
+  assert.equal(ctx.patchFromUrl(new URL('https://example.test/?patch=broken')), null);
+  assert.equal(ctx.patchFromUrl(new URL('https://example.test/')), null);
 });

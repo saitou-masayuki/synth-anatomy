@@ -12,7 +12,7 @@
 
 // パッチ内に指定の変調配線があるか（文脈分岐用）
 function describeHasRoute(patch, src, dst) {
-  for (const slot of ['mod1', 'mod2', 'mod3', 'mod4']) {
+  for (const slot of MOD_SLOTS[src]) {
     if (patch[slot + '.src'] === src && patch[slot + '.dst'] === dst && patch[slot + '.amt']) return true;
   }
   return false;
@@ -147,6 +147,11 @@ var DESCRIBE = {
     watch: '鍵盤を離した後の音の消え方に注目',
   }),
 
+  'env2.attack': () => ({ effect: '鍵盤を押してから、つないだノブが最も大きく動くまでの時間が変わります', watch: 'ENV2の曲線の立ち上がりに注目' }),
+  'env2.decay': () => ({ effect: '動きが最大になってからサステインの位置に近づく速さが変わります', watch: 'ENV2の曲線が山を過ぎて下がる部分に注目' }),
+  'env2.sustain': () => ({ effect: '鍵盤を押さえている間、つないだノブが落ち着く位置が変わります', watch: '鍵盤を押し続けて青いリングの点に注目' }),
+  'env2.release': () => ({ effect: '鍵盤を離してからノブが元の位置に戻る速さが変わります', watch: '鍵盤を離した後の青いリングの点に注目' }),
+
   'lfo1.shape': (prev, next) => {
     const def = paramById('lfo1.shape');
     const opt = def.values.find((o) => o.v === next);
@@ -162,17 +167,17 @@ var DESCRIBE = {
 
   // 言葉は、画面のボタン「LFO1をノブにつなぐ」に合わせて「つなぐ」で統一する（割当・配線・変調先とは書かない）
   'mod1.src': (prev, next) => (next === 'none'
-    ? { effect: 'LFO1 のつなぎを外しました。揺れが止まります', watch: '揺れを運ぶ線（〜▶）が消えるのを確認' }
+    ? { effect: 'LFO1 のつなぎを外しました。このつなぎの揺れが止まります', watch: '揺れを運ぶ線（〜▶）が消えるのを確認' }
     : { effect: 'LFO1 をつなぎました。「深さ」を上げると、揺れが現れます', watch: 'LFO1 から伸びる線（〜▶）に注目' }),
   'mod1.dst': (prev, next) => {
     const dest = MOD_DESTS.find((d) => d.id === next);
     return (next === 'none' || !dest)
-      ? { effect: 'LFO1 のつなぎを外しました。揺れが止まります', watch: '揺れを運ぶ線（〜▶）が消えるのを確認' }
+      ? { effect: 'LFO1 のつなぎを外しました。このつなぎの揺れが止まります', watch: '揺れを運ぶ線（〜▶）が消えるのを確認' }
       : { effect: dest.name + 'が自動で揺れるようになります。手で回す代わりにLFOが回してくれるイメージ', watch: 'つないだノブの外周のリング（揺れの範囲）に注目' };
   },
   'mod1.amt': (prev, next) => (next === 0
     // 深さ0%は、つないでいないのと同じ（エンジンも配線なしとして扱う）。「小さくなる」ではなく「止まる」と伝える
-    ? { effect: '深さが0%になり、揺れが止まります。つないだままでも、深さが0%なら音は揺れません', watch: 'つないだノブの外周のリングが消えるのを確認' }
+    ? { effect: '深さが0%になり、このつなぎの揺れが止まります', watch: 'つないだノブの外周のリングが消えるのを確認' }
     : {
       effect: (Math.abs(next) > Math.abs(prev) ? '揺れ幅が大きくなります。' : '揺れ幅が小さくなります。')
         + (next < 0 ? 'マイナスなので逆方向に揺れます' : ''),
@@ -187,6 +192,23 @@ var DESCRIBE = {
 
 // つなぎ先の呼び名。画面でクリックするノブの名前を先に出し、揺れるものの名前が違うときは添える
 // （ピッチ専用のノブは無く「ファイン」をクリックしてつなぐので、「ピッチ」だけでは画面のどれか分からない）
+for (const slot of MOD_SLOTS.lfo1) {
+  for (const field of ['src', 'dst', 'amt']) DESCRIBE[slot + '.' + field] = DESCRIBE['mod1.' + field];
+}
+for (const slot of MOD_SLOTS.env2) {
+  for (const field of ['src', 'dst']) {
+    DESCRIBE[slot + '.' + field] = (prev, next) => ({
+      effect: next === 'none' ? 'ENV2のつなぎを外しました' : '鍵盤を押すと、ENV2の曲線に沿ってつないだノブが動きます',
+      watch: 'ENV2とノブを結ぶ青い線に注目',
+    });
+  }
+  DESCRIBE[slot + '.amt'] = (prev, next) => ({
+    effect: next === 0 ? '深さが0%なので、このつなぎでは音が変わりません'
+      : '鍵盤を押すとノブの値が' + (next > 0 ? '上がります' : '下がります') + '。鍵盤を離すと元の位置へ戻ります',
+    watch: 'つないだノブの青いリングに注目',
+  });
+}
+
 function describeDestName(destId) {
   const dest = MOD_DESTS.find((d) => d.id === destId);
   if (!dest) return String(destId);
@@ -196,7 +218,7 @@ function describeDestName(destId) {
 
 // LFO1がWT位置を実際に揺らしているか（つながっていて、深さが0でない）
 function describeWtMoving(patch) {
-  return patch['mod1.src'] === 'lfo1' && patch['mod1.dst'] === 'oscA.wtPos' && !!patch['mod1.amt'];
+  return resolveModRoutes(patch).some((route) => route.dst === 'oscA.wtPos');
 }
 
 // 「倍音がほとんど無い」とみなす境目。ベーシックのWT位置がこの値のときの倍音の量（wtHarmonicRatio）より
@@ -215,7 +237,6 @@ function describeNoHarmonics(patch) {
 // 倍音の無い音にフィルターをかけても、音色（倍音のバランス）は変わらない。変わるのは音量で、
 // ローパスなら音の高さより下まで下げたとき、ハイパスなら音の高さより上まで上げたときに、音そのものが小さくなる
 var DESCRIBE_NO_HARMONICS = '今の波形は倍音がほとんど無いので、フィルターを動かしても音色はあまり変わらず、変わるのは主に音量です。ノコギリや矩形にすると違いがはっきりします';
-var DESCRIBE_LFO_UNWIRED = 'LFO1 がどのノブにもつながっていないので、音は変わりません。「LFO1をノブにつなぐ」でつなぐと効きます';
 var DESCRIBE_LFO_WT_OFF = 'LFO1 は WT位置につながっていますが、波形がウェーブテーブルではないので、音は揺れません。波形を「WTベーシック」などにすると効きます';
 
 // いまの設定では、そのつまみを動かしても音がほとんど変わらないとき、その理由を返す（効くときは null）。
@@ -226,6 +247,18 @@ var DESCRIBE_LFO_WT_OFF = 'LFO1 は WT位置につながっていますが、波
 // 確実にそう言えるときだけ出す。点検は、教える手順がはっきり聴こえるかを見るので、怪しい範囲も問題にする
 // （docs/design.md「この音源で本当に起きること」の表）。そろえようとして片方を動かさないこと
 function describeCaveat(id, patch) {
+  const [block, field] = id.split('.');
+  const source = MOD_SOURCE[block] || (MOD_SLOTS[block] && block);
+  if (source && (MOD_SLOTS[block] || field === 'amt')) {
+    const name = source.toUpperCase();
+    const routes = modConnections(patch).filter((r) => r.src === source && (!MOD_SOURCE[block] || r.slot === block));
+    if (!routes.length) return name + ' が' + (MOD_SOURCE[block] ? 'この枠でノブに' : 'どのノブにも')
+      + 'つながっていないので、音は変わりません。「' + name + 'をノブにつなぐ」でつなぐと効きます';
+    const active = routes.filter((r) => r.amt);
+    if (!active.length) return name + ' はつながっていますが、深さが0%なので音は揺れません。「深さ」を上げると効きます';
+    if (active.every((r) => r.dst === 'oscA.wtPos') && !wtIsTable(patch['oscA.wave'])) return DESCRIBE_LFO_WT_OFF.replace('LFO1', name);
+    if (id === 'env2.decay' && patch['env2.sustain'] === 1) return 'サステインが100%なので、ディケイを変えても音は変わりません';
+  }
   switch (id) {
     case 'ampEnv.decay':
       // 「変わらない」と言えるのは100%のときだけ（95%でも、下がり方は少し変わる）
@@ -245,19 +278,6 @@ function describeCaveat(id, patch) {
       return !wtIsTable(patch['oscA.wave'])
         ? '今の波形はウェーブテーブルではないので、WT位置を回しても音は変わりません。波形を「WTベーシック」などにすると効きます'
         : null;
-    case 'lfo1.shape':
-    case 'lfo1.rateHz': {
-      const wired = patch['mod1.src'] === 'lfo1' && !!patch['mod1.dst'] && patch['mod1.dst'] !== 'none';
-      if (!wired) return DESCRIBE_LFO_UNWIRED;
-      if (!patch['mod1.amt']) return 'LFO1 はつながっていますが、深さが0%なので音は揺れません。「深さ」を上げると効きます';
-      // WT位置への揺れは、波形がウェーブテーブルのときだけ音に効く（synth-engine.js の audioDriveTick と同じ条件）
-      return patch['mod1.dst'] === 'oscA.wtPos' && !wtIsTable(patch['oscA.wave']) ? DESCRIBE_LFO_WT_OFF : null;
-    }
-    case 'mod1.amt': {
-      const wired = patch['mod1.src'] === 'lfo1' && !!patch['mod1.dst'] && patch['mod1.dst'] !== 'none';
-      if (!wired) return DESCRIBE_LFO_UNWIRED;
-      return patch['mod1.dst'] === 'oscA.wtPos' && !wtIsTable(patch['oscA.wave']) ? DESCRIBE_LFO_WT_OFF : null;
-    }
     default:
       return null;
   }

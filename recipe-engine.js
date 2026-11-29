@@ -60,9 +60,10 @@ function recipeWtSameFrames() {
 
 // LFOの揺れが実際に音へ届いているか（つながっていて、深さが0でない）。
 // WT位置へのつなぎは、波形がウェーブテーブルのときだけ音に効く（基本波形のままつないでも、音は揺れない）
-function recipeRouteActive(patch) {
-  if (patch['mod1.src'] !== 'lfo1' || !patch['mod1.dst'] || patch['mod1.dst'] === 'none' || !patch['mod1.amt']) return false;
-  return patch['mod1.dst'] !== 'oscA.wtPos' || wtIsTable(patch['oscA.wave']);
+function recipeRouteActive(patch, slot) {
+  const dst = modWiredDest(patch, slot);
+  return !!dst && !!patch[slot + '.amt'] && (dst !== 'oscA.wtPos' || wtIsTable(patch['oscA.wave']));
+
 }
 
 // 音に出ない違いを、お手本と同じ書き方に直したパッチを返す（元のパッチは書き換えない）。
@@ -92,7 +93,7 @@ function recipeEquivalentPatch(patch, target, tol) {
   const classicTarget = !!want && !wtIsTable(want);
 
   if (classicTarget && wtIsTable(patch['oscA.wave'])) {
-    const moving = patch['mod1.src'] === 'lfo1' && patch['mod1.dst'] === 'oscA.wtPos' && !!patch['mod1.amt'];
+    const moving = resolveModRoutes(patch).some((route) => route.dst === 'oscA.wtPos');
     const same = moving ? null : wtClassicAt(patch['oscA.wave'], patch['oscA.wtPos'], recipeWtSameFrames());
     if (same) set('oscA.wave', same);
   }
@@ -101,10 +102,18 @@ function recipeEquivalentPatch(patch, target, tol) {
   }
   // お手本が配線の全部（つなぎ元・つなぎ先・深さ）を書いているときだけ判断する。一部しか書いていない
   // お手本では、書いていないことを「つながっていない」と読み替えない
-  const targetStatesRoute = 'mod1.src' in target && 'mod1.dst' in target && 'mod1.amt' in target;
-  if (targetStatesRoute && !recipeRouteActive(out) && !recipeRouteActive(target)) {
-    for (const id of ['lfo1.shape', 'lfo1.rateHz', 'mod1.src', 'mod1.dst', 'mod1.amt']) {
-      if (id in target) set(id, target[id]);
+  for (const [src, slots] of Object.entries(MOD_SLOTS)) {
+    let sourceSilent = true;
+    for (const slot of slots) {
+      if (recipeRouteActive(out, slot) || recipeRouteActive(target, slot)) {
+        sourceSilent = false;
+        continue;
+      }
+      const ids = ['src', 'dst', 'amt'].map((field) => slot + '.' + field);
+      if (ids.every((id) => id in target)) for (const id of ids) set(id, target[id]);
+    }
+    if (sourceSilent && slots.some((slot) => ['src', 'dst', 'amt'].every((f) => slot + '.' + f in target))) {
+      for (const id of Object.keys(target)) if (id.startsWith(src + '.')) set(id, target[id]);
     }
   }
   if ('ampEnv.decay' in target && target['ampEnv.sustain'] >= 0.99 && out['ampEnv.sustain'] >= 0.99) {
@@ -114,8 +123,9 @@ function recipeEquivalentPatch(patch, target, tol) {
     const smooth = (shape) => shape === 'sine' || shape === 'tri';
     if (smooth(target['lfo1.shape']) && smooth(out['lfo1.shape'])) set('lfo1.shape', target['lfo1.shape']);
     const sawInvolved = target['lfo1.shape'] === 'saw' || out['lfo1.shape'] === 'saw';
-    if (!sawInvolved && 'mod1.amt' in target && out['mod1.amt'] * target['mod1.amt'] < 0) {
-      set('mod1.amt', -out['mod1.amt']);
+    const active = MOD_SLOTS.lfo1.filter((slot) => recipeRouteActive(out, slot));
+    if (!sawInvolved && active.length && active.every((slot) => out[slot + '.amt'] * target[slot + '.amt'] < 0)) {
+      for (const slot of active) set(slot + '.amt', -out[slot + '.amt']);
     }
   }
   if ('oscA.octave' in target && 'oscA.semi' in target && 'oscA.fine' in target) {
@@ -152,10 +162,12 @@ function recipePitchDistance(diffCents) {
 // 高さの3つのつまみには、同じ距離（合計のずれの距離）を入れる。お手本が3つすべてを持つときだけ（一部しか持たない
 // お手本では合計を決められないので、つまみごとに比べる。画面は、お手本の全体＝recipeFullTarget を渡す）
 function recipeDistances(rawPatch, target, tol) {
-  const patch = recipeEquivalentPatch(rawPatch, target, tol);
+  const targetOrder = modSlotOrder(target);
+  target = modSortedPatch(target, targetOrder);
+  const patch = recipeEquivalentPatch(modSortedPatch(rawPatch), target, tol);
   const out = {};
   for (const [id, targetValue] of Object.entries(target)) {
-    if (paramById(id)) out[id] = recipeParamDistance(id, patch[id], targetValue);
+    if (paramById(id)) out[modActualId(id, targetOrder)] = recipeParamDistance(id, patch[id], targetValue);
   }
   if (RECIPE_PITCH_KNOBS.every((id) => id in target)) {
     const cents = (p) => p['oscA.octave'] * 1200 + p['oscA.semi'] * 100 + p['oscA.fine'];

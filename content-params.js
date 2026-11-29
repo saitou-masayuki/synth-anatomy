@@ -185,6 +185,34 @@ var MOD_DESTS = [
   { id: 'oscA.level', kind: 'audio', range: 1, name: 'OSC音量', knob: 'oscA.level' },
 ];
 
+// 同じ元の枠は、つなぐ順番によらず同じ役割を持つ。
+var MOD_SLOTS = { lfo1: ['mod1', 'mod2'], env2: ['mod3', 'mod4'] };
+var MOD_SOURCE = Object.fromEntries(Object.entries(MOD_SLOTS)
+  .flatMap(([src, slots]) => slots.map((slot) => [slot, src])));
+
+const env2Labels = {
+  attack: '鍵盤を押してから動きが最大になるまでの時間',
+  decay: '最大の位置からサステインへ近づく時間',
+  sustain: '鍵盤を押さえている間に保つ位置',
+  release: '鍵盤を離してから元の位置へ戻る時間',
+};
+for (const def of PARAMS.filter((p) => p.block === 'ampEnv')) {
+  const field = def.id.split('.')[1];
+  PARAMS.push({ ...def, id: 'env2.' + field, block: 'env2',
+    default: field === 'sustain' ? 0 : def.default, short: env2Labels[field] });
+}
+for (const def of PARAMS.filter((p) => p.block === 'mod')) {
+  const field = def.id.split('.')[1];
+  for (const [slot, src] of Object.entries(MOD_SOURCE)) {
+    if (slot === 'mod1') continue;
+    const copy = { ...def, id: slot + '.' + field };
+    if (field === 'src' && src === 'env2') {
+      copy.values = [def.values[0], { v: src, name: 'ENV2', short: '鍵盤を押してから離すまでの形で動かす' }];
+    }
+    PARAMS.push(copy);
+  }
+}
+
 // ---- 以下、純粋関数（PARAMSへの参照系ヘルパー） ----
 
 var PARAM_INDEX = {};
@@ -258,4 +286,30 @@ function defaultPatch() {
     if (p.phase === 1) patch[p.id] = p.default;
   }
   return patch;
+}
+
+
+// 保存した時点になかったノブを、今の既定値で補う。
+function completePatch(saved) {
+  const patch = defaultPatch();
+  for (const def of PARAMS) {
+    const value = saved?.[def.id];
+    if (def.type === 'enum') {
+      if (def.values.some((option) => option.v === value)) patch[def.id] = value;
+    } else if (Number.isFinite(value)) {
+      patch[def.id] = clampParam(def.id, def.type === 'int' ? Math.round(value) : value);
+    }
+  }
+  return patch;
+}
+
+function patchFromUrl(url) {
+  const text = url.searchParams.get('patch') ?? new URLSearchParams(url.hash.slice(1)).get('patch');
+  if (!text) return null;
+  try {
+    const saved = JSON.parse(text);
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? completePatch(saved) : null;
+  } catch {
+    return null;
+  }
 }

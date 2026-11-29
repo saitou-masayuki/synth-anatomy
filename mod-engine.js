@@ -76,55 +76,99 @@ function envValue(adsr, tOn, tOff) {
   return heldAtRelease * Math.exp(-3 * tOff / adsr.release);
 }
 
-// パッチ（平坦な辞書）からアクティブなモジュレーションルートを解決する。
-// スロットは mod1..mod4 の固定4本（Phase 1で定義済みなのは mod1 のみ）。
-// src/dst が none、または深さ0のスロットは配線なしとして無視する。
-function resolveModRoutes(patch) {
+// 深さを0にしても、選んだつなぎ先は覚えておく。
+function modWiredDest(patch, slot = 'mod1') {
+  if (patch[slot + '.src'] !== MOD_SOURCE[slot]) return null;
+  const dst = patch[slot + '.dst'];
+  return MOD_DESTS.some((d) => d.id === dst) ? dst : null;
+}
+
+// 深さ0でもつなぎ自体は残る。行と線の表示はこの一覧を使う。
+function modConnections(patch) {
   const routes = [];
-  for (const slot of ['mod1', 'mod2', 'mod3', 'mod4']) {
-    const src = patch[slot + '.src'];
-    const dst = patch[slot + '.dst'];
-    const amt = patch[slot + '.amt'];
-    if (!src || src === 'none' || !dst || dst === 'none' || !amt) continue;
-    const dest = MOD_DESTS.find((d) => d.id === dst);
-    if (!dest) continue;
-    routes.push({ slot, src, dst, amt, kind: dest.kind, range: dest.range });
+  for (const [slot, src] of Object.entries(MOD_SOURCE)) {
+    const dst = modWiredDest(patch, slot);
+    if (!dst) continue;
+    const { kind, range } = MOD_DESTS.find((d) => d.id === dst);
+    routes.push({ slot, src, dst, amt: patch[slot + '.amt'] || 0, kind, range });
   }
   return routes;
 }
 
-// LFO1がつないである行き先（つないでいなければ null）。深さは見ない。
-// 深さ0%は音が揺れない（resolveModRoutes は捨てる）が、つなぎ先は残っている。画面の「つないである」表示は
-// こちらで決める（深さを0%にしただけで「まだつないでいません」と出ると、実際の状態と食い違う）
-function modWiredDest(patch) {
-  const dst = patch['mod1.dst'];
-  if (patch['mod1.src'] !== 'lfo1' || !dst || dst === 'none') return null;
-  return MOD_DESTS.some((d) => d.id === dst) ? dst : null;
+function resolveModRoutes(patch) {
+  return modConnections(patch).filter((r) => r.amt !== 0);
 }
 
-// ルート1本の寄与量 = 変調元の瞬時値 × 深さ × 変調先の実振幅。
-// cutoff/pitchはセント単位（detune経由）、wtPos/levelはそのままの単位。
 function modContribution(route, srcValue) {
   return srcValue * route.amt * route.range;
 }
 
-// 「LFO1をノブにつなぐ」で配線したときのパッチの変更（{paramId: 値}）。
-// 変調元をLFO1にし、深さが0のときだけ、音が揺れて分かる深さ（0.5）を入れる
-// （深さ0の配線は resolveModRoutes が「配線なし」として捨てるため、つないだのに揺れない状態を作らない）。
-// 画面の配線操作（app.js）と、クエストの手本どおりの操作（quest-engine.js）が同じ決まりを使う
-var MOD_ASSIGN_DEFAULT_AMT = 0.5;
-
-function modAssignChanges(patch, dest) {
-  return {
-    'mod1.src': 'lfo1',
-    'mod1.dst': dest,
-    'mod1.amt': patch['mod1.amt'] || MOD_ASSIGN_DEFAULT_AMT,
-  };
+function modulatedWtPos(patch, routes, values) {
+  let pos = patch['oscA.wtPos'];
+  for (const route of routes) {
+    if (route.dst === 'oscA.wtPos') pos += modContribution(route, values[route.src]);
+  }
+  return clampParam('oscA.wtPos', pos);
 }
 
-// 配線を外したときのパッチの変更。深さは残す（つなぎ直したときに元の揺れ幅へ戻れる）
-function modUnassignChanges() {
-  return { 'mod1.src': 'none', 'mod1.dst': 'none' };
+// ノブ1個の外周で、各つなぎが動かす範囲と現在位置を示す。
+function modRingPosition(route, patch, value) {
+  const amount = modContribution(route, value);
+  switch (route.dst) {
+    case 'filter.cutoff': return normParam(route.dst, patch[route.dst] * 2 ** (amount / 1200));
+    case 'oscA.pitch': return normParam('oscA.fine', patch['oscA.fine'] + amount);
+    case 'oscA.level': return normParam(route.dst, patch[route.dst] * (1 + amount));
+    case 'oscA.wtPos': return normParam(route.dst, patch[route.dst] + amount);
+  }
+}
+
+var MOD_ASSIGN_DEFAULT_AMT = 0.5;
+function modAssignChanges(patch, dest, src = 'lfo1', allowed = MOD_SLOTS[src]) {
+  const slots = MOD_SLOTS[src].filter((slot) => allowed.includes(slot));
+  const slot = slots.find((s) => modWiredDest(patch, s) === dest)
+    || slots.find((s) => !modWiredDest(patch, s)) || slots.at(-1);
+  if (!slot) return {};
+  return { [slot + '.src']: src, [slot + '.dst']: dest,
+    [slot + '.amt']: patch[slot + '.amt'] || MOD_ASSIGN_DEFAULT_AMT };
+}
+
+function modUnassignChanges(slot = 'mod1') {
+  return { [slot + '.src']: 'none', [slot + '.dst']: 'none' };
+}
+
+// 比較用の順番から実際の枠を引く。空きは末尾。同じ先の枠は深さでそろえる。
+function modSlotOrder(patch) {
+  const order = {};
+  const rank = (slot) => {
+    const src = patch[slot + '.src'];
+    if (src !== undefined && src !== MOD_SOURCE[slot]) return MOD_DESTS.length;
+    const i = MOD_DESTS.findIndex((d) => d.id === patch[slot + '.dst']);
+    return i < 0 ? MOD_DESTS.length : i;
+  };
+  for (const slots of Object.values(MOD_SLOTS)) {
+    const sorted = [...slots].sort((a, b) => rank(a) - rank(b)
+      || (rank(a) < MOD_DESTS.length ? patch[a + '.amt'] - patch[b + '.amt'] : 0));
+    slots.forEach((slot, i) => { order[slot] = sorted[i]; });
+  }
+  return order;
+}
+
+function modActualId(id, order) {
+  const [slot, field] = id.split('.');
+  return order[slot] ? order[slot] + '.' + field : id;
+}
+
+function modSortedPatch(patch, order = modSlotOrder(patch)) {
+  const sorted = { ...patch };
+  for (const [slot, actual] of Object.entries(order)) {
+    if (slot === actual) continue;
+    for (const field of ['src', 'dst', 'amt']) {
+      const id = slot + '.' + field, from = actual + '.' + field;
+      if (from in patch) sorted[id] = patch[from];
+      else delete sorted[id];
+    }
+  }
+  return sorted;
 }
 
 // モノフォニックの後着優先ノートスタック。
@@ -164,4 +208,29 @@ function noteHoldRelease(holds, note) {
 // MIDIノート番号 → 周波数（A4=69=440Hz）
 function midiToFreq(m) {
   return 440 * Math.pow(2, (m - 69) / 12);
+}
+
+function envelopeAdsr(patch, block) {
+  return { attack: patch[block + '.attack'], decay: patch[block + '.decay'],
+    sustain: patch[block + '.sustain'], release: patch[block + '.release'] };
+}
+
+// 「使う」は全枠、「鍛える」は手順・初期値・目標に出てくる枠だけ。
+function modPanelLayout(usedIds) {
+  const used = usedIds && new Set(usedIds.map((id) => id.split('.')[0]));
+  const slots = Object.keys(MOD_SOURCE).filter((slot) => !used || used.has(slot));
+  // 従来のクエストでは、最初から触れたLFO1の1本目を同じ位置に残す。
+  if (used && !used.has('env2') && !slots.length) slots.push(MOD_SLOTS.lfo1[0]);
+  return { slots, env2: !used || used.has('env2') || slots.some((slot) => MOD_SOURCE[slot] === 'env2') };
+}
+
+function modHiddenParams(patch, layout) {
+  const hidden = {};
+  for (const [id, value] of Object.entries(patch)) {
+    const block = id.split('.')[0];
+    if ((block === 'env2' && !layout.env2) || (MOD_SOURCE[block] && !layout.slots.includes(block))) {
+      hidden[id] = value;
+    }
+  }
+  return hidden;
 }

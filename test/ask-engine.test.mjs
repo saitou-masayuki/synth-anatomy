@@ -524,3 +524,63 @@ test('知らせる文は、画面の言葉の決まりに合っている', () =>
     assert.ok(!/[!！]/.test(text), text);
   }
 });
+
+import { createHash } from 'node:crypto';
+
+// 段階1で採った結果。手順を動かす前後、再現の開始音と完成音を全件比較する。
+test('既存47本の判定・レシピの比較・Claudeに渡す文を保つ', () => {
+  assert.equal(QUESTS.length, 47);
+  const results = { quest: [], recipe: [], context: [] };
+  for (const q of QUESTS) {
+    const r = RECIPES.find((item) => item.id === q.recipe);
+    const state = { quest: q, recipe: r, title: (r || q).title };
+    if (r) {
+      const target = ctx.recipeFullTarget(r);
+      for (const patch of [patchWith(r.init), patchWith(target)]) {
+        results.recipe.push([q.id, ctx.recipeJudgeAll(patch, target, r.tol),
+          ctx.recipeTotalDistance(patch, r.target, r.tol, target)]);
+        results.context.push(askContextText({ ...state, patch }));
+      }
+    } else {
+      ctx.questWalk(q).forEach(({ before, after }, i) => {
+        const step = q.steps[i];
+        for (const patch of [before, after]) {
+          results.quest.push([q.id, i, ctx.questStepMet(step, patch, { play: true }),
+            ctx.questFirstUnmetStep(q, patch), ctx.questStrayParams(q, patch)]);
+          const chips = questStepChips(step, patch, {}).map((c) => [c.name, c.text].filter(Boolean).join(' '));
+          results.context.push(askContextText({ ...state, patch, chips, task: step.say }));
+        }
+      });
+    }
+  }
+  const digest = Object.fromEntries(Object.entries(results).map(([name, data]) =>
+    [name, createHash('sha256').update(JSON.stringify(data)).digest('hex')]));
+  assert.deepEqual(digest, {
+    quest: 'bb0f3436de0526ab489bb4dba73668bc9941683be4cb57d4143f30ce64e9357c',
+    recipe: '85a36a583aabf11c77a4fb1f445a3ae1f411c59cdb1bfb12057ffe2c20ed1db1',
+    context: '8960209a8c2eed639a52eeac76da50e21af14162a95e8f69406d930cc3369c92',
+  });
+});
+
+test('ENV2と2本目のつなぎ先・深さを、使った枠だけClaudeに渡す', () => {
+  const p = patchWith({ 'mod2.src': 'lfo1', 'mod2.dst': 'oscA.pitch', 'mod2.amt': -0.4,
+    'mod4.src': 'env2', 'mod4.dst': 'filter.cutoff', 'mod4.amt': 0 });
+  const lines = askPatchLines(p);
+  assert.match(lines.find((s) => s.startsWith('ENV2:')), /アタック.*カットオフ.*0%/);
+  assert.match(lines.find((s) => s.startsWith('LFO1:')), /ファイン.*-40%/);
+  assert.ok(askByteLen(lines.join('\n')) < 2400);
+});
+
+test('現在の47本はすべて、ENV2を隠してLFO1の1本目を使う', () => {
+  for (const q of QUESTS) {
+    const recipe = RECIPES.find((r) => r.id === q.recipe);
+    assert.deepEqual(plain(ctx.modPanelLayout(ctx.questUsedParamIds(q, recipe))),
+      { slots: ['mod1'], env2: false }, q.id);
+  }
+});
+
+test('ENV2だけをつないだときはLFO1の空き枠をClaudeに渡さない', () => {
+  const p = patchWith({ 'mod4.src': 'env2', 'mod4.dst': 'oscA.level', 'mod4.amt': 0.2 });
+  const line = askPatchLines(p).find((s) => s.startsWith('LFO1:'));
+  assert.doesNotMatch(line, /深さ|つなぎ先/);
+});

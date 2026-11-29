@@ -14,11 +14,11 @@
 //             指示文に書いた数字（「最小の10msに」「0%に」）と違うときに書く。範囲（以上と以下の組）は片方に書く
 //   { ev: 'play' }           そのステップ中に音を鳴らしたか（鍵盤・「いまの音を聴く」）
 
-function questCondMet(cond, patch, events) {
+function questCondMet(cond, patch, events, step) {
   if (!cond) return false;
   if (cond.ev) return !!(events && events[cond.ev]);
   if (!paramById(cond.id)) return false;
-  const v = patch[cond.id];
+  const v = patch[questActualId(cond.id, patch, step)];
   switch (cond.op) {
     case 'is':
       return v === cond.value;
@@ -37,6 +37,32 @@ function questCondMet(cond, patch, events) {
   }
 }
 
+// 手順に書く枠はつなぎ先順。読む値・動かす部品はいずれも実際の枠を引く。
+function questActualId(id, patch, step) {
+  const [slot, field] = id.split('.');
+  const slots = MOD_SLOTS[MOD_SOURCE[slot]];
+  if (!slots || !patch) return id;
+  const order = modSlotOrder(patch);
+  const expected = {};
+  for (const c of questParamConds(step)) {
+    if (slots.includes(c.id.split('.')[0])) expected[c.id] = c.value;
+  }
+  // 両方の先が分かる場合は、課題側も同じ順に並べる。
+  if (slots.every((s) => s + '.dst' in expected)) {
+    const targetOrder = modSlotOrder(expected);
+    const canonical = slots.find((s) => targetOrder[s] === slot);
+    return order[canonical] + '.' + field;
+  }
+  // 一方だけを指定した手順は、そのつなぎが入っている枠を使う。
+  const wanted = expected[slot + '.dst'];
+  if (wanted && wanted !== 'none') {
+    const match = slots.find((s) => modWiredDest(patch, s) === wanted);
+    if (match) return match + '.' + field;
+    if (!modWiredDest(patch, slot)) return id;
+  }
+  return modActualId(id, order);
+}
+
 // つまみの状態を見る条件だけを取り出す（音を鳴らす条件を除く）
 function questParamConds(step) {
   return ((step && step.done) || []).filter((c) => !c.ev);
@@ -48,7 +74,7 @@ function questShownValue(conditions) {
   return shown ? shown.show : conditions[0].value;
 }
 
-function questKnobTargets(step) {
+function questKnobTargets(step, patch) {
   const targets = {};
   const conds = questParamConds(step);
   for (const c of conds) {
@@ -67,12 +93,12 @@ function questKnobTargets(step) {
       lo = lower ? normParam(c.id, lower.value) : 0;
       hi = upper ? normParam(c.id, upper.value) : 1;
     }
-    targets[c.id] = { lo, hi, at };
+    targets[questActualId(c.id, patch, step)] = { lo, hi, at };
   }
   return targets;
 }
 
-const QUEST_BLOCK_NAMES = { oscA: 'OSC A', filter: 'FILTER', ampEnv: 'ENV1', lfo1: 'LFO1', mod: 'LFO1', master: 'OUT' };
+const QUEST_BLOCK_NAMES = { oscA: 'OSC A', filter: 'FILTER', ampEnv: 'ENV1', env2: 'ENV2', lfo1: 'LFO1', mod: 'LFO1', master: 'OUT' };
 
 function questStepChips(step, patch, events) {
   const chips = [];
@@ -80,23 +106,25 @@ function questStepChips(step, patch, events) {
   const conds = (step && step.done) || [];
   for (const c of conds) {
     if (c.ev === 'play') {
-      chips.push({ type: 'play', text: '弾く', met: questCondMet(c, patch, events) });
+      chips.push({ type: 'play', text: '弾く', met: questCondMet(c, patch, events, step) });
       continue;
     }
     const def = paramById(c.id);
-    if (!def || c.id === 'mod1.src' || seen.has(c.id)) continue;
+    if (!def || c.id.endsWith('.src') || seen.has(c.id)) continue;
     seen.add(c.id);
-    if (c.id === 'mod1.dst') {
+    if (c.id.endsWith('.dst')) {
       const dest = MOD_DESTS.find((d) => d.id === c.value);
-      const text = dest ? 'LFO1 → ' + paramById(dest.knob).name : 'LFO1 を外す';
-      const met = conds.filter((other) => other.id === c.id || other.id === 'mod1.src')
-        .every((other) => questCondMet(other, patch));
-      chips.push({ type: 'wire', text, met });
+      const slot = c.id.split('.')[0];
+      const label = MOD_SOURCE[slot].toUpperCase();
+      const text = dest ? label + ' → ' + paramById(dest.knob).name : label + ' を外す';
+      const met = conds.filter((other) => other.id === c.id || other.id === slot + '.src')
+        .every((other) => questCondMet(other, patch, null, step));
+      chips.push({ type: 'wire', text, met, ...(slot === 'mod1' ? {} : { id: c.id }) });
       continue;
     }
     const group = conds.filter((other) => other.id === c.id);
-    const met = group.every((other) => questCondMet(other, patch));
-    const ambiguous = PARAMS.some((p) => p.name === def.name && p.block !== def.block);
+    const met = group.every((other) => questCondMet(other, patch, null, step));
+    const ambiguous = PARAMS.some((p) => p.name === def.name && p.block !== def.block && (p.block !== 'env2' || conds.some((c) => c.id?.startsWith('env2.'))));
     const name = ambiguous ? QUEST_BLOCK_NAMES[def.block] + ' ' + def.name : def.name;
     let text = fmtValue(c.id, questShownValue(group));
     if (group.length === 1 && c.op === 'lte') text = '↓ ' + text;
@@ -114,7 +142,7 @@ function questStepHeadline(step) {
 function questStepMet(step, patch, events) {
   const conds = (step && step.done) || [];
   if (conds.length === 0) return false;
-  return conds.every((c) => questCondMet(c, patch, events));
+  return conds.every((c) => questCondMet(c, patch, events, step));
 }
 
 // ---- 手本どおりの操作 ----
@@ -133,19 +161,23 @@ function questStepChanges(step, patch) {
   }
   for (const c of conds) {
     if (c.op === 'is' || c.op === 'near') changes[c.id] = c.value;
-    else if ((c.op === 'lte' || c.op === 'gte') && !questCondMet(c, patch)) {
+    else if ((c.op === 'lte' || c.op === 'gte') && !questCondMet(c, patch, null, step)) {
       changes[c.id] = c.id in shown ? shown[c.id] : c.value;
     }
   }
   // 配線は画面の「LFO1をノブにつなぐ」で行うので、その副作用（変調元・既定の深さ）も再現する。
   // 同じステップに深さなどの条件があれば、そちらを優先する
-  if ('mod1.dst' in changes) {
-    const side = changes['mod1.dst'] === 'none'
-      ? modUnassignChanges()
-      : modAssignChanges(patch, changes['mod1.dst']);
-    return Object.assign({}, side, changes);
+  const actual = {};
+  for (const [id, v] of Object.entries(changes)) {
+    const key = questActualId(id, patch, step);
+    const slot = key.split('.')[0];
+    if (id.endsWith('.dst')) {
+      Object.assign(actual, v === 'none' ? modUnassignChanges(slot)
+        : modAssignChanges(patch, v, MOD_SOURCE[slot], [slot]));
+    }
   }
-  return changes;
+  for (const [id, v] of Object.entries(changes)) actual[questActualId(id, patch, step)] = v;
+  return actual;
 }
 
 // クエスト開始時のパッチ（既定パッチ + init）
@@ -176,7 +208,7 @@ function questFinalPatch(quest) {
 function questFirstUnmetStep(quest, patch) {
   const steps = quest.steps || [];
   for (let i = 0; i < steps.length; i++) {
-    if (!questParamConds(steps[i]).every((c) => questCondMet(c, patch))) return i;
+    if (!questParamConds(steps[i]).every((c) => questCondMet(c, patch, null, steps[i]))) return i;
   }
   return -1;
 }
@@ -186,24 +218,42 @@ function questFirstUnmetStep(quest, patch) {
 // （例: フィルターのタイプ）を動かしていれば別の音になっているので、クリアの前にこれで確かめる。
 // 全体の音量は音色ではないので数えない。手順に出てくるつまみは、ステップの条件が判定するので数えない
 function questStrayParams(quest, patch) {
-  const final = questFinalPatch(quest);
+  const order = modSlotOrder(patch);
+  patch = modSortedPatch(patch, order);
+  const finalPatch = questFinalPatch(quest);
+  const finalOrder = modSlotOrder(finalPatch);
+  const final = modSortedPatch(finalPatch, finalOrder);
   const stepIds = new Set();
   for (const step of (quest.steps || [])) {
-    for (const c of questParamConds(step)) stepIds.add(c.id);
+    for (const c of questParamConds(step)) {
+      const actual = questActualId(c.id, finalPatch, step);
+      // 各元は2枠なので、入れ替えの逆向きも同じ対応になる。
+      stepIds.add(modActualId(actual, finalOrder));
+    }
   }
   // 段で動くつまみ（オクターブ・半音）は、1段ずれただけで別の高さになる。回転量で比べると、半音1つ（1/24）は
   // 許容幅の内側に入ってしまうので、値そのものを比べる
   const off = (id) => (paramById(id).type === 'int'
     ? patch[id] !== final[id]
     : recipeParamDistance(id, patch[id], final[id]) > RECIPE_DEFAULT_TOL + RECIPE_TOL_EPSILON);
-  return Object.keys(final).filter((id) => id !== 'master.gain' && !stepIds.has(id) && off(id));
+  return Object.keys(final).filter((id) => id !== 'master.gain' && !stepIds.has(id) && off(id)).map((id) => modActualId(id, order));
 }
 
 // クエストで触るつまみのID（重複なし）。かんたん表示で隠れているノブを、クエストの間ずっと出しておくのに使う
 // （ステップごとに出し入れすると、回している最中や、回し終えた直後に、ノブが目の前から消える）。
 // 配線のステップは、つなぎ先としてクリックするノブ（ピッチならファイン）も含める
-function questUsedParamIds(quest) {
+function questUsedParamIds(quest, recipe) {
   const ids = new Set();
+  for (const data of [quest, recipe]) {
+    for (const patch of [data?.init, data?.target]) {
+      for (const [id, value] of Object.entries(patch || {})) {
+        if (!paramById(id)) continue;
+        ids.add(id);
+        const dest = id.endsWith('.dst') && MOD_DESTS.find((d) => d.id === value);
+        if (dest) ids.add(dest.knob);
+      }
+    }
+  }
   for (const step of ((quest && quest.steps) || [])) {
     for (const f of (step.focus || [])) {
       if (paramById(f)) ids.add(f);
@@ -211,7 +261,7 @@ function questUsedParamIds(quest) {
     for (const c of questParamConds(step)) {
       if (!paramById(c.id)) continue;
       ids.add(c.id);
-      const dest = c.id === 'mod1.dst' ? MOD_DESTS.find((d) => d.id === c.value) : null;
+      const dest = c.id.endsWith('.dst') ? MOD_DESTS.find((d) => d.id === c.value) : null;
       if (dest) ids.add(dest.knob);
     }
   }
@@ -240,7 +290,7 @@ function questSessionEvent(session, name) {
 function questSessionPlayed(quest, session, patch) {
   if (session.finished) return session;
   const step = (quest.steps || [])[session.stepIdx];
-  if (!step || !questParamConds(step).every((c) => questCondMet(c, patch))) return session;
+  if (!step || !questParamConds(step).every((c) => questCondMet(c, patch, null, step))) return session;
   return questSessionEvent(session, 'play');
 }
 
@@ -248,7 +298,7 @@ function questSessionPlayed(quest, session, patch) {
 // アタック・ディケイは鳴り始めてからの形、リリースは離したあとの形なので、新しく鳴らした音でしか聴けない。
 // サステインやフィルターなどは、押さえたままでも変化が聴こえる
 function questStepNeedsFreshNote(step) {
-  return questParamConds(step).some((c) => c.id === 'ampEnv.attack' || c.id === 'ampEnv.decay' || c.id === 'ampEnv.release');
+  return questParamConds(step).some((c) => /^(ampEnv|env2)\.(attack|decay|release)$/.test(c.id));
 }
 
 // いまのパッチで進めるところまで進める。
@@ -265,7 +315,7 @@ function questSessionAdvance(quest, session, patch) {
     // 一度通過したステップ（戻されたあとのやり直し）は、つまみの状態だけで判定する。
     // 「音を鳴らす」は確かめ済みなので、鳴らし直しを求めない
     const met = stepIdx < reached
-      ? questParamConds(steps[stepIdx]).every((c) => questCondMet(c, patch))
+      ? questParamConds(steps[stepIdx]).every((c) => questCondMet(c, patch, null, steps[stepIdx]))
       : questStepMet(steps[stepIdx], patch, events);
     if (!met) break;
     completed.push(stepIdx);
@@ -473,7 +523,7 @@ function questAutoDemo(quest, session, auto, patch, rules, stepMode) {
   if (!step || questStepDemoIds(step, patch).length === 0) return false;
   // ノブがもう合格の範囲に入っている（あとは鳴らすだけ）なら出さない。手本の値とぴったり同じでなくても、
   // 合っているノブをロックして少しだけ動かして見せる意味は無い
-  return !questParamConds(step).every((c) => questCondMet(c, patch));
+  return !questParamConds(step).every((c) => questCondMet(c, patch, null, step));
 }
 
 // 再現の進み方: 手本 → 聴き比べ →（ノブ）→ 聴き比べ → 答え合わせ → ヒント →（ノブ）→ …
@@ -523,12 +573,12 @@ var QUEST_EAR_LINES = { learn: '手本と同じ音にして、弾こう', guide:
 // 矩形を初めて選ぶ手順は、波形の部品を前に触っていても「初めて」になる（聴いたことの無い音は、耳では選べない）
 function questCondKey(cond) {
   const def = paramById(cond.id);
-  return cond.id === 'mod1.dst' || (def && def.type === 'enum') ? cond.id + '=' + cond.value : cond.id;
+  return def && def.type === 'enum' ? cond.id + '=' + cond.value : cond.id;
 }
 
 // 手順で触るものの鍵（重複なし）。つなぐ元（mod1.src）は、画面に部品が無いので数えない
 function questStepKeys(step) {
-  const conds = questParamConds(step).filter((c) => paramById(c.id) && c.id !== 'mod1.src');
+  const conds = questParamConds(step).filter((c) => paramById(c.id) && !c.id.endsWith('.src'));
   return [...new Set(conds.map(questCondKey))];
 }
 
@@ -593,8 +643,8 @@ function questAnswerNamed(quest, i) {
     .filter(Boolean).join('\n');
   return questStepChips(step, walk.after, {}).some((chip) => {
     if (chip.type === 'play') return false;
-    if (!moving.has(chip.type === 'wire' ? 'mod1.dst' : chip.id)) return false;
-    return questTextHas(texts, chip.text.replace(/^[↑↓] /, '').replace(/^LFO1 → /, ''));
+    if (!moving.has(questActualId(chip.id || 'mod1.dst', walk.before, step))) return false;
+    return questTextHas(texts, chip.text.replace(/^[↑↓] /, '').replace(/^(LFO1|ENV2) → /, ''));
   });
 }
 
@@ -617,8 +667,8 @@ function questStepDirections(step, patch) {
   const targets = questKnobTargets(step);
   const conds = questParamConds(step);
   for (const id of Object.keys(targets)) {
-    if (conds.filter((c) => c.id === id).every((c) => questCondMet(c, patch))) dirs[id] = 'ok';
-    else dirs[id] = normParam(id, patch[id]) < targets[id].at ? 'up' : 'down';
+    if (conds.filter((c) => c.id === id).every((c) => questCondMet(c, patch, null, step))) dirs[id] = 'ok';
+    else dirs[id] = normParam(id, patch[questActualId(id, patch, step)]) < targets[id].at ? 'up' : 'down';
   }
   return dirs;
 }
@@ -632,7 +682,7 @@ function questStepClues(step, patch, events, level, dirs) {
   if (questClueShown(step, level || 0)) return chips;
   return chips.map((chip) => {
     if (chip.type === 'play') return { type: 'play', text: chip.text, met: false }; // 「弾く」は伏せるものが無い。印だけ出さない
-    if (chip.type === 'wire') return { type: 'wire', text: 'LFO1 → ?', met: false, hidden: true };
+    if (chip.type === 'wire') return { type: 'wire', text: chip.text.split(' ')[0] + ' → ?', met: false, hidden: true };
     const dir = dirs ? dirs[chip.id] : undefined;
     return { type: 'param', id: chip.id, name: chip.name, text: QUEST_DIR_TEXT[dir] || '?', met: false, hidden: true };
   });
@@ -644,7 +694,7 @@ function questStepClues(step, patch, events, level, dirs) {
 function questStepFixed(step, patch) {
   const fixed = {};
   for (const c of questParamConds(step)) {
-    if (paramById(c.id)) fixed[c.id] = patch[c.id];
+    if (paramById(c.id)) fixed[questActualId(c.id, patch, step)] = patch[questActualId(c.id, patch, step)];
   }
   return Object.assign(fixed, questStepChanges(step, patch));
 }

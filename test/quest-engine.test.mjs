@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 // quest-engine.js は content-params.js・mod-engine.js・recipe-engine.js の関数を使うため、同じ vm で評価する
 const ctx = createContext({});
-for (const file of ['../content-params.js', '../mod-engine.js', '../recipe-engine.js', '../quest-engine.js']) {
+for (const file of ['../content-params.js', '../wavetables.js', '../mod-engine.js', '../recipe-engine.js', '../quest-engine.js']) {
   runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
 }
 const {
@@ -1115,4 +1115,35 @@ test('questFramesKept: 答え合わせの時点の枠は、今の近さと変わ
   // 値が変わっていなければ（初期値のノブをダブルクリックしただけ）、消さない
   assert.deepEqual(plain(questFramesKept(frames, frames)), frames);
   assert.deepEqual(plain(questFramesKept(null, frames)), {});
+});
+
+test('同じ元の枠を入れ替えても判定でき、深さの目印は実際の枠に付く', () => {
+  const p = patchWith({ 'mod4.src': 'env2', 'mod4.dst': 'filter.cutoff', 'mod4.amt': 0.35,
+    'mod3.src': 'env2', 'mod3.dst': 'oscA.level', 'mod3.amt': -0.2 });
+  const step = { done: [{ id: 'mod3.dst', op: 'is', value: 'filter.cutoff' },
+    { id: 'mod3.amt', op: 'near', value: 0.35 }] };
+  assert.equal(questStepMet(step, p), true);
+  assert.deepEqual(Object.keys(ctx.questKnobTargets(step, p)), ['mod4.amt']);
+  const target = patchWith({ 'mod3.src': 'env2', 'mod3.dst': 'filter.cutoff', 'mod3.amt': 0.35,
+    'mod4.src': 'env2', 'mod4.dst': 'oscA.level', 'mod4.amt': -0.2 });
+  assert.deepEqual(plain(ctx.recipeJudgeAll(p, target)), []);
+  assert.deepEqual(plain(ctx.recipeJudgeAll(target, p)), []);
+  p['mod4.amt'] = -0.35;
+  assert.deepEqual(plain(ctx.recipeJudgeAll(p, target)), ['mod']);
+});
+
+test('手順・初期値・目標から使う枠を決める', () => {
+  const q = { init: { 'mod2.amt': 0.2 }, steps: [{ done: [{ id: 'mod3.dst', value: 'oscA.pitch' }] }] };
+  const ids = ctx.questUsedParamIds(q, { target: { 'mod4.dst': 'filter.cutoff' } });
+  assert.deepEqual(plain(ids).sort(), ['filter.cutoff', 'mod2.amt', 'mod3.dst', 'mod4.dst', 'oscA.fine']);
+});
+
+test('手順の条件の枠も逆順で書ける', () => {
+  const p = patchWith({ 'mod1.src': 'lfo1', 'mod1.dst': 'filter.cutoff', 'mod1.amt': 0.4,
+    'mod2.src': 'lfo1', 'mod2.dst': 'oscA.pitch', 'mod2.amt': -0.2 });
+  const step = { done: [{ id: 'mod1.dst', op: 'is', value: 'oscA.pitch' },
+    { id: 'mod2.dst', op: 'is', value: 'filter.cutoff' }, { id: 'mod1.amt', op: 'near', value: -0.2 }] };
+  assert.ok(questStepMet(step, p));
+  assert.deepEqual(Object.keys(ctx.questKnobTargets(step, p)), ['mod2.amt']);
+  assert.deepEqual(plain(ctx.questStepDemoIds(step, p)), []);
 });

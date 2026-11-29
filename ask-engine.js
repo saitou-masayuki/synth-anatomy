@@ -60,15 +60,25 @@ function askCleanQuestion(text) {
 // つなぐ元・つなぎ先は画面に部品が無いので、LFO1 の行に「つなぎ先」として書く
 function askPatchLines(patch) {
   const p = patch || {};
-  const blocks = [['oscA', 'OSC A'], ['filter', 'FILTER'], ['ampEnv', 'ENV1'], ['lfo1', 'LFO1'], ['master', 'OUT']];
+  const routes = modConnections(p);
+  const legacy = routes.every((r) => r.slot === 'mod1');
+  const blocks = [['oscA', 'OSC A'], ['filter', 'FILTER'], ['ampEnv', 'ENV1'], ['lfo1', 'LFO1'], ['env2', 'ENV2'], ['master', 'OUT']];
   const lines = [];
   for (const [block, label] of blocks) {
     const parts = PARAMS.filter((def) => def.block === block && def.id in p)
       .map((def) => def.name + ' ' + fmtValue(def.id, p[def.id]));
-    if (block === 'lfo1') {
+    if (block === 'lfo1' && (legacy || modWiredDest(p))) {
       if ('mod1.amt' in p) parts.push('深さ ' + fmtValue('mod1.amt', p['mod1.amt']));
       const dest = modWiredDest(p);
       parts.push('つなぎ先 ' + (dest ? describeDestName(dest) : 'なし'));
+    }
+    if (MOD_SLOTS[block]) {
+      const connections = routes.filter((r) => r.src === block);
+      if (block === 'env2' && !connections.length) continue;
+      for (const r of connections) {
+        if (r.slot === 'mod1') continue;
+        parts.push('つなぎ先 ' + describeDestName(r.dst), '深さ ' + fmtValue(r.slot + '.amt', r.amt));
+      }
     }
     if (parts.length) lines.push(label + ': ' + parts.join('、'));
   }

@@ -38,7 +38,7 @@ function persistNow() {
   // 保存すると、リロード時に作りかけの音がお手本パッチで上書きされてしまう
   // 見本（アプリによる実演）の再生中も、同じ理由で保存しない
   if (!SynthEngine.auditioning && !demo.running) {
-    settings.patch = SynthEngine.getPatch();
+    settings.patch = Object.assign(SynthEngine.getPatch(), hiddenPlayParams);
   }
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch {}
 }
@@ -61,12 +61,12 @@ const ADV_PARAMS = new Set(['oscA.octave', 'oscA.semi', 'oscA.fine', 'oscA.level
 // ブロック → コントロール配置先のコンテナID
 const BLOCK_CONTAINERS = {
   oscA: 'controls-oscA', filter: 'controls-filter', ampEnv: 'controls-ampEnv',
-  lfo1: 'controls-lfo1', master: 'controls-master',
+  env2: 'controls-env2', lfo1: 'controls-lfo1', master: 'controls-master',
 };
-// mod1.src/dst は割当UI（LFO1をノブにつなぐボタン）経由で操作するため直接は描画しない。amtはLFOブロックに置く
-const HIDDEN_PARAMS = new Set(['mod1.src', 'mod1.dst']);
+// 元と先は「ノブにつなぐ」で選び、深さのノブは各行に置く。
+const HIDDEN_PARAMS = new Set(Object.keys(MOD_SOURCE).flatMap((s) => [s + '.src', s + '.dst']));
 
-const knobEls = new Map(); // paramId → { wrap, svg, valueArc, pointer, modRing, modDot, valueText, zeroNorm }
+const knobEls = new Map(); // paramId → { wrap, svg, valueArc, pointer, valueText, zeroNorm }
 // セレクトがいま表示している値（paramId → 値）。お手本の再生中に選択肢を触られたとき、表示を戻すのに使う
 const selectShown = new Map();
 // 現在ドラッグ中のノブの終了処理。ウィンドウのフォーカス喪失時（Cmd+Tab等）に
@@ -102,8 +102,6 @@ function buildKnob(def) {
       <path class="k-track" d="${arcPath(26, -135, 135)}" stroke-width="5" fill="none"/>
       <path class="k-value" d="" stroke-width="5" fill="none"/>
       <line class="k-pointer" x1="36" y1="36" x2="36" y2="14" stroke-width="2"/>
-      <path class="k-modring" d="" stroke-width="3" fill="none" visibility="hidden"/>
-      <circle class="k-moddot" r="3.2" visibility="hidden"/>
     </svg>`;
   const label = document.createElement('div');
   label.className = 'p-label';
@@ -118,8 +116,6 @@ function buildKnob(def) {
     wrap, knob,
     valueArc: knob.querySelector('.k-value'),
     pointer: knob.querySelector('.k-pointer'),
-    modRing: knob.querySelector('.k-modring'),
-    modDot: knob.querySelector('.k-moddot'),
     valueText,
     zeroNorm: (def.type !== 'enum' && def.min < 0) ? normParam(def.id, 0) : 0,
   });
@@ -166,7 +162,7 @@ function buildSelect(def) {
 function buildControls() {
   for (const def of PARAMS) {
     if (def.phase !== 1 || HIDDEN_PARAMS.has(def.id)) continue;
-    const containerId = def.id === 'mod1.amt' ? 'controls-lfo1' : BLOCK_CONTAINERS[def.block];
+    const containerId = def.block === 'mod' ? 'depth-' + def.id.split('.')[0] : BLOCK_CONTAINERS[def.block];
     const container = containerId && $(containerId);
     if (!container) continue;
     container.appendChild(def.ui === 'select' ? buildSelect(def) : buildKnob(def));
@@ -178,7 +174,7 @@ function buildControls() {
 function setParam(id, value) {
   SynthEngine.applyParam(id, value);
   refreshParamVisual(id);
-  if (id.startsWith('mod1.')) {
+  if (MOD_SOURCE[id.split('.')[0]]) {
     renderAssigned();
     updateModRing();          // has-modクラス（非表示ノブの強制表示）を先に反映してから
     Viz.updateGeometry();     // 配線ジオメトリを計算する（非表示要素は座標が全て0になるため）
@@ -443,7 +439,7 @@ function onboardAfterFirstChange(id) {
   if (lesson.view !== 'play' || settings.onboard.turned || settings.onboard.wired) return;
   settings.onboard.turned = true;
   saveSettings();
-  if (!id.startsWith('mod1.')) {
+  if (!MOD_SOURCE[id.split('.')[0]]) {
     $('roDetail').innerHTML += '　次は「LFO1をノブにつなぐ」で、ノブが自動で揺れる仕掛けも作れます';
   }
 }
@@ -497,37 +493,87 @@ for (const d of MOD_DESTS) {
   DEST_TO_ASSIGN_KNOB[d.id] = d.knob;
 }
 
-function enterAssignMode() {
+let assignSlot = null;
+const routeRows = new Map();
+let panelLayout = modPanelLayout(null);
+let hiddenPlayParams = null;
+
+function buildRouteRows() {
+  for (const [slot, src] of Object.entries(MOD_SOURCE)) {
+    const row = el('div', 'route-row');
+    row.dataset.slot = slot;
+    const button = el('button', 'assign-btn');
+    button.type = 'button';
+    if (slot === 'mod1') button.id = 'assignBtn';
+    button.addEventListener('click', (event) => {
+      if (assignSlot === slot) exitAssignMode();
+      else {
+        enterAssignMode(slot);
+        if (event.detail === 0) document.querySelector('.knob.assignable')?.focus();
+      }
+    });
+    const depth = el('div');
+    depth.id = 'depth-' + slot;
+    const remove = el('button', 'remove-route', '外す');
+    const legacyText = el('span', 'legacy-route-name');
+    remove.type = 'button';
+    remove.addEventListener('click', () => unassign(slot));
+    row.append(button, depth, legacyText, remove);
+    row.addEventListener('pointerdown', (event) => {
+      const control = event.target.closest('button');
+      if (!control || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      const rect = control.getBoundingClientRect();
+      control.style.setProperty('--press-x', (event.clientX - rect.left) + 'px');
+      control.style.setProperty('--press-y', (event.clientY - rect.top) + 'px');
+      control.classList.remove('ripple');
+      void control.offsetWidth;
+      control.classList.add('ripple');
+    });
+    $('rows-' + src).appendChild(row);
+    routeRows.set(slot, { row, button, depth, remove, legacyText });
+  }
+}
+
+function enterAssignMode(slot) {
+  exitAssignMode();
+  assignSlot = slot;
+  const name = MOD_SOURCE[slot].toUpperCase();
+  routeRows.get(slot).button.setAttribute('aria-pressed', 'true');
+  document.body.classList.toggle('assign-env2', MOD_SOURCE[slot] === 'env2');
   document.body.classList.add('assign-mode');
   for (const [knobParam] of Object.entries(ASSIGN_KNOB_TO_DEST)) {
     const k = knobEls.get(knobParam);
     if (k) k.knob.classList.add('assignable');
   }
+  Viz.refreshLayout();
   $('roAction').textContent = 'つなぎ先を選ぶ: 光っているノブをクリック';
-  $('roDetail').textContent = 'LFO1で揺らすノブを選びます。やめるときは、Escキーか、もう一度「LFO1をノブにつなぐ」を押します。';
+  $('roDetail').textContent = name + 'で動かすノブを選びます。やめるときは、Escキーか、もう一度「' + name + 'をノブにつなぐ」を押します。';
   announceReadout();
 }
 
 function exitAssignMode() {
-  document.body.classList.remove('assign-mode');
+  if (!assignSlot) return;
+  routeRows.get(assignSlot).button.setAttribute('aria-pressed', 'false');
+  assignSlot = null;
+  document.body.classList.remove('assign-mode', 'assign-env2');
   for (const k of knobEls.values()) k.knob.classList.remove('assignable');
+  Viz.refreshLayout();
 }
 
 function assignTo(knobParamId) {
   const dest = ASSIGN_KNOB_TO_DEST[knobParamId];
   if (!dest) return;
+  if (!assignSlot) return;
+  const src = MOD_SOURCE[assignSlot], name = src.toUpperCase();
   exitAssignMode();
-  // 配線の決まり（変調元=LFO1、深さ0なら0.5）は mod-engine.js の関数に一本化している。
-  // クエストの手本どおりの操作（quest-engine.js）も同じ関数を使うので、画面と内容の検証が食い違わない
-  const changes = modAssignChanges(SynthEngine.getPatch(), dest);
-  SynthEngine.applyParam('mod1.src', changes['mod1.src']);
-  SynthEngine.applyParam('mod1.amt', changes['mod1.amt']);
-  setParam('mod1.dst', changes['mod1.dst']);
-  refreshParamVisual('mod1.amt');
-  // 同じ変調先を選び直した場合もupdateReadoutのprev===next早期returnに阻まれないよう、
-  // 割当の完了は常に直接表示する（割当モードの案内文の残留防止）
-  const d = describeChange('mod1.dst', 'none', dest, SynthEngine.getPatch());
-  $('roAction').textContent = `LFO1 を「${describeDestName(dest)}」につなぎました`;
+  const changes = modAssignChanges(SynthEngine.getPatch(), dest, src, panelLayout.slots);
+  const slot = Object.keys(changes)[0].split('.')[0];
+  SynthEngine.applyParam(slot + '.src', src);
+  SynthEngine.applyParam(slot + '.amt', changes[slot + '.amt']);
+  setParam(slot + '.dst', dest);
+  refreshParamVisual(slot + '.amt');
+  const d = describeChange(slot + '.dst', 'none', dest, SynthEngine.getPatch());
+  $('roAction').textContent = name + ' を「' + describeDestName(dest) + '」につなぎました';
   if (d) $('roDetail').innerHTML = `${escapeHtml(d.effect)}　<span class="watch">見る場所: ${escapeHtml(d.watch)}</span>`;
   if (dest === 'oscA.wtPos' && !wtIsTable(SynthEngine.getPatch()['oscA.wave'])) {
     $('roDetail').innerHTML += '　※WT位置の揺れは、波形を「WTベーシック」などのウェーブテーブルにすると音に効きます';
@@ -543,139 +589,85 @@ function assignTo(knobParamId) {
   announceReadout();
 }
 
-function unassign() {
-  // 押した「×」は、外すと一緒に消える。キーボードで押していたら、フォーカスを「LFO1をノブにつなぐ」へ移す
-  const hadFocus = $('assignedList').contains(document.activeElement);
-  const prev = SynthEngine.getPatch()['mod1.dst'];
-  const changes = modUnassignChanges();
-  SynthEngine.applyParam('mod1.src', changes['mod1.src']);
-  setParam('mod1.dst', changes['mod1.dst']);
-  // つないだとき（assignTo）と同じ呼び名で知らせる。汎用の説明だと「つなぎ先を ピッチ から なし に変更」となり、
-  // 画面でクリックしたノブ（ファイン）と結びつかない
-  const d = describeChange('mod1.dst', prev, 'none', SynthEngine.getPatch());
-  $('roAction').textContent = `LFO1 と「${describeDestName(prev)}」のつなぎを外しました`;
+function unassign(slot) {
+  const { button, remove } = routeRows.get(slot);
+  const hadFocus = document.activeElement === remove;
+  const patch = SynthEngine.getPatch(), prev = patch[slot + '.dst'];
+  const changes = modUnassignChanges(slot);
+  SynthEngine.applyParam(slot + '.src', changes[slot + '.src']);
+  setParam(slot + '.dst', changes[slot + '.dst']);
+  const d = describeChange(slot + '.dst', prev, 'none', SynthEngine.getPatch());
+  $('roAction').textContent = MOD_SOURCE[slot].toUpperCase() + ' と「' + describeDestName(prev) + '」のつなぎを外しました';
   if (d) $('roDetail').innerHTML = readoutDetailHtml(d);
   flashReadout();
   announceReadout();
-  if (hadFocus) $('assignBtn').focus({ preventScroll: true });
+  if (hadFocus) button.focus({ preventScroll: true });
 }
 
 function renderAssigned() {
-  const list = $('assignedList');
-  list.innerHTML = '';
-  const patch = SynthEngine.getPatch();
-  // 深さ0%で揺れていなくても、つなぎ先は残っている。つないである限り表示し、外すボタンも出す
-  const wiredDest = modWiredDest(patch);
-  if (wiredDest) {
-    // つなぎ先は、クリックしたノブの名前で見せる（「ピッチ」ではなく「ファイン（ピッチ）」）
-    const destName = describeDestName(wiredDest);
-    const chip = document.createElement('span');
-    chip.className = 'chip';
-    chip.innerHTML = `LFO1 → ${escapeHtml(destName)}${patch['mod1.amt'] ? '' : '<span class="off">深さ0%（揺れていません）</span>'} <button type="button">外す</button>`;
-    const removeBtn = chip.querySelector('button');
-    removeBtn.setAttribute('aria-label', `LFO1と${destName}のつなぎを外す`);
-    removeBtn.addEventListener('click', unassign);
-    list.appendChild(chip);
-  } else {
-    const hint = document.createElement('span');
-    hint.style.color = 'var(--text-faint)';
-    hint.textContent = 'つないでいません';
-    list.appendChild(hint);
+  const patch = SynthEngine.ownPatch;
+  for (const [slot, { row, button, depth, remove, legacyText }] of routeRows) {
+    const src = MOD_SOURCE[slot], label = src.toUpperCase() + 'をノブにつなぐ';
+    const dst = modWiredDest(patch, slot);
+    const name = dst && describeDestName(dst);
+    const legacy = lesson.view === 'make' && slot === 'mod1' && !panelLayout.env2 && panelLayout.slots.length === 1;
+    row.hidden = !panelLayout.slots.includes(slot);
+    const first = MOD_SLOTS[src][0] === slot;
+    button.textContent = name && !legacy ? name : first ? label : 'つなぐ';
+    button.setAttribute('aria-label', name && !legacy && slot !== 'mod1' ? label + '（' + name + '）' : label);
+    const knob = knobEls.get(slot + '.amt');
+    const parent = legacy ? $('controls-lfo1') : depth;
+    if (knob && knob.wrap.parentNode !== parent) parent.appendChild(knob.wrap);
+    depth.hidden = !dst || legacy;
+    legacyText.hidden = !legacy;
+    row.classList.toggle('legacy-route', legacy);
+    legacyText.textContent = !legacy ? '' : dst
+      ? 'LFO1 → ' + name + (patch[slot + '.amt'] ? '' : '　深さ0%（揺れていません）') : 'つないでいません';
+    remove.hidden = !dst;
+    remove.setAttribute('aria-label', src.toUpperCase() + 'と' + name + 'のつなぎを外す');
+    if (knob) knob.knob.setAttribute('aria-label', src.toUpperCase() + (name ? ' ' + name : '') + 'の深さ');
   }
 }
 
-// ---------- モッドリング（割当先ノブの外周に揺れの範囲と現在位置を表示） ----------
-
-let activeModKnob = null; // { knobParamId, route }
-let modDotHidden = false; // お手本の試聴中、外周の点を隠しているか
-
+// ノブに重なったつなぎは、半径を変えて一本ずつ描く。
+let activeRings = [];
 function updateModRing() {
-  for (const k of knobEls.values()) {
-    k.modRing.setAttribute('visibility', 'hidden');
-    k.modDot.setAttribute('visibility', 'hidden');
-    k.wrap.classList.remove('has-mod');
+  for (const { ring, dot } of activeRings) { ring.remove(); dot.remove(); }
+  activeRings = [];
+  for (const k of knobEls.values()) k.wrap.classList.remove('has-mod');
+  const patch = SynthEngine.ownPatch, counts = {};
+  for (const route of modConnections(patch)) {
+    if (!panelLayout.slots.includes(route.slot)) continue;
+    const k = knobEls.get(DEST_TO_ASSIGN_KNOB[route.dst]);
+    k.wrap.classList.add('has-mod');
+    if (!route.amt || (route.dst === 'oscA.wtPos' && !wtIsTable(patch['oscA.wave']))) continue;
+    const radius = 32 - (counts[route.dst] || 0) * 3;
+    counts[route.dst] = (counts[route.dst] || 0) + 1;
+    const svg = k.knob.querySelector('svg');
+    const ring = document.createElementNS(svg.namespaceURI, 'path');
+    const dot = document.createElementNS(svg.namespaceURI, 'circle');
+    const a = modRingPosition(route, patch, route.src === 'env2' ? 0 : -1);
+    const b = modRingPosition(route, patch, 1);
+    ring.setAttribute('d', arcPath(radius, angleOf(Math.min(a, b)), angleOf(Math.max(a, b))));
+    ring.setAttribute('class', 'k-modring ' + route.src);
+    dot.setAttribute('class', 'k-moddot ' + route.src);
+    dot.setAttribute('r', 2);
+    dot.setAttribute('visibility', 'hidden');
+    svg.append(ring, dot);
+    activeRings.push({ ring, dot, route, radius, patch });
   }
-  activeModKnob = null;
-  modDotHidden = false;
-  const patch = SynthEngine.getPatch();
-  // シンプルモードで隠れる発展ノブでも、LFO1をつないでいる間は表示する
-  // （非表示のままだと変調線が座標0,0へ描かれ、揺れの確認もできないため）。
-  // 深さ0%で揺れていないときも、つなぎ先のノブは出したままにする（深さを下げただけでノブが消えないように）
-  const wiredDest = modWiredDest(patch);
-  const wiredKnob = wiredDest ? knobEls.get(DEST_TO_ASSIGN_KNOB[wiredDest] || wiredDest) : null;
-  if (wiredKnob) wiredKnob.wrap.classList.add('has-mod');
-  const route = resolveModRoutes(patch).find((r) => r.src === 'lfo1');
-  if (!route) return;
-  const knobParamId = DEST_TO_ASSIGN_KNOB[route.dst] || route.dst;
-  const k = knobEls.get(knobParamId);
-  if (!k) return;
-  // WT位置変調は、波形がウェーブテーブルのときだけ音に効く（audioDriveTickと同じ条件）。
-  // 効いていないのにリングと現在位置ドットを描くと「音も揺れているはず」と誤解させる
-  // ため描画は抑制する（has-modは残し、配線の存在と解除操作は維持する）
-  if (route.dst === 'oscA.wtPos' && !wtIsTable(patch['oscA.wave'])) return;
-  const bounds = modRingBounds(route, patch);
-  if (!bounds) return;
-  k.modRing.setAttribute('d', arcPath(32, angleOf(bounds.lo), angleOf(bounds.hi)));
-  k.modRing.setAttribute('visibility', 'visible');
-  k.modDot.setAttribute('visibility', 'visible');
-  activeModKnob = { knobParamId, route };
 }
 
-// 揺れの範囲（正規化空間）。cutoff/pitchはセント→実値に変換してから正規化する
-function modRingBounds(route, patch) {
-  const depth = Math.abs(route.amt) * route.range;
-  if (route.dst === 'filter.cutoff') {
-    const base = patch['filter.cutoff'];
-    return {
-      lo: normParam('filter.cutoff', base * Math.pow(2, -depth / 1200)),
-      hi: normParam('filter.cutoff', base * Math.pow(2, depth / 1200)),
-    };
-  }
-  if (route.dst === 'oscA.wtPos') {
-    const base = patch['oscA.wtPos'];
-    return { lo: normParam('oscA.wtPos', base - depth), hi: normParam('oscA.wtPos', base + depth) };
-  }
-  if (route.dst === 'oscA.level') {
-    // レベル変調は乗算型（実効値 = レベル × (1 + 深さ×LFO)）。エンジンのトレモロノードと同じ式
-    const base = patch['oscA.level'];
-    return { lo: normParam('oscA.level', base * (1 - depth)), hi: normParam('oscA.level', base * (1 + depth)) };
-  }
-  if (route.dst === 'oscA.pitch') {
-    const base = patch['oscA.fine'];
-    return { lo: normParam('oscA.fine', base - depth), hi: normParam('oscA.fine', base + depth) };
-  }
-  return null;
-}
-
-// 毎フレーム: モッドリング上の点を実際の変調位置へ動かす（Vizのミラー値駆動）
 Viz.onMirror = (mirror) => {
-  if (!mirror || !activeModKnob) return;
-  const k = knobEls.get(activeModKnob.knobParamId);
-  if (!k) return;
-  // お手本の試聴中は、エンジンの値が一時的にお手本へ差し替わっている。その値で点を動かすと、お手本のノブの位置や
-  // 揺れ幅（＝答え）が見えてしまうので、試聴の間は点を隠す（テーブルの表示が自分の設定で描くのと同じ決まり）
-  const hide = SynthEngine.auditioning;
-  if (hide !== modDotHidden) {
-    modDotHidden = hide;
-    k.modDot.setAttribute('visibility', hide ? 'hidden' : 'visible');
+  if (!mirror) return;
+  for (const { dot, route, radius, patch } of activeRings) {
+    dot.setAttribute('visibility', SynthEngine.auditioning ? 'hidden' : 'visible');
+    if (SynthEngine.auditioning) continue;
+    const pos = modRingPosition(route, patch, mirror.values[route.src]);
+    const p = polar(radius, angleOf(pos));
+    dot.setAttribute('cx', p.x);
+    dot.setAttribute('cy', p.y);
   }
-  if (hide) return;
-  const route = activeModKnob.route;
-  const patch = SynthEngine.getPatch();
-  const contrib = modContribution(route, mirror.lfoVal);
-  let norm;
-  if (route.dst === 'filter.cutoff') {
-    norm = normParam('filter.cutoff', patch['filter.cutoff'] * Math.pow(2, contrib / 1200));
-  } else if (route.dst === 'oscA.wtPos') {
-    norm = mirror.wtPosEffective;
-  } else if (route.dst === 'oscA.level') {
-    norm = normParam('oscA.level', patch['oscA.level'] * (1 + contrib));
-  } else if (route.dst === 'oscA.pitch') {
-    norm = normParam('oscA.fine', patch['oscA.fine'] + contrib);
-  } else return;
-  const p = polar(32, angleOf(norm));
-  k.modDot.setAttribute('cx', p.x);
-  k.modDot.setAttribute('cy', p.y);
 };
 
 // ---------- 鍵盤（chord-labのSVG鍵盤を25鍵に固定して移植） ----------
@@ -821,6 +813,7 @@ function setupKeyboardInput() {
     // Escapeはフォーカス位置に関係なく割当モードを解除する（SELECT系ガードより先に判定）。
     // お手本・見本の再生中なら、それも止める（自動で鳴り始めた音を、キーボードだけで止められるようにする）
     if (e.code === 'Escape') {
+      if (assignSlot) routeRows.get(assignSlot).button.focus({ preventScroll: true });
       exitAssignMode();
       // 聴き比べの後半（自分の音の番）は、エンジンの音が差し替わっていない。auditionKind でも見る
       if (auditionKind || SynthEngine.auditioning || demo.running) stopByUser();
@@ -915,7 +908,9 @@ function applyPreset(patch) {
   // お手本・見本の再生中は、エンジンのパッチが一時的に差し替わっている。そのまま読み込むと、再生が
   // 終わったときに「再生前の音」へ戻されて、読み込んだプリセットが消える。先に再生を止めて元へ戻す
   stopAudition();
-  SynthEngine.applyPatch(Object.assign(defaultPatch(), patch));
+  const loaded = completePatch(patch);
+  if (lesson.view === 'make' && lesson.quest) Object.assign(loaded, modHiddenParams(defaultPatch(), panelLayout));
+  SynthEngine.applyPatch(loaded);
   refreshAllVisuals();
   renderAssigned();
   updateModRing();      // has-mod（非表示ノブの強制表示）を反映してから
@@ -995,11 +990,11 @@ const BLOCK_LABELS = Object.assign({}, QUEST_BLOCK_NAMES, { mod: 'LFO1のつな�
 const KIND_LABELS = { learn: '実験', guide: 'レシピ', challenge: '再現' };
 // ヒントラダー・近さ枠の対象となる「答え合わせ」ブロック名 → 実ラックのDOM要素id。
 // modには専用のラック区画が無く、配線・深さの操作はLFO1ブロック内で行うため同じ要素にまとめる
-const BLOCK_DOM_ID = { oscA: 'block-oscA', filter: 'block-filter', ampEnv: 'block-amp', lfo1: 'block-lfo1', mod: 'block-lfo1', master: 'block-out' };
-const PROXIMITY_RACK_IDS = ['block-oscA', 'block-filter', 'block-amp', 'block-lfo1', 'block-out'];
+const BLOCK_DOM_ID = { oscA: 'block-oscA', filter: 'block-filter', env2: 'block-env2', ampEnv: 'block-amp', lfo1: 'block-lfo1', mod: 'block-lfo1', master: 'block-out' };
+const PROXIMITY_RACK_IDS = ['block-oscA', 'block-filter', 'block-amp', 'block-env2', 'block-lfo1', 'block-out'];
 // 答え合わせの結果の印（合っている・ズレ）を出すブロック。印は、直すノブがある箱の見出しに付ける
 // （ENV1 のノブは「ENV1 → AMP」の箱にある）
-const JUDGE_DOM_ID = { oscA: 'block-oscA', filter: 'block-filter', ampEnv: 'block-ampEnv', lfo1: 'block-lfo1', mod: 'block-lfo1', master: 'block-out' };
+const JUDGE_DOM_ID = { oscA: 'block-oscA', filter: 'block-filter', env2: 'block-env2', ampEnv: 'block-ampEnv', lfo1: 'block-lfo1', mod: 'block-lfo1', master: 'block-out' };
 const HINT_LABELS = ['聴きどころ', '注目ブロック', '具体的な操作'];
 // 道のり（数・つぎの一歩・地図）とランク。どちらも完了記録だけから毎回計算する
 function pathView() {
@@ -1060,21 +1055,12 @@ function markLessonRequiredParams(ids) {
 // targetのキーに加えて、mod1.dstの値に対応する実ノブ（割当時にクリックする対象）も含める。
 // これが無いと、かんたん表示では配線先のノブ（oscA.level/oscA.fine等）が非表示のままになり、
 // ヒントの通りに操作しようとしても物理的にクリックできず詰んでしまう
-function lessonRequiredParamIds(target) {
-  const ids = new Set(Object.keys(target));
-  const destKnob = DEST_TO_ASSIGN_KNOB[target['mod1.dst']];
-  if (destKnob) ids.add(destKnob);
-  return [...ids];
-}
-
-// 挑戦中のクエストで触るノブ。再現は課題のお手本から、実験・レシピは手順から決める
 function questVisibleParamIds() {
   if (lesson.view !== 'make' || !lesson.quest) return [];
-  if (lesson.recipe) return lessonRequiredParamIds(lesson.recipe.target);
-  const ids = new Set(questUsedParamIds(lesson.quest));
+  const ids = new Set(questUsedParamIds({ steps: lesson.quest.steps }, { target: lesson.recipe?.target }));
   // つなぐ手順があるクエストでは、つなぎ先の候補のノブを全部出す。簡単表示で、正解のノブだけが
   // 見えていると、つなぎ先を伏せても、そこで答えが分かる
-  const wires = lesson.quest.steps.some((step) => questParamConds(step).some((c) => c.id === 'mod1.dst'));
+  const wires = (lesson.quest.steps || []).some((step) => questParamConds(step).some((c) => c.id.endsWith('.dst')));
   if (wires) for (const knob of Object.values(DEST_TO_ASSIGN_KNOB)) ids.add(knob);
   return [...ids];
 }
@@ -1096,7 +1082,7 @@ function applyQuestFocus() {
     // 手順は終わったが、手順に無いつまみがお手本からずれている: 戻すべきつまみを光らせる
     // （配線まわりは画面に直接のつまみが無いので、「つなぐ」ボタンを光らせる）
     let focus = lesson.stray.length > 0
-      ? lesson.stray.map((id) => (HIDDEN_PARAMS.has(id) ? '@assign' : id))
+      ? lesson.stray
       : (step && step.focus) || [];
     // 値を伏せている間は、手順の条件に出てこない部品を光らせない。つなぐ手順の focus には、つなぎ先のノブ
     // （正解）が入っている。光らせるのは「LFO1をノブにつなぐ」のボタンまで
@@ -1105,9 +1091,12 @@ function applyQuestFocus() {
       focus = focus.filter((f) => f.startsWith('@') || condIds.has(f));
     }
     // 値を伏せている手順（耳で合わせる）では、止める位置の目印を出さない
-    const targets = lesson.stray.length || stepHidden() ? {} : questKnobTargets(step);
-    for (const f of focus) {
-      const node = f === '@assign' ? $('assignBtn')
+    const targets = lesson.stray.length || stepHidden() ? {} : questKnobTargets(step, SynthEngine.ownPatch);
+    const wireCond = questParamConds(step).find((c) => c.id.endsWith('.dst'));
+    const wireId = wireCond ? questActualId(wireCond.id, SynthEngine.ownPatch, step) : 'mod1.dst';
+    for (const key of focus) {
+      const f = lesson.stray.length ? key : questActualId(key, SynthEngine.ownPatch, step);
+      const node = f === '@assign' || HIDDEN_PARAMS.has(f) ? routeRows.get((f === '@assign' ? wireId : f).split('.')[0]).button
         : f === '@keys' ? $('kbWrap')
           : document.querySelector(`.param[data-param="${CSS.escape(f)}"]`);
       if (node) node.classList.add('quest-focus');
@@ -1458,7 +1447,7 @@ function stopDemo() {
 
 // 時間の形（ENV1）のつまみは、鳴らしっぱなしでは違いが聴こえない。操作の前と後で1音ずつ鳴らして聴き比べる
 function demoUsesEnvelope(ids) {
-  return ids.some((id) => id.startsWith('ampEnv.'));
+  return ids.some((id) => (id.startsWith('ampEnv.') || id.startsWith('env2.')));
 }
 
 // auto = アプリが自動で出す見本（ステップの頭で先に見せる）。「見本」を押したときは false
@@ -1541,7 +1530,7 @@ function runStepDemo(auto) {
           demo.ghostHeld = false;
         }
         // 深さを動かし終えたら、つなぎ先の表示（深さ0%なら「揺れていません」）と、揺れを運ぶ線も合わせる
-        if (id.startsWith('mod1.')) {
+        if (MOD_SOURCE[id.split('.')[0]]) {
           renderAssigned();
           Viz.updateGeometry();
         }
@@ -1566,12 +1555,13 @@ function runStepDemo(auto) {
   };
 
   // 配線する:「LFO1をノブにつなぐ」→ つなぎ先のノブ、の順に光らせてからつなぐ
-  const wire = () => (next) => {
-    const dst = changes['mod1.dst'];
+  const wire = (slot) => (next) => {
+    const button = routeRows.get(slot).button;
+    const dst = changes[slot + '.dst'];
     const knobWrap = dst === 'none' ? null : paramWrap(DEST_TO_ASSIGN_KNOB[dst]);
-    demoMark($('assignBtn'));
+    demoMark(button);
     at(800, () => {
-      demoUnmark($('assignBtn'));
+      demoUnmark(button);
       demoMark(knobWrap);
       at(800, () => {
         demoUnmark(knobWrap);
@@ -1579,9 +1569,9 @@ function runStepDemo(auto) {
         // 手順が深さも指定していて、つないだだけでは合わないとき（先に深さを動かしてあった）は、
         // このあとで深さのノブを回して見せる（depthAfterWire）。見本だけが、つないだ瞬間に深さまで合わせてしまうと、
         // 同じ操作をしても進めない
-        const wired = dst === 'none' ? modUnassignChanges() : modAssignChanges(SynthEngine.getPatch(), dst);
-        for (const id of ['mod1.src', 'mod1.amt', 'mod1.dst']) {
-          if (id in wired) SynthEngine.applyParam(id, wired[id]);
+        const wired = dst === 'none' ? modUnassignChanges(slot) : modAssignChanges(SynthEngine.getPatch(), dst, MOD_SOURCE[slot], [slot]);
+        for (const id of Object.keys(wired)) {
+          SynthEngine.applyParam(id, wired[id]);
         }
         refreshAfterPatchApply();
         next();
@@ -1590,7 +1580,8 @@ function runStepDemo(auto) {
   };
 
   const envelope = demoUsesEnvelope(ids);
-  const wiring = ids.includes('mod1.dst');
+  const wires = ids.filter((id) => id.endsWith('.dst')).map((id) => id.split('.')[0]);
+  const wiring = wires.length > 0;
   // 鍵盤を離したあとの余韻が消えるまでの待ち時間。余韻が鳴っている間に元のパッチへ戻すと、
   // 余韻の音色が「変える前の音」に変わってしまう（リリースの長い音ほど目立つ）。
   // 音量は「リリース」の時間で約5%まで下がる（synth-engine.js の noteOff）。短く打ち切ると、リリースを
@@ -1598,15 +1589,18 @@ function runStepDemo(auto) {
   const tail = (patch) => patch['ampEnv.release'] * 1000 + 400;
   const actions = [];
   for (const id of ids) {
-    if (wiring && id.startsWith('mod1.')) continue; // 配線は下でまとめて実演する
+    if (wires.includes(id.split('.')[0])) continue; // 配線は下でまとめて実演する
     const def = paramById(id);
     if (def.type === 'enum') actions.push(choose(id));
     else actions.push(turn(id, envelope ? 900 : 1700, !envelope));
   }
-  if (wiring) actions.push(wire());
-  // つないだあとの深さが、手順の値と違うときは、深さのノブを回して見せる
-  const wiredAmt = wiring && changes['mod1.dst'] !== 'none' ? modAssignChanges(start, changes['mod1.dst'])['mod1.amt'] : undefined;
-  if (wiredAmt !== undefined && 'mod1.amt' in changes && changes['mod1.amt'] !== wiredAmt) actions.push(turn('mod1.amt', 1200, false));
+  for (const slot of wires) {
+    actions.push(wire(slot));
+    const dst = changes[slot + '.dst'], amt = slot + '.amt';
+    if (dst !== 'none' && amt in changes && changes[amt] !== modAssignChanges(start, dst, MOD_SOURCE[slot], [slot])[amt]) {
+      actions.push(turn(amt, 1200, false));
+    }
+  }
 
   const steps = [];
   if (envelope) {
@@ -1616,7 +1610,8 @@ function runStepDemo(auto) {
     steps.push(wait(300));
     steps.push((next) => {
       const now = SynthEngine.getPatch();
-      const hold = Math.min(3000, Math.max(1200, (now['ampEnv.attack'] + now['ampEnv.decay']) * 1000 + 400));
+      const block = ids.some((id) => id.startsWith('env2.')) ? 'env2' : 'ampEnv';
+      const hold = Math.min(3000, Math.max(1200, (now[block + '.attack'] + now[block + '.decay']) * 1000 + 400));
       noteOnDemo();
       at(hold, () => { noteOffDemo(); at(tail(now), next); });
     });
@@ -1633,7 +1628,7 @@ function runStepDemo(auto) {
     if (!demo.running) return;
     const action = steps[i++];
     if (action) { action(next); return; }
-    const lastId = wiring ? 'mod1.dst' : ids[ids.length - 1];
+    const lastId = wiring ? wires.at(-1) + '.dst' : ids.at(-1);
     const d = describeChange(lastId, start[lastId], changes[lastId], SynthEngine.getPatch());
     stopAudition();
     if (d) {
@@ -1720,7 +1715,7 @@ function enterStep() {
   const patch = SynthEngine.ownPatch;
   let mode = questStepMode(q, s.stepIdx, lesson.seen);
   // ノブがもう合格の範囲に入っている手順は、伏せる意味が無い（あとは鳴らすだけ。手本を鳴らしてノブをロックしない）
-  if (mode === 'ear' && questParamConds(step).every((c) => questCondMet(c, patch))) mode = 'show';
+  if (mode === 'ear' && questParamConds(step).every((c) => questCondMet(c, patch, null, step))) mode = 'show';
   // 戻された手順（一度は自分でできている）は、値つきで出す。戻された手順は、ノブが合えば鳴らさなくても進むので、
   // 伏せたままだと、回しているうちに帯が変わる位置で答えが分かる
   if (mode === 'ear' && s.stepIdx < s.reached) mode = 'show';
@@ -1807,10 +1802,15 @@ function syncTrainLayout() {
   askSync(); // クエストが替わった・道のりへ戻った・「使う」へ移ったら、「聞く」の欄を片付ける
   $('readout').hidden = train;
   // 挑戦中のクエストで触るノブは、かんたん表示でも出しておく（クエストを抜けたら元の表示に戻す）
-  markLessonRequiredParams(questVisibleParamIds());
+  const used = questVisibleParamIds();
+  markLessonRequiredParams(used);
+  panelLayout = modPanelLayout(train ? questUsedParamIds(lesson.quest, lesson.recipe) : null);
+  $('block-env2').hidden = !panelLayout.env2;
+  renderAssigned();
+  updateModRing();
   // 道のりの画面ではシンセ本体を隠している。表示に戻した直後は、大きさ0のまま止まっていた
   // スコープの解像度と配線の線を合わせ直す
-  if (wasHome && !home) Viz.refreshLayout();
+  if (!home) Viz.refreshLayout();
   else Viz.updateGeometry();
 }
 
@@ -1828,7 +1828,18 @@ function applyView(view) {
     Viz.clearTargetGhosts(); // 「使う」へ移ったらお手本の破線は不要
   }
   exitAssignMode();
+  if (view === 'play' && hiddenPlayParams) {
+    SynthEngine.applyPatch(hiddenPlayParams);
+    hiddenPlayParams = null;
+    refreshAllVisuals();
+  }
   lesson.view = view;
+  if (view === 'make' && lesson.quest) {
+    const layout = modPanelLayout(questUsedParamIds(lesson.quest, lesson.recipe));
+    hiddenPlayParams = modHiddenParams(SynthEngine.ownPatch, layout);
+    SynthEngine.applyPatch(modHiddenParams(defaultPatch(), layout));
+    refreshAllVisuals();
+  }
   settings.view = view;
   saveSettings();
   for (const [id, v] of [['viewPlay', 'play'], ['viewMake', 'make']]) {
@@ -2148,7 +2159,7 @@ function syncStepChips(step, chips) {
     const status = node.querySelector('.sr-only');
     const label = chip.met ? '（達成）' : '（まだ）';
     if (status.textContent !== label) status.textContent = label;
-    const knob = knobEls.get(chip.id);
+    const knob = chip.id && knobEls.get(questActualId(chip.id, SynthEngine.ownPatch, step));
     if (knob) knob.wrap.classList.toggle('target-met', chip.met);
   });
   $('kbWrap').classList.toggle('quest-focus', !demo.running && (waiting || (step.focus || []).includes('@keys')));
@@ -2385,9 +2396,10 @@ function stepState(session, i) {
 // つなぐ元・つなぎ先は画面に直接の部品が無いので、まとめて「LFO1のつなぎ先」と呼ぶ
 function strayNames() {
   const names = lesson.stray.map((id) => {
-    if (HIDDEN_PARAMS.has(id)) return 'LFO1のつなぎ先';
+    const src = MOD_SOURCE[id.split('.')[0]];
+    if (HIDDEN_PARAMS.has(id)) return src.toUpperCase() + 'のつなぎ先';
     const def = paramById(id);
-    const block = def.block === 'mod' ? 'LFO1' : (BLOCK_LABELS[def.block] || def.block);
+    const block = src ? src.toUpperCase() : (BLOCK_LABELS[def.block] || def.block);
     return `${block}の「${def.name}」`;
   });
   return [...new Set(names)];
@@ -2397,8 +2409,13 @@ function strayNames() {
 function resetStrayParams() {
   const q = lesson.quest;
   if (!q || !lesson.session || lesson.stray.length === 0 || SynthEngine.auditioning || demo.running) return;
-  const final = questFinalPatch(q);
-  for (const id of lesson.stray.slice()) setParam(id, final[id]);
+  const final = modSortedPatch(questFinalPatch(q));
+  const order = modSlotOrder(SynthEngine.ownPatch);
+  const wanted = new Set(lesson.stray);
+  for (const [id, value] of Object.entries(final)) {
+    const actual = modActualId(id, order);
+    if (wanted.has(actual)) setParam(actual, value);
+  }
   cancelQuestEval();
   evaluateQuest();
 }
@@ -2685,6 +2702,7 @@ function startQuest(q) {
   clearJudgeMarks();
   const recipe = q.kind === 'challenge' ? RECIPES.find((r) => r.id === q.recipe) : null;
   if (q.kind === 'challenge' && !recipe) return; // 内容の不整合（テストが検出する）。画面を壊さない
+  hiddenPlayParams = null;
   const init = (recipe ? recipe.init : q.init) || {};
   const patch = Object.assign(defaultPatch(), init);
   // 全体の音量は音色ではなく聴きやすさの設定。クエストを始めるたびに既定へ戻すと、
@@ -3185,23 +3203,22 @@ window.addEventListener('focus', resumeAudioIfNeeded);
 
 // ---------- 初期化 ----------
 
+buildRouteRows();
 buildControls();
 buildKeyboard();
 setupKeyboardInput();
 setupPresets();
 
-if (settings.patch) SynthEngine.applyPatch(settings.patch);
+const linkedPatch = patchFromUrl(new URL(location.href));
+SynthEngine.applyPatch(linkedPatch || completePatch(settings.patch));
+if (linkedPatch) settings.view = 'play';
 refreshAllVisuals();
 renderAssigned();
 
-$('assignBtn').addEventListener('click', () => {
-  if (document.body.classList.contains('assign-mode')) exitAssignMode();
-  else enterAssignMode();
-});
 document.addEventListener('pointerdown', (e) => {
   // 割当モード中に背景をクリックしたらキャンセル（ノブ・ボタンは各自で処理）
   if (!document.body.classList.contains('assign-mode')) return;
-  if (e.target.closest('.knob') || e.target.closest('#assignBtn')) return;
+  if (e.target.closest('.knob') || e.target.closest('.assign-btn')) return;
   exitAssignMode();
 });
 

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 // describe-engine.js は content-params.js と wavetables.js（ウェーブテーブルかどうか・倍音の量）を参照するため、同じ vm で評価する
 const ctx = createContext({});
-for (const file of ['../content-params.js', '../wavetables.js', '../describe-engine.js']) {
+for (const file of ['../content-params.js', '../wavetables.js', '../mod-engine.js', '../describe-engine.js']) {
   runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
 }
 const { PARAMS, describeChange, describeDestName, joinSentences, defaultPatch } = ctx;
@@ -305,4 +305,15 @@ test('フィルター: ベーシックの境目は、以前と同じ WT位置10%
   assert.match(at(0.099), /倍音/);
   assert.equal(at(0.1), null);
   assert.equal(at(0.2), null);
+});
+
+test('ENV2が効かない理由は同じ元の2本とも見て決める', () => {
+  const p = defaultPatch();
+  const reason = () => describeChange('env2.attack', 0.01, 0.1, p).caveat;
+  assert.match(reason(), /ENV2.*つながっていない/);
+  Object.assign(p, { 'mod4.src': 'env2', 'mod4.dst': 'filter.cutoff' });
+  assert.match(reason(), /深さが0%/);
+  p['mod4.amt'] = -0.5;
+  assert.equal(reason(), null);
+  assert.match(describeChange('mod4.amt', 0, -0.5, p).effect, /下が/);
 });

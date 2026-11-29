@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 // recipe-engine.js は content-params.js と wavetables.js（ウェーブテーブルの並び）を参照するため、同じ vm で評価する
 const ctx = createContext({});
-for (const file of ['../content-params.js', '../wavetables.js', '../recipe-engine.js']) {
+for (const file of ['../content-params.js', '../wavetables.js', '../mod-engine.js', '../recipe-engine.js']) {
   runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
 }
 const { recipeTargetBlocks, recipeJudgeAll, recipeBlockCloseness, recipeTotalDistance, recipeFullTarget, defaultPatch } = ctx;

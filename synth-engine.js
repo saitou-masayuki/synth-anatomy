@@ -7,7 +7,7 @@
 //   oscLo ┐（WTモーフ: 隣接2フレームのクロスフェード。混ぜ方はテーブルごとに wavetables.js の fade で決まる）
 //   oscHi ┴→ oscMix →[TAP osc]→ BiquadFilter →[TAP filter]→ ampGain(ENV1)
 //        →[TAP amp]→ masterGain →[TAP out]→ ソフトクリッパー → コンプレッサー → 出力
-//   LFO1（OscillatorNode ±1 / S&HはConstantSource）→ depthGain → 対象AudioParam
+//   LFO1（±1）または ENV2（定数1 × エンベロープ）→ 各枠の深さ → 対象AudioParam
 
 var SynthEngine = (() => {
   let ctx = null;
@@ -22,8 +22,12 @@ var SynthEngine = (() => {
   let noteStack = [];
   let noteHolds = {};      // ノート → 押さえている入力の数（鍵盤と試聴フレーズが同じ音を押さえることがある）
   let currentNote = null;
-  let noteOnAt = null;     // ノートオン時刻（リトリガー時は連続性のため過去に補正される）
-  let noteOffAt = null;    // ノートオフ時刻（押下中はnull）
+  const envelopes = {
+    ampEnv: { on: null, off: null }, env2: { on: null, off: null },
+  };
+  let routes = [];
+  let releaseTimer = null;
+  let voiceActive = false;
   // LFO位相アキュムレーター: レート変更してもOscillatorNodeの位相連続性と一致させる
   let lfoPhase = { phase0: 0, tRef: 0 };
 
@@ -93,7 +97,7 @@ var SynthEngine = (() => {
     n.gLo = ctx.createGain();
     n.gHi = ctx.createGain();
     n.oscMix = ctx.createGain();
-    n.trem = ctx.createGain(); // レベル変調用（基準1。1+amt×LFOで0〜2に収まり位相反転しない）
+    n.trem = ctx.createGain(); // レベル変調用（基準1。深さの合計を加える）
     n.tapOsc = makeAnalyser();
     n.filter = ctx.createBiquadFilter();
     n.tapFilter = makeAnalyser();
@@ -162,17 +166,16 @@ var SynthEngine = (() => {
   // 独立したタイマーで回す。ただし常時回すと無操作時もAudioParamスケジュールを
   // 積み続けてバッテリーを消費するため、必要な間だけ起動する。
   function needsAudioDrive() {
-    const routes = resolveModRoutes(patch);
     const drivesShAudio = patch['lfo1.shape'] === 'sh'
       && routes.some((r) => r.src === 'lfo1' && r.kind === 'audio');
     const drivesWtPos = wtIsTable(patch['oscA.wave'])
-      && routes.some((r) => r.src === 'lfo1' && r.kind === 'control' && r.dst === 'oscA.wtPos');
+      && routes.some((r) => r.kind === 'control' && r.dst === 'oscA.wtPos');
     return drivesShAudio || drivesWtPos;
   }
 
   function updateDriveTimer() {
-    const need = !!nodes && needsAudioDrive();
-    if (need && driveTimer === null) driveTimer = setInterval(audioDriveTick, 33);
+    const need = voiceActive && needsAudioDrive();
+    if (need && driveTimer === null) driveTimer = setInterval(audioDriveTick, 1000 / 60);
     else if (!need && driveTimer !== null) { clearInterval(driveTimer); driveTimer = null; }
   }
 
@@ -252,17 +255,42 @@ var SynthEngine = (() => {
   function applyModRouting() {
     // depthGainの出力だけでなく、変調元→depthGainの入力側も切断する
     // （出力だけ切ると旧GainNodeが変調元に保持され続けてリークする）
-    for (const m of modNodes) { try { m.dg.disconnect(); } catch {} }
-    if (nodes) {
-      try { nodes.lfoOsc.disconnect(); } catch {}
-      try { nodes.shSrc.disconnect(); } catch {}
+    for (const { src, dg } of modNodes) {
+      src.disconnect(dg);
+      dg.disconnect();
     }
     modNodes = [];
-    const src = lfoSourceNode();
-    for (const route of resolveModRoutes(patch)) {
-      if (route.kind === 'control') continue; // wtPos等はaudioDriveTickが毎tick解決する
+    routes = resolveModRoutes(patch);
+    // 波形整形ノードの入力で全枠を足し、その合計だけを±1へ収める。
+    // trem.gain の基準は1なので、倍率は従来と同じ0〜2。
+    const needLevel = voiceActive && routes.some((r) => r.dst === 'oscA.level');
+    if (needLevel && !nodes.levelLimit) {
+      nodes.levelLimit = ctx.createWaveShaper();
+      nodes.levelLimit.curve = new Float32Array([-1, 0, 1]);
+      nodes.levelLimit.connect(nodes.trem.gain);
+    } else if (!needLevel && nodes.levelLimit) {
+      nodes.levelLimit.disconnect();
+      nodes.levelLimit = null;
+    }
+    const needEnv = voiceActive && routes.some((r) => r.src === 'env2' && r.kind === 'audio');
+    if (needEnv && !nodes.env2Gain) {
+      nodes.env2Gain = ctx.createGain();
+      nodes.env2Source = ctx.createConstantSource();
+      nodes.env2Source.offset.value = 1;
+      nodes.env2Source.connect(nodes.env2Gain);
+      scheduleEnvelope('env2', ctx.currentTime);
+      nodes.env2Source.start();
+    } else if (!needEnv && nodes.env2Gain) {
+      nodes.env2Source.stop();
+      nodes.env2Source.disconnect();
+      nodes.env2Gain.disconnect();
+      nodes.env2Source = nodes.env2Gain = null;
+    }
+    for (const route of routes) {
+      if (!voiceActive || route.kind === 'control') continue;
+      const src = route.src === 'env2' ? nodes.env2Gain : lfoSourceNode();
       const dg = ctx.createGain();
-      dg.gain.value = route.amt * route.range;
+      dg.gain.value = modContribution(route, 1);
       src.connect(dg);
       if (route.dst === 'filter.cutoff') {
         dg.connect(nodes.filter.detune); // セント単位 = 音楽的（対数）スケールの変調
@@ -270,32 +298,64 @@ var SynthEngine = (() => {
         dg.connect(nodes.oscLo.detune);
         dg.connect(nodes.oscHi.detune);
       } else if (route.dst === 'oscA.level') {
-        // 基準1のトレモロノードに加算（1+amt×LFO ∈ [0,2]。負ゲイン=位相反転を防ぐ）
-        dg.connect(nodes.trem.gain);
+        // 共通の入力で合計してから±1に収め、レベル倍率の基準1に加える。
+        dg.connect(nodes.levelLimit);
       }
-      modNodes.push({ dg, route: Object.assign({}, route) });
+      modNodes.push({ src, dg, route });
     }
     // WT位置を揺らすつなぎが無い（外した・深さを0にした・手本やプリセットの読み込みで無くなった）ときは、
     // ノブの位置で読み直す。揺らしている間は audioDriveTick が「揺れた先の位置」を載せているので、そのままだと、
     // 止めたあとも揺れの途中の位置が音源に残る（表示はノブの位置へ戻るのに、音だけが違う）。
     // パッチをまとめて読み込むとき（applyPatch）も、項目の順番に関係なく、最後はここで正しい位置になる
-    if (wtIsTable(patch['oscA.wave']) && !wtPosModRoute()) applyWtPos(patch['oscA.wtPos']);
+    if (wtIsTable(patch['oscA.wave']) && (!voiceActive || !wtPosModRoute())) applyWtPos(patch['oscA.wtPos']);
     updateDriveTimer(); // 配線の増減・S&H⇔通常波形の切替でタイマーの要否が変わる
   }
 
-  function currentAdsr() {
-    return {
-      attack: patch['ampEnv.attack'],
-      decay: patch['ampEnv.decay'],
-      sustain: patch['ampEnv.sustain'],
-      release: patch['ampEnv.release'],
-    };
+  function currentAdsr(block) {
+    return envelopeAdsr(patch, block);
   }
 
-  // エンベロープの現在値（音とミラーで同一の式 = mod-engine.envValue）
-  function currentEnvValue(t) {
-    if (noteOnAt === null) return 0;
-    return envValue(currentAdsr(), t - noteOnAt, noteOffAt === null ? null : t - noteOffAt);
+  function currentEnvValue(block, t) {
+    const e = envelopes[block];
+    if (e.on === null || t < e.on) return 0;
+    const adsr = currentAdsr(block);
+    if (e.off !== null && t >= e.off) return e.offValue * Math.exp(-3 * (t - e.off) / adsr.release);
+    if (e.edited !== null && t >= e.edited) {
+      return adsr.sustain + (e.editValue - adsr.sustain) * Math.exp(-3 * (t - e.edited) / adsr.decay);
+    }
+    return envValue(adsr, t - e.on, null);
+  }
+
+  // 発音中につなぎ直した場合も、進行中の位置から同じ軌道を再開する。
+  function scheduleEnvelope(block, t) {
+    const node = block === 'env2' ? nodes.env2Gain : nodes.ampGain;
+    if (!node) return;
+    const e = envelopes[block], adsr = currentAdsr(block), g = node.gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(currentEnvValue(block, t), t);
+    if (e.on === null) return;
+    if (e.off !== null) {
+      g.setTargetAtTime(0, t, adsr.release / 3);
+      return;
+    }
+    const peak = e.on + adsr.attack;
+    if (e.edited === null && peak > t) g.linearRampToValueAtTime(1, peak);
+    g.setTargetAtTime(adsr.sustain, e.edited === null ? Math.max(t, peak) : t, adsr.decay / 3);
+  }
+
+  // 音源の時計で余韻を待つ。画面を閉じてAudioContextが休んでも早く切らない。
+  function finishRelease() {
+    clearTimeout(releaseTimer);
+    if (!voiceActive || noteStack.length) return;
+    const env = envelopes.ampEnv;
+    const end = env.off + currentAdsr('ampEnv').release * 4;
+    const remaining = end - ctx.currentTime;
+    if (remaining > 0) {
+      releaseTimer = setTimeout(finishRelease, Math.max(50, remaining * 1000));
+    } else {
+      voiceActive = false;
+      applyModRouting();
+    }
   }
 
   // glide=true（発音中の音程移動）のときだけ短い平滑化をかける。
@@ -321,20 +381,19 @@ var SynthEngine = (() => {
     noteHolds = noteHoldPress(noteHolds, note);
     noteStack = noteStackPush(noteStack, note);
     const t = ctx.currentTime;
-    const adsr = currentAdsr();
-    const cur = currentEnvValue(t);
-    setPitch(note, cur > 0.01);
-    // リトリガー: 現在値からアタックを再開する。ミラー（envValue）と一致させるため、
-    // ノートオン時刻を「現在値ぶんアタックが進んだ過去」に補正する
-    noteOnAt = t - cur * adsr.attack;
-    noteOffAt = null;
-    const g = nodes.ampGain.gain;
-    g.cancelScheduledValues(t);
-    g.setValueAtTime(cur, t);
-    const tPeak = t + adsr.attack * (1 - cur);
-    g.linearRampToValueAtTime(1, tPeak);
-    // ディケイ/リリースは指数収束。時定数=時間/3（envValueと同じ形）
-    g.setTargetAtTime(adsr.sustain, tPeak, adsr.decay / 3);
+    clearTimeout(releaseTimer);
+    setPitch(note, currentEnvValue('ampEnv', t) > 0.01);
+    for (const [block, e] of Object.entries(envelopes)) {
+      const cur = currentEnvValue(block, t);
+      e.on = t - cur * currentAdsr(block).attack;
+      e.off = e.edited = null;
+      scheduleEnvelope(block, t);
+    }
+    if (!voiceActive) {
+      voiceActive = true;
+      applyModRouting();
+    }
+    if (needsAudioDrive()) audioDriveTick();
   }
 
   function noteOff(note) {
@@ -350,12 +409,12 @@ var SynthEngine = (() => {
       return;
     }
     const t = ctx.currentTime;
-    const cur = currentEnvValue(t);
-    const g = nodes.ampGain.gain;
-    g.cancelScheduledValues(t);
-    g.setValueAtTime(cur, t);
-    g.setTargetAtTime(0, t, currentAdsr().release / 3);
-    noteOffAt = t;
+    for (const [block, e] of Object.entries(envelopes)) {
+      e.offValue = currentEnvValue(block, t);
+      e.off = t;
+      scheduleEnvelope(block, t);
+    }
+    finishRelease();
   }
 
   function applyParam(id, value) {
@@ -363,8 +422,37 @@ var SynthEngine = (() => {
     if (!def) return;
     value = def.type === 'float' || def.type === 'int' ? clampParam(id, value) : value;
     const prev = patch[id];
+    const [block, field] = id.split('.');
+    const e = envelopes[block];
+    const t = ctx ? ctx.currentTime : 0;
+    const held = e && currentEnvValue(block, t);
     patch[id] = value;
     if (!nodes) return; // 初期化前はパッチにだけ反映（buildGraphがまとめて適用する）
+    if (prev === value) return;
+    if (e) {
+      if (e.on === null) return;
+      if (e.off === null) {
+        e.editValue = held;
+        e.edited = t;
+      } else {
+        if (field !== 'release') return;
+        e.offValue = held;
+        e.off = t;
+      }
+      scheduleEnvelope(block, t);
+      if (block === 'ampEnv' && e.off !== null) finishRelease();
+      return;
+    }
+    if (MOD_SOURCE[block]) {
+      const m = field === 'amt' && modNodes.find((x) => x.route.slot === block);
+      if (m && value !== 0) {
+        m.route.amt = value;
+        smoothSet(m.dg.gain, modContribution(m.route, 1), def.smoothing);
+      } else {
+        applyModRouting();
+      }
+      return;
+    }
     switch (id) {
       case 'oscA.wave':
         applyWave(value);
@@ -399,79 +487,13 @@ var SynthEngine = (() => {
         nodes.lfoOsc.frequency.setValueAtTime(value, t);
         break;
       }
-      case 'mod1.amt': {
-        // 配線構造が変わらない深さ変更は、既存depthGainを平滑更新する
-        // （全再構築＋直代入では定義済みsmoothingが効かずジッパーノイズが出る）
-        const m = modNodes.find((x) => x.route.slot === 'mod1');
-        if (m) {
-          m.route.amt = value;
-          smoothSet(m.dg.gain, value * m.route.range, def.smoothing);
-          // このパスに来るのはaudio系ルートのみ（control系=wtPosはmodNodesに載らず
-          // else側のapplyModRoutingを通る）で要否は変わらないが、防御的に再評価する
-          updateDriveTimer();
-        } else {
-          applyModRouting();
-        }
-        break;
-      }
-      case 'mod1.src':
-      case 'mod1.dst': applyModRouting(); break;
       case 'master.gain': smoothSet(nodes.masterGain.gain, value, def.smoothing); break;
-      case 'ampEnv.attack':
-      case 'ampEnv.decay':
-      case 'ampEnv.sustain':
-      case 'ampEnv.release':
-        // 発音中に変えた場合は現在値から新ADSRで組み直す。旧スケジュールを放置すると
-        // ミラー（新ADSRで即計算）と実音が乖離し、離鍵時のsetValueAtTimeで音量が跳ぶ
-        rescheduleEnvelope(id.split('.')[1], prev);
-        break;
-    }
-  }
-
-  // 発音中のADSR変更を、実音とミラーの連続性を保ったまま反映する。
-  // 実音は「現在値から新ADSRの目標へ」再スケジュールし、ミラー側は noteOnAt/noteOffAt を
-  // 逆算し直して同じ軌道を描かせる（envValueの式を現在値について解く）
-  function rescheduleEnvelope(field, prevValue) {
-    if (noteOnAt === null) return;
-    const t = ctx.currentTime;
-    const adsr = currentAdsr();
-    const oldAdsr = Object.assign({}, adsr, { [field]: prevValue });
-    const g = nodes.ampGain.gain;
-    if (noteOffAt === null) {
-      // 押鍵中: 旧ADSRでの現在値から、新しいサステインへ新ディケイで収束させる
-      const cur = envValue(oldAdsr, t - noteOnAt, null);
-      g.cancelScheduledValues(t);
-      g.setValueAtTime(cur, t);
-      g.setTargetAtTime(adsr.sustain, t, adsr.decay / 3);
-      if (cur > adsr.sustain && adsr.sustain < 1) {
-        // ディケイ相の式 held = S + (1-S)·exp(-3(tOn-A)/D) を cur について解いて tOn を逆算
-        const tOn = adsr.attack - (adsr.decay / 3) * Math.log((cur - adsr.sustain) / (1 - adsr.sustain));
-        noteOnAt = t - tOn;
-      } else {
-        // 現在値がサステイン以下（サステインを引き上げた等）。実音はなだらかに上がるが、
-        // ミラーの押鍵中の式は下降しか表せないため「収束済み」とみなす（短い過渡期のみ僅かに乖離）
-        noteOnAt = t - adsr.attack - adsr.decay * 10;
-      }
-    } else if (field === 'release') {
-      // リリース中のリリース変更: 現在値を保ったまま新しい時定数で減衰し直す。
-      // heldAtRelease を固定し、tOff を新時定数で逆算して noteOnAt/noteOffAt を平行移動する
-      const tOn = t - noteOnAt, tOff = t - noteOffAt;
-      const held = envHeldValue(adsr, tOn - tOff);
-      const cur = envValue(Object.assign({}, adsr, { release: prevValue }), tOn, tOff);
-      if (held <= 0 || cur <= 0) return;
-      g.cancelScheduledValues(t);
-      g.setValueAtTime(cur, t);
-      g.setTargetAtTime(0, t, adsr.release / 3);
-      const tOffNew = (adsr.release / 3) * Math.log(held / cur);
-      const shift = tOffNew - tOff;
-      noteOffAt = t - tOffNew;
-      noteOnAt = noteOnAt - shift;
     }
   }
 
   // wtPos宛のアクティブな変調ルート（control-rate）を返す
   function wtPosModRoute() {
-    return resolveModRoutes(patch).find((r) => r.kind === 'control' && r.dst === 'oscA.wtPos') || null;
+    return routes.find((r) => r.kind === 'control' && r.dst === 'oscA.wtPos') || null;
   }
 
   // ---- 試聴フレーズ再生（レシピの目標音・クイズのA/B聴き比べ用） ----
@@ -565,10 +587,8 @@ var SynthEngine = (() => {
     if (patch['lfo1.shape'] === 'sh') {
       nodes.shSrc.offset.setTargetAtTime(lfoValNow, tNow, 0.002);
     }
-    const route = wtPosModRoute();
-    if (route && wtIsTable(patch['oscA.wave'])) {
-      const eff = Math.min(1, Math.max(0, patch['oscA.wtPos'] + modContribution(route, lfoValNow)));
-      applyWtPos(eff);
+    if (wtPosModRoute() && wtIsTable(patch['oscA.wave'])) {
+      applyWtPos(modulatedWtPos(patch, routes, { lfo1: lfoValNow, env2: currentEnvValue('env2', tNow) }));
     }
   }
 
@@ -579,17 +599,14 @@ var SynthEngine = (() => {
     const tAud = audibleTime();
     const lfoPhaseNow = mirrorLfoPhase(tAud);
     const lfoVal = lfoValue(patch['lfo1.shape'], lfoPhaseNow, 1);
-    let wtPosEffective = patch['oscA.wtPos'];
-    const route = wtPosModRoute();
-    if (route) {
-      wtPosEffective = Math.min(1, Math.max(0, patch['oscA.wtPos'] + modContribution(route, lfoVal)));
-    }
-    const envT = noteOnAt === null ? null : tAud - noteOnAt;
-    // 離鍵直後は「聴こえている時刻」がまだ離鍵前のため envOffT が負になる。
-    // その間は押下中として扱う（負のまま渡すと exp が1を超えて表示が音より先に跳ねる）
-    const envOffT = noteOffAt === null || tAud <= noteOffAt ? null : tAud - noteOffAt;
-    const envVal = envT === null ? 0 : Math.min(1, Math.max(0, envValue(currentAdsr(), envT, envOffT)));
-    return { lfoVal, lfoPhase: lfoPhaseNow, envVal, envT, envOffT, wtPosEffective, routes: resolveModRoutes(patch) };
+    const values = { lfo1: lfoVal, env2: currentEnvValue('env2', tAud) };
+    const envMirror = (block) => {
+      const { on, off } = envelopes[block];
+      return { envVal: currentEnvValue(block, tAud), envT: on === null ? null : tAud - on,
+        envOffT: off === null || off >= tAud ? null : tAud - off };
+    };
+    return { ...envMirror('ampEnv'), env2: envMirror('env2'), values, lfoVal, lfoPhase: lfoPhaseNow,
+      wtPosEffective: modulatedWtPos(patch, routes, values), routes };
   }
 
   return {
@@ -607,7 +624,7 @@ var SynthEngine = (() => {
     audibleTime,
     get taps() { return nodes ? { osc: nodes.tapOsc, filter: nodes.tapFilter, amp: nodes.tapAmp, out: nodes.tapOut } : null; },
     get ready() { return !!nodes; },
-    get playing() { return noteOnAt !== null && noteOffAt === null; },
+    get playing() { return noteStack.length > 0; },
     get audioCtx() { return ctx; },
   };
 })();

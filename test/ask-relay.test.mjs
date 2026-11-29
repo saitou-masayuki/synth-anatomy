@@ -194,7 +194,7 @@ runInContext(readFileSync(new URL('../content-params.js', import.meta.url), 'utf
 test('システムの指示は、このアプリにあるノブと設定の名前を全部知っている', () => {
   const { PARAMS, MOD_DESTS } = params;
   for (const p of PARAMS) {
-    if (p.id === 'mod1.src' || p.id === 'mod1.dst') continue; // 画面に部品が無い（「LFO1をノブにつなぐ」で操作する）
+    if (p.block === 'mod' && p.ui === 'select') continue; // 画面に部品が無い（「LFO1をノブにつなぐ」で操作する）
     assert.ok(ASK_SYSTEM_PROMPT.includes(p.name), `${p.id}（${p.name}）がシステムの指示に無い`);
     for (const value of p.values || []) {
       assert.ok(ASK_SYSTEM_PROMPT.includes(value.name), `${p.id} の選択肢「${value.name}」がシステムの指示に無い`);
@@ -210,7 +210,9 @@ test('システムの指示は、このアプリにあるノブと設定の名�
 test('システムの指示は、この音源に無い機能を「無い」と書いている', () => {
   const missing = ASK_SYSTEM_PROMPT.split('\n').find((line) => line.includes('無いもの'));
   assert.ok(missing, '「無いもの」の行が無い');
-  for (const word of ['ノイズ', 'ユニゾン', 'OSC B', 'サブ', 'エンベロープ', 'エフェクト', 'ディストーション', 'コーラス', 'ディレイ', 'リバーブ', '和音']) {
+  assert.ok(!missing.includes('エンベロープ'));
+  assert.ok(ASK_SYSTEM_PROMPT.includes('ENV2をノブにつなぐ'));
+  for (const word of ['ノイズ', 'ユニゾン', 'OSC B', 'サブ', 'エフェクト', 'ディストーション', 'コーラス', 'ディレイ', 'リバーブ', '和音']) {
     assert.ok(missing.includes(word), `無いものの行に「${word}」が無い`);
   }
 });
