@@ -49,6 +49,9 @@ python3 -m http.server 8767 --bind 127.0.0.1
 
 # テスト（純粋ロジック層）
 node --test test/*.test.mjs
+
+# アイコン3枚の作り直し（波の形や配色を変えたとき）
+node tools/make-icons.mjs
 ```
 
 ### アーキテクチャ
@@ -68,3 +71,4 @@ node --test test/*.test.mjs
 | `synth-engine.js` | Web Audioノードグラフ（テスト済み純粋コアの薄いラッパー） |
 | `viz.js` | Canvasスコープ・ウェーブテーブルの表示・SVGモジュレーション線（単一rAFループ） |
 | `app.js` | UI結線・鍵盤・プリセット・クエストの画面（道のり・帯・見本）・iOS音声解錠 |
+| `tools/make-icons.mjs` | アイコン（`icon-*.png`）を作るスクリプト。OSC A の「テーブル」の表示と同じ絵柄を、`wavetables.js` の波と `styles.css` の色から描く（アプリからは読み込まない） |

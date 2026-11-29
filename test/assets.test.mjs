@@ -30,3 +30,33 @@ test('オフライン用の保存対象に書いたファイルは、実際に�
     assert.doesNotThrow(() => readFileSync(new URL('../' + path.slice(2), import.meta.url)), `${path}: ファイルが無い（保存に失敗して Service Worker が入らない）`);
   }
 });
+
+// ---- 名前とアイコン（2026-11-29: 名前を Synth Anatomy にそろえ、アイコンを作り直した） ----
+// 名前は、画面の題名・見出し・マニフェストの3か所に書いてある。1か所だけ直し忘れると、
+// タブとホーム画面で名前が食い違う
+
+const manifest = JSON.parse(readFileSync(new URL('../manifest.webmanifest', import.meta.url), 'utf8'));
+
+test('アプリの名前は、題名・見出し・マニフェストで同じ', () => {
+  const title = html.match(/<title>([^<]*)<\/title>/)[1];
+  const brand = html.match(/<h1 class="brand">([^<]*)<\/h1>/)[1];
+  assert.equal(brand, 'Synth Anatomy');
+  assert.equal(manifest.name, brand);
+  assert.equal(manifest.short_name, brand);
+  assert.ok(title.startsWith(brand + ' — '), title);
+});
+
+test('マニフェストと index.html が指すアイコンは実在し、書いてある大きさの PNG になっている', () => {
+  const linked = [...html.matchAll(/<link rel="(?:apple-touch-icon|icon)"[^>]*href="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(linked.length >= 2, 'index.html のアイコンの指定を読み取れていない');
+  const saved = precached();
+  for (const icon of manifest.icons) {
+    const png = readFileSync(new URL('../' + icon.src, import.meta.url));
+    assert.equal(png.subarray(1, 4).toString('latin1'), 'PNG', icon.src);
+    // PNG の先頭（IHDR）にある横幅と高さ
+    assert.equal(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, icon.sizes, icon.src);
+    assert.ok(saved.includes('./' + icon.src), `${icon.src}: sw.js の PRECACHE に無い（オフラインで出ない）`);
+  }
+  for (const file of linked) assert.ok(manifest.icons.some((i) => i.src === file), `${file}: マニフェストに無い`);
+  assert.ok(manifest.icons.some((i) => i.purpose === 'maskable'), 'maskable のアイコンが無い');
+});
