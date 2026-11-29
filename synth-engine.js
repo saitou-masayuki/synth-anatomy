@@ -1,4 +1,4 @@
-// シンセ解剖図 — オーディオエンジン（Web Audio層）。
+// Synth Anatomy — オーディオエンジン（Web Audio層）。
 // テスト済みの純粋ロジック（content-params / wavetables / mod-engine）の薄いラッパー。
 // 音の実体と可視化ミラーが同じ数式を使うよう、エンベロープの現在値や
 // LFO位相はすべて mod-engine.js の関数で計算する。

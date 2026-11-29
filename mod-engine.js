@@ -1,4 +1,4 @@
-// シンセ解剖図 — モジュレーションの数式層（純粋ロジック。DOM/AudioContext非依存）。
+// Synth Anatomy — モジュレーションの数式層（純粋ロジック。DOM/AudioContext非依存）。
 //
 // 二層方式の「共有される数式」がここに集まる:
 //   音の実体   = synth-engine.js がこの式に従って AudioParam をスケジュールする

@@ -1,4 +1,4 @@
-// シンセ解剖図 — UI層。
+// Synth Anatomy — UI層。
 // PARAMSの宣言的定義からノブ・セレクトを自動生成し、SynthEngineと結線する。
 // 鍵盤・PCキーボード入力・iOS音声解錠・設定保存はchord-labの実績パターンを踏襲。
 
