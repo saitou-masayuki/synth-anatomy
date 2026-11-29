@@ -423,12 +423,26 @@ test('道のり: 何も終えていなければ、最初のクエストが「つ
   assert.deepEqual(plain(view.rows.map((r) => [r.done, r.total])), [[0, 2], [0, 3]]);
 });
 
-test('道のり: 終えた数と「つぎ」は、同じ並び（章の順 → クエストの順）から決まる', () => {
+test('道のり: 順に進めている間は、終えたクエストの次が「つぎ」になる', () => {
+  const view = questPathView(CHAPTERS, QUESTS, { a1: true });
+  assert.equal(view.done, 1);
+  assert.equal(view.next.id, 'a2');
+  assert.deepEqual(plain(states(view)), [['done', 'next'], ['todo', 'todo', 'todo']]);
+});
+
+test('道のり: 飛ばしたクエストがあっても、「つぎ」はいちばん先まで進んだところの続きを指す', () => {
+  // a2 を飛ばして b1 をクリアした。手前の a2 へ引き戻さず、b1 の次（b2）を指す。a2 は「まだ」のまま地図に残る
   const view = questPathView(CHAPTERS, QUESTS, { a1: true, b1: true });
   assert.equal(view.done, 2);
-  assert.equal(view.next.id, 'a2');
-  assert.deepEqual(plain(states(view)), [['done', 'next'], ['done', 'todo', 'todo']]);
+  assert.equal(view.next.id, 'b2');
+  assert.deepEqual(plain(states(view)), [['done', 'todo'], ['done', 'next', 'todo']]);
   assert.deepEqual(plain(view.rows.map((r) => [r.done, r.total])), [[1, 2], [1, 3]]);
+});
+
+test('道のり: 先に残りが無くなったら、「つぎ」は手前で飛ばしたクエストへ戻る', () => {
+  const view = questPathView(CHAPTERS, QUESTS, { a1: true, b1: true, b2: true, b3: true });
+  assert.equal(view.next.id, 'a2');
+  assert.deepEqual(plain(states(view)), [['done', 'next'], ['done', 'done', 'done']]);
 });
 
 test('道のり: すべて終えたら「つぎ」は無い', () => {

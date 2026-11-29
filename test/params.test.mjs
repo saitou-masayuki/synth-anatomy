@@ -165,3 +165,14 @@ test('defaultPatchは全Phase 1パラメーターのid→既定値の辞書', ()
     assert.equal(patch[p.id], p.default);
   }
 });
+
+test('配線の行き先は、つなぐときにクリックするノブ（画面にあるノブ）を持つ', () => {
+  // 画面（app.js）とクエストの内容の検査が、同じ対応を使う。ピッチには専用のノブが無いので、ファインのノブを使う
+  for (const d of MOD_DESTS) {
+    const knob = paramById(d.knob);
+    assert.ok(knob, `${d.id}: knob ${d.knob} が定義に無い`);
+    assert.equal(knob.ui, 'knob', `${d.id}: ${d.knob} はノブではない`);
+    assert.equal(knob.phase, 1, `${d.id}: ${d.knob} は画面に出ない`);
+  }
+  assert.equal(MOD_DESTS.find((d) => d.id === 'oscA.pitch').knob, 'oscA.fine');
+});

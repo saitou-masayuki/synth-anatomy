@@ -64,7 +64,12 @@ function recipeRouteActive(patch) {
 //   2. クラシック波形のとき、WT位置は音に出ない
 //   3. LFOがどこにもつながっていない（または深さ0）とき、LFOの波形・速さ・深さは音に出ない
 //   4. サステインが100%のとき、ディケイは音に出ない（下がっていく先が無い）
-function recipeEquivalentPatch(patch, target) {
+//   5. LFOのサインと三角は、どちらもなめらかな往復で、耳では聴き分けにくい
+//   6. 深さの向き（プラス・マイナス）は、ノコギリ以外では揺れの始まりの位置がずれるだけ。LFOは鍵盤を
+//      押しても最初から揺れ直さないので、音の違いにならない（ノコギリだけは、上がる・下がるが入れ替わる）
+//   7. 音の高さは、オクターブ・半音・ファインの合計で決まる（オクターブ -1 と 半音 -12 は同じ高さ）
+// tol は、高さの合計を比べるときの許容幅（つまみの回転量。ファインなら 0.04 で±8セント）
+function recipeEquivalentPatch(patch, target, tol) {
   let out = patch;
   const set = (id, v) => {
     if (out === patch) out = Object.assign({}, patch);
@@ -98,6 +103,24 @@ function recipeEquivalentPatch(patch, target) {
   if ('ampEnv.decay' in target && target['ampEnv.sustain'] >= 0.99 && out['ampEnv.sustain'] >= 0.99) {
     set('ampEnv.decay', target['ampEnv.decay']);
   }
+  if ('lfo1.shape' in target) {
+    const smooth = (shape) => shape === 'sine' || shape === 'tri';
+    if (smooth(target['lfo1.shape']) && smooth(out['lfo1.shape'])) set('lfo1.shape', target['lfo1.shape']);
+    const sawInvolved = target['lfo1.shape'] === 'saw' || out['lfo1.shape'] === 'saw';
+    if (!sawInvolved && 'mod1.amt' in target && out['mod1.amt'] * target['mod1.amt'] < 0) {
+      set('mod1.amt', -out['mod1.amt']);
+    }
+  }
+  if ('oscA.octave' in target && 'oscA.semi' in target && 'oscA.fine' in target) {
+    const cents = (p) => p['oscA.octave'] * 1200 + p['oscA.semi'] * 100 + p['oscA.fine'];
+    const fine = paramById('oscA.fine');
+    const allowed = (tol === undefined ? RECIPE_DEFAULT_TOL : tol) * (fine.max - fine.min);
+    if (Math.abs(cents(out) - cents(target)) <= allowed + 1e-9) {
+      set('oscA.octave', target['oscA.octave']);
+      set('oscA.semi', target['oscA.semi']);
+      set('oscA.fine', target['oscA.fine']);
+    }
+  }
   return out;
 }
 
@@ -105,7 +128,7 @@ function recipeEquivalentPatch(patch, target) {
 // パラメーター名や具体的な値は一切含めない（「答え合わせ」はどれだけ・どこがではなく
 // 何個ズレているかしか教えない、という設計上の制約をここで担保する）
 function recipeJudgeAll(rawPatch, target, tol) {
-  const patch = recipeEquivalentPatch(rawPatch, target);
+  const patch = recipeEquivalentPatch(rawPatch, target, tol);
   const t = tol === undefined ? RECIPE_DEFAULT_TOL : tol;
   const offBlocks = new Set();
   for (const [id, targetValue] of Object.entries(target)) {

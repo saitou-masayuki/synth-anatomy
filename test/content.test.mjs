@@ -148,6 +148,9 @@ test('課題のどのつまみも答え合わせに効いている（1つだけ�
       // 開始時の値が、もともと目標の許容幅の内側にあるつまみ（仕上げの微調整）は、戻しても合格のままでよい
       const tol = r.tol === undefined ? 0.06 : r.tol;
       if (recipeParamDistance(id, start[id], r.target[id]) <= tol) continue;
+      // LFOのサインと三角は、耳で聴き分けにくいので同じ音として扱うと決めている（recipe-engine.js の決まり5）
+      const smooth = (v) => v === 'sine' || v === 'tri';
+      if (id === 'lfo1.shape' && smooth(start[id]) && smooth(r.target[id])) continue;
       const oneBack = Object.assign({}, solved, { [id]: start[id] });
       assert.ok(plain(recipeJudgeAll(oneBack, full, r.tol)).length > 0, `${r.id}: ${id} を戻しても合格してしまう`);
     }

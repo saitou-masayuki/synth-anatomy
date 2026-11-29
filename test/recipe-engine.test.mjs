@@ -273,3 +273,52 @@ test('サステインが100%どうしのとき、ディケイは音に出ない�
   const audible = Object.assign(defaultPatch(), { 'ampEnv.sustain': 0.8, 'filter.cutoff': 3000, 'ampEnv.decay': 2.5 });
   assert.deepEqual(plain(recipeJudgeAll(audible, recipeFullTarget({ init: {}, target: { 'filter.cutoff': 3000 } }))), ['ampEnv']);
 });
+
+// ---- 耳では区別できない違い（LFOは鍵盤を押しても最初から揺れ直さないので、揺れの始まりの位置は音の違いにならない） ----
+
+function wobblePatch(extra) {
+  return Object.assign(defaultPatch(), {
+    'filter.cutoff': 500, 'mod1.src': 'lfo1', 'mod1.dst': 'filter.cutoff', 'mod1.amt': 0.6, 'lfo1.rateHz': 3,
+  }, extra);
+}
+const WOBBLE_FULL = recipeFullTarget({ init: {}, target: {
+  'filter.cutoff': 500, 'mod1.src': 'lfo1', 'mod1.dst': 'filter.cutoff', 'mod1.amt': 0.6, 'lfo1.rateHz': 3,
+} });
+
+test('LFOのサインと三角は、どちらもなめらかな往復で聴き分けにくいので、同じ音として扱う', () => {
+  assert.deepEqual(plain(recipeJudgeAll(wobblePatch({ 'lfo1.shape': 'tri' }), WOBBLE_FULL)), []);
+  // 矩形やノコギリは揺れ方が違うので、ズレ
+  assert.deepEqual(plain(recipeJudgeAll(wobblePatch({ 'lfo1.shape': 'square' }), WOBBLE_FULL)), ['lfo1']);
+  assert.deepEqual(plain(recipeJudgeAll(wobblePatch({ 'lfo1.shape': 'saw' }), WOBBLE_FULL)), ['lfo1']);
+});
+
+test('揺れの深さの向き（プラス・マイナス）は、ノコギリ以外では揺れの始まりがずれるだけなので、同じ音として扱う', () => {
+  assert.deepEqual(plain(recipeJudgeAll(wobblePatch({ 'mod1.amt': -0.6 }), WOBBLE_FULL)), []);
+  // 大きさが違えば、向きに関係なくズレ
+  assert.deepEqual(plain(recipeJudgeAll(wobblePatch({ 'mod1.amt': -0.2 }), WOBBLE_FULL)), ['mod']);
+});
+
+test('ノコギリのLFOは、深さの向きで「上がっていく」と「下がっていく」が入れ替わるので、向きも見る', () => {
+  const laserTarget = { 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.pitch', 'mod1.amt': -1, 'lfo1.shape': 'saw', 'lfo1.rateHz': 4 };
+  const full = recipeFullTarget({ init: {}, target: laserTarget });
+  const falling = Object.assign(defaultPatch(), laserTarget);
+  assert.deepEqual(plain(recipeJudgeAll(falling, full)), []);
+  assert.deepEqual(plain(recipeJudgeAll(Object.assign({}, falling, { 'mod1.amt': 1 }), full)), ['mod']);
+});
+
+test('同じ高さになる別の合わせ方（オクターブ -1 と 半音 -12）は、同じ音として扱う', () => {
+  const full = recipeFullTarget({ init: {}, target: { 'oscA.wave': 'square', 'oscA.octave': -1 } });
+  const bySemi = Object.assign(defaultPatch(), { 'oscA.wave': 'square', 'oscA.semi': -12 });
+  assert.deepEqual(plain(recipeJudgeAll(bySemi, full)), []);
+  // 半音1つ違えば、別の高さ
+  assert.deepEqual(plain(recipeJudgeAll(Object.assign({}, bySemi, { 'oscA.semi': -11 }), full)), ['oscA']);
+});
+
+test('高さの合計は、課題ごとの許容幅で比べる（チューニングは±8セントまで）', () => {
+  const full = recipeFullTarget({ init: { 'oscA.semi': 4, 'oscA.fine': -35 }, target: { 'oscA.semi': 0, 'oscA.fine': 0 } });
+  const judge = (overrides) => plain(recipeJudgeAll(Object.assign(defaultPatch(), overrides), full, 0.04));
+  // 半音+1とファイン-100は、ちょうど元の高さ
+  assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': -100 }), []);
+  assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': -92 }), []);
+  assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': -90 }), ['oscA']);
+});

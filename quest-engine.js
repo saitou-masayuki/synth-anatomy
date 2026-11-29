@@ -211,20 +211,22 @@ function questPathView(chapters, quests, done) {
     }));
     return { chapter, cells, done: cells.filter((c) => c.state === 'done').length, total: cells.length };
   });
-  // つぎの一歩 = 章の順・クエストの順で、最初のまだ終えていないクエスト
-  let next = null;
-  for (const row of rows) {
-    const cell = row.cells.find((c) => c.state === 'todo');
-    if (cell) {
-      cell.state = 'next';
-      next = cell.quest;
-      break;
-    }
-  }
+  // つぎの一歩 = いちばん先まで進んだクエストの、次のまだ終えていないクエスト。
+  // 「最初のまだ終えていないクエスト」にすると、手前で1つ飛ばしただけで「つづきから」がいつまでも
+  // そこへ引き戻す。飛ばしたクエストは地図に「まだ」のまま残り、先に残りが無くなったら、そこへ戻る
+  const cells = rows.reduce((all, row) => all.concat(row.cells), []);
+  let furthest = -1;
+  cells.forEach((cell, i) => {
+    if (cell.state === 'done') furthest = i;
+  });
+  const nextCell = cells.find((cell, i) => i > furthest && cell.state === 'todo')
+    || cells.find((cell) => cell.state === 'todo')
+    || null;
+  if (nextCell) nextCell.state = 'next';
   return {
     done: rows.reduce((sum, row) => sum + row.done, 0),
     total: rows.reduce((sum, row) => sum + row.total, 0),
-    next,
+    next: nextCell ? nextCell.quest : null,
     rows,
   };
 }
@@ -236,7 +238,7 @@ function questPathView(chapters, quests, done) {
 var QUEST_RANKS = ['D', 'C', 'B', 'A', 'S'];
 var QUEST_RANK_POINTS = { D: 1, C: 2, B: 3, A: 4, S: 5 };
 // そのランクに届くのに必要な点（全クエストの合計点に対する割合・%）。Dは最初の1点で届く。
-// 章を1つ終えるごとに、およそ1ランク上がる割合にしている
+// 道のりの順に進めたとき、どこで上がるかは docs/design.md の「データと判定」に実際の数字を書いている
 var QUEST_RANK_PERCENT = { C: 15, B: 35, A: 60, S: 90 };
 
 // クエストのランク。実験=D、レシピ=C、再現は元の課題の difficulty（1/2/3）に応じて B/A/S

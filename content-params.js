@@ -173,11 +173,13 @@ var PARAMS = [
 // モジュレーション先の定義。mod*.dst の enum 値（none以外）と1対1で対応する。
 // kind: audio = AudioParamへ直接接続（サンプル精度） / control = 60HzのJS更新
 // range: 深さ100%のときの実振幅（cutoff/pitchはセント単位 = detune経由の対数変調）
+// knob: つなぐときに画面でクリックするノブ（ピッチには専用のノブが無いので、ファインのノブを使う）。
+//       画面の配線操作（app.js）と、クエストの内容の検査が、この対応を使う
 var MOD_DESTS = [
-  { id: 'filter.cutoff', kind: 'audio', range: 4800, name: 'カットオフ' },
-  { id: 'oscA.pitch', kind: 'audio', range: 1200, name: 'ピッチ' },
-  { id: 'oscA.wtPos', kind: 'control', range: 0.5, name: 'WT位置' },
-  { id: 'oscA.level', kind: 'audio', range: 1, name: 'OSC音量' },
+  { id: 'filter.cutoff', kind: 'audio', range: 4800, name: 'カットオフ', knob: 'filter.cutoff' },
+  { id: 'oscA.pitch', kind: 'audio', range: 1200, name: 'ピッチ', knob: 'oscA.fine' },
+  { id: 'oscA.wtPos', kind: 'control', range: 0.5, name: 'WT位置', knob: 'oscA.wtPos' },
+  { id: 'oscA.level', kind: 'audio', range: 1, name: 'OSC音量', knob: 'oscA.level' },
 ];
 
 // ---- 以下、純粋関数（PARAMSへの参照系ヘルパー） ----
