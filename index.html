@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="theme-color" content="#111517">
+  <meta name="theme-color" content="#0F1319">
   <title>シンセマスター — 信号の流れが見えるブラウザシンセ</title>
   <meta name="description" content="OSC→フィルター→アンプの信号フロー図そのものがUIのブラウザシンセ。波形・スペクトル・モジュレーションが音と同期して見え、ソフトシンセのパラメーターの繋がりを体感して学べます。">
   <link rel="manifest" href="manifest.webmanifest">
@@ -16,14 +16,14 @@
     // 保存済みの明るさを、最初の描画より前に反映する。
     // app.js の読み込みを待つと、明るい画面を選んでいても一瞬だけ暗い画面が出てしまう。
     // 決まりは app.js の冒頭（設定の読み込み）と applyThemeForView に合わせている。どちらかを変えたら、こちらも直す:
-    //   保存データは v が 1 のものだけ使う / 使う=theme（既定 dark）/ 鍛える=themeTrain（既定 light）
+    //   保存データは v が 1 のものだけ使う / 使う=theme / 鍛える=themeTrain（既定はどちらも dark）
     (function () {
       try {
         var s = JSON.parse(localStorage.getItem('synth-anatomy-settings-v1') || '{}');
         if (!s || s.v !== 1) s = {};
         var train = s.view === 'make';
         var theme = train ? s.themeTrain : s.theme;
-        if (theme !== 'light' && theme !== 'dark') theme = train ? 'light' : 'dark';
+        if (theme !== 'light' && theme !== 'dark') theme = 'dark';
         document.documentElement.dataset.theme = theme;
       } catch (e) {}
     })();
@@ -106,7 +106,7 @@
             <div class="controls" id="controls-ampEnv"></div>
           </div>
           <div class="env-canvas-wrap">
-            <div class="scope-label"><span>エンベロープの形と現在位置</span></div>
+            <div class="scope-label"><span>エンベロープ</span></div>
             <canvas id="env-curve"></canvas>
           </div>
         </section>

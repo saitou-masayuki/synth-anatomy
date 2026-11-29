@@ -18,9 +18,9 @@ try {
 if (!settings.presets || typeof settings.presets !== 'object' || Array.isArray(settings.presets)) settings.presets = {};
 if (settings.patch !== null && (typeof settings.patch !== 'object' || Array.isArray(settings.patch))) settings.patch = null;
 if (settings.theme !== 'light' && settings.theme !== 'dark') settings.theme = 'dark';
-// 明るさはタブごとに覚える。theme は「使う」の明るさ（既定は暗い機材風）、themeTrain は「鍛える」の
-// 明るさ（既定は明るい教材風）。以前の保存データには themeTrain が無いので、既定の light になる
-if (settings.themeTrain !== 'light' && settings.themeTrain !== 'dark') settings.themeTrain = 'light';
+// 明るさはタブごとに覚える。theme は「使う」、themeTrain は「鍛える」の明るさ。既定はどちらも暗い画面
+// （配色を Serum 2 に寄せたため。Serum 2 は暗い画面だけ）。以前の保存データには themeTrain が無いので、dark になる
+if (settings.themeTrain !== 'light' && settings.themeTrain !== 'dark') settings.themeTrain = 'dark';
 if (settings.mode !== 'simple' && settings.mode !== 'full') settings.mode = 'simple';
 // view の値は以前のまま（play=使う / make=鍛える）。画面の呼び名だけを変え、保存データの移行を不要にしている
 if (!['play', 'make'].includes(settings.view)) settings.view = 'play';
