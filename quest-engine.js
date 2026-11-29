@@ -596,7 +596,7 @@ function questStepClues(step, patch, events, level, dirs) {
   const chips = questStepChips(step, patch, events);
   if (questClueShown(step, level || 0)) return chips;
   return chips.map((chip) => {
-    if (chip.type === 'play') return { type: 'play', text: chip.text, met: false, hidden: true };
+    if (chip.type === 'play') return { type: 'play', text: chip.text, met: false }; // 「弾く」は伏せるものが無い。印だけ出さない
     if (chip.type === 'wire') return { type: 'wire', text: 'LFO1 → ?', met: false, hidden: true };
     const dir = dirs ? dirs[chip.id] : undefined;
     return { type: 'param', id: chip.id, name: chip.name, text: QUEST_DIR_TEXT[dir] || '?', met: false, hidden: true };
