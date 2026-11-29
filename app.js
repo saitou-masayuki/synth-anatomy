@@ -1456,14 +1456,36 @@ function applyView(view) {
   Viz.updateGeometry();
 }
 
+// 描き直す前に、フォーカスのあるボタンを覚えておく。描き直すと要素が作り直されてフォーカスが消え、
+// キーボードで操作している人が毎回最初からたどり直すことになるため、同じ役目のボタンへ戻す
+function captureFocus(container) {
+  const active = document.activeElement;
+  if (!active || !container.contains(active)) return null;
+  return active.id ? { id: active.id } : { tag: active.tagName, text: active.textContent };
+}
+
+function restoreFocus(container, key) {
+  if (!key) return;
+  const node = key.id
+    ? document.getElementById(key.id)
+    : [...container.querySelectorAll(key.tag)].find((n) => n.textContent === key.text);
+  if (node && container.contains(node)) node.focus({ preventScroll: true });
+}
+
 function renderLesson() {
+  const home = $('trainHome');
+  const body = $('lessonBody');
+  const homeFocus = captureFocus(home);
+  const bodyFocus = captureFocus(body);
   renderTrainHome();
   renderCoach();
-  const body = $('lessonBody');
   body.innerHTML = '';
-  if (lesson.view !== 'make' || !lesson.quest) return;
-  if (lesson.quest.kind === 'challenge') renderChallenge(body);
-  else renderStepQuest(body);
+  if (lesson.view === 'make' && lesson.quest) {
+    if (lesson.quest.kind === 'challenge') renderChallenge(body);
+    else renderStepQuest(body);
+  }
+  restoreFocus(home, homeFocus);
+  restoreFocus(body, bodyFocus);
 }
 
 // ---- 近さ枠: targetに関わる実ブロックの縁を、近づくほど太く・強く見せる（色は使わない） ----
@@ -1677,6 +1699,7 @@ function renderQuestDetail(questId, view) {
 
 function renderCoach() {
   const box = $('questCoach');
+  const focusKey = captureFocus(box);
   box.innerHTML = '';
   const q = lesson.quest;
   if (lesson.view !== 'make' || !q) return;
@@ -1726,9 +1749,10 @@ function renderCoach() {
   // ノブを回しながら押しに行けないため
   const aud = currentAudition();
   const acts = el('div', 'coach-actions');
-  const addAct = (label, title, onClick) => {
+  const addAct = (id, label, title, onClick) => {
     const b = el('button', 'btn-quiet', label);
     b.type = 'button';
+    b.id = id; // 描き直しのあとも、同じ役目のボタンへフォーカスを戻すための目印
     b.title = title;
     b.addEventListener('click', onClick);
     acts.appendChild(b);
@@ -1737,13 +1761,13 @@ function renderCoach() {
   if (lesson.session && !lesson.session.finished) {
     const step = q.steps[lesson.session.stepIdx];
     if (demo.running) {
-      addAct('■ 見本を止める', '見本の再生を止めて、元の状態に戻す', stopAudition);
+      addAct('coachDemo', '■ 見本を止める', '見本の再生を止めて、元の状態に戻す', stopAudition);
     } else if (questParamConds(step).length > 0) {
-      addAct('▷ 見本', 'このステップの操作を、アプリが実演します（終わると元に戻ります）', runStepDemo);
+      addAct('coachDemo', '▷ 見本', 'このステップの操作を、アプリが実演します（終わると元に戻ります）', runStepDemo);
     }
   }
-  if (aud.target) addAct('お手本', 'お手本を聴く', () => auditionTarget(aud.audition, aud.target));
-  addAct('♪ いまの音', 'いまの音を1回鳴らす', () => auditionCurrent(aud.audition));
+  if (aud.target) addAct('coachTarget', 'お手本', 'お手本を聴く', () => auditionTarget(aud.audition, aud.target));
+  addAct('coachNow', '♪ いまの音', 'いまの音を1回鳴らす', () => auditionCurrent(aud.audition));
   // くり返し: 鳴らし続けながらノブを回せる
   const loopBtn = el('button', 'btn-quiet', 'くり返す');
   loopBtn.type = 'button';
@@ -1764,6 +1788,7 @@ function renderCoach() {
       s.finished ? `${q.steps.length} / ${q.steps.length}` : `ステップ ${s.stepIdx + 1} / ${q.steps.length}`));
   }
   box.appendChild(side);
+  restoreFocus(box, focusKey);
 }
 
 // 帯の更新を短い点滅で知らせる（アニメーションを毎回リスタートさせる）
@@ -1995,6 +2020,7 @@ function renderChallenge(body) {
   const checkRow = el('div', 'check-row');
   const checkBtn = el('button', 'check-btn', '答え合わせ');
   checkBtn.type = 'button';
+  checkBtn.id = 'checkBtn';
   checkBtn.addEventListener('click', doCheck);
   const feedback = el('span', 'check-feedback',
     lesson.mismatch === null ? 'まだ答え合わせをしていません' : mismatchText(lesson.mismatch));
@@ -2005,6 +2031,7 @@ function renderChallenge(body) {
   const hintArea = el('div', 'hint-area');
   const hintBtn = el('button', 'hint-btn', hintButtonLabel());
   hintBtn.type = 'button';
+  hintBtn.id = 'hintBtn';
   hintBtn.disabled = lesson.hints.length >= 3;
   hintBtn.addEventListener('click', revealNextHint);
   hintArea.appendChild(hintBtn);

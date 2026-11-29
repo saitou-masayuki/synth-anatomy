@@ -319,7 +319,9 @@ var Viz = (() => {
         const d = bezierPath(p0, c1, c2, p1);
         const glow = mk('path', { d, class: 'mod-line-glow', 'stroke-width': 7, opacity: 0.2 });
         const core = mk('path', { d, class: 'mod-line-core', 'stroke-width': 1.8, opacity: 0.7 });
-        const particle = mk('circle', { r: 3, class: 'particle' });
+        // 音声の準備ができるまで（最初の操作の前）は位置が決まらない。原点（ラックの左上）に
+        // 点だけが出てしまうので、最初に位置を決めるまで隠しておく
+        const particle = mk('circle', { r: 3, class: 'particle', visibility: 'hidden' });
         svg.appendChild(glow);
         svg.appendChild(core);
         svg.appendChild(particle);
@@ -359,6 +361,7 @@ var Viz = (() => {
         const p = overlay.modPoints[idx];
         overlay.particle.setAttribute('cx', p.x);
         overlay.particle.setAttribute('cy', p.y);
+        overlay.particle.setAttribute('visibility', 'visible');
       }
     }
   }
