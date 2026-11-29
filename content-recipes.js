@@ -14,13 +14,16 @@
 //
 // ヒント段階2（「まだズレているブロック」の提示）は、recipeJudgeAll()で実行時に
 // 動的に求まるため、コンテンツとしては持たない。
+//
+// 課題は「鍛える」の再現クエストとして出題される。どの章の何番めに出すかは content-quests.js が決める
+// （ここでの並びは出題順ではない）。difficulty は再現クエストのランク（1=B / 2=A / 3=S）になる。
 
 var RECIPES = [
   {
     id: 'pluck',
     title: 'プラック',
     goal: 'ポロンと弾いて消える、芯のある短い音',
-    difficulty: 1, order: 1,
+    difficulty: 1,
     audition: { notes: [60, 55, 57, 64], dur: 0.35 },
     init: {},
     target: {
@@ -38,7 +41,7 @@ var RECIPES = [
     id: 'round-bass',
     title: 'まるいベース',
     goal: '低くて丸い、土台を支えるベース',
-    difficulty: 1, order: 2,
+    difficulty: 1,
     audition: { notes: [36, 36, 43, 41], dur: 0.45 },
     init: {},
     target: {
@@ -57,7 +60,7 @@ var RECIPES = [
     id: 'thin-hp',
     title: 'うすい音',
     goal: '低音の土台を抜いた、軽くてうすい音',
-    difficulty: 1, order: 3,
+    difficulty: 1,
     audition: { notes: [72, 76, 79, 76], dur: 0.4 },
     init: {},
     target: { 'filter.type': 'hp12', 'filter.cutoff': 900 },
@@ -71,7 +74,7 @@ var RECIPES = [
     id: 'radio',
     title: 'ラジオの音',
     goal: '古いラジオから流れてくるような、細くこもった音',
-    difficulty: 1, order: 4,
+    difficulty: 1,
     audition: { notes: [60, 64, 67, 64], dur: 0.35 },
     init: {},
     target: { 'filter.type': 'bp12', 'filter.cutoff': 1200, 'filter.reso': 0.5 },
@@ -86,7 +89,7 @@ var RECIPES = [
     title: 'トレモロ',
     goal: '音量が周期的に揺れる、ゆらゆらした音',
     // 関わるブロックが5つ・配線も必須で、wobble/vibrato-leadと同等の複雑さのため2（ふつう）に統一
-    difficulty: 2, order: 5,
+    difficulty: 2,
     audition: { notes: [64, 60, 57], dur: 1.0 },
     init: {},
     target: {
@@ -108,7 +111,7 @@ var RECIPES = [
     id: 'wobble',
     title: 'ウォブルベース',
     goal: '「ワウワウ」とうなる、動きのあるベース',
-    difficulty: 2, order: 6,
+    difficulty: 2,
     audition: { notes: [36, 36, 39, 43], dur: 0.55 },
     init: {},
     target: {
@@ -130,7 +133,7 @@ var RECIPES = [
     id: 'random-wah',
     title: 'きまぐれワウ',
     goal: '明るさがランダムにパッパッと切り替わる、機械じかけの音',
-    difficulty: 2, order: 7,
+    difficulty: 2,
     audition: { notes: [48, 48, 51], dur: 1.2 },
     init: {},
     target: {
@@ -151,7 +154,7 @@ var RECIPES = [
     id: 'vibrato-lead',
     title: 'ビブラート・リード',
     goal: '歌うように音程が揺れるリード',
-    difficulty: 2, order: 8,
+    difficulty: 2,
     audition: { notes: [67, 69, 71], dur: 0.7 },
     init: {},
     target: {
@@ -174,7 +177,7 @@ var RECIPES = [
     id: 'tune-up',
     title: 'チューニング',
     goal: 'ズレてしまった音の高さを、お手本とぴったり合わせる',
-    difficulty: 2, order: 9,
+    difficulty: 2,
     // 既定の許容誤差(0.06)だと半音1個のズレ（正規化1/24≒0.042）が合格してしまうため狭める。
     // 0.04ならファインは±8セント（うなりを聴けば十分合わせられる精度）
     tol: 0.04,
@@ -191,7 +194,7 @@ var RECIPES = [
     id: 'siren',
     title: 'サイレン',
     goal: '音程がくり返しせり上がる、警報のような音',
-    difficulty: 2, order: 10,
+    difficulty: 2,
     audition: { notes: [69], dur: 5 },
     init: {},
     target: {
@@ -211,7 +214,7 @@ var RECIPES = [
     id: 'wt-pad',
     title: 'WTモーション・パッド',
     goal: '音色そのものがゆっくり変わり続けるパッド',
-    difficulty: 3, order: 11,
+    difficulty: 3,
     audition: { notes: [57], dur: 6 },
     init: {},
     target: {
@@ -230,5 +233,81 @@ var RECIPES = [
       filter: 'カットオフを少しだけ下げて、まぶしさを取ってみて',
     },
     insight: 'LFOでWT位置を揺らすと、音色そのものが動き続けます。これがモーションパッドの正体でした。',
+  },
+  {
+    id: 'chip-bass',
+    title: 'ゲーム機のベース',
+    goal: '昔のゲーム機で鳴っていたような、低くて中が空洞のようなベース',
+    difficulty: 1,
+    audition: { notes: [48, 48, 55, 53], dur: 0.3 },
+    init: {},
+    target: { 'oscA.wave': 'square', 'oscA.octave': -1 },
+    approach: '音の高さと、音色の中身を聴いてみましょう。明るくジリジリしているか、中が空洞のようか',
+    blockHints: {
+      oscA: '波形を矩形にして、オクターブを1つ下げてみて',
+    },
+    insight: '矩形は奇数番めの倍音だけを含む、中が空洞のような音です。同じ素材でも、オクターブで高さを変えるとメロディにもベースにもなります。',
+  },
+  {
+    id: 'laser',
+    title: 'レーザービーム',
+    goal: '「ピュン・ピュン」と音程がくり返し落ちていく、SFのビーム音',
+    difficulty: 2,
+    audition: { notes: [72], dur: 3 },
+    init: {},
+    target: {
+      'mod1.src': 'lfo1', 'mod1.dst': 'oscA.pitch', 'mod1.amt': -1,
+      'lfo1.shape': 'saw', 'lfo1.rateHz': 4,
+    },
+    approach: '音程が「上がっていく」のか「落ちていく」のか、どのくらいの速さでくり返すのかを聴いてみましょう',
+    blockHints: {
+      mod: '変調元をLFO1に、変調先をピッチにつないで、深さをマイナス側いっぱい（-100%近く）にしてみて',
+      lfo1: '「徐々に上がって一気に戻る」波形にして、速さを4Hzくらいにしてみて',
+    },
+    insight: 'ノコギリ波のLFOをマイナスの深さでピッチにつなぐと、「徐々に下がって一気に戻る」揺れになります。サイレンを逆さにして速くしたのがレーザーでした。',
+  },
+  {
+    id: 'soft-keys',
+    title: 'ゆらめく鍵盤',
+    goal: 'ポーンと鳴って余韻を残しながら、音量がゆらゆら揺れる鍵盤楽器のような音',
+    difficulty: 3,
+    audition: { notes: [60, 67, 64], dur: 1.4 },
+    init: {},
+    target: {
+      'filter.cutoff': 1500,
+      'ampEnv.decay': 1.2, 'ampEnv.sustain': 0.2, 'ampEnv.release': 0.6,
+      'mod1.src': 'lfo1', 'mod1.dst': 'oscA.level', 'mod1.amt': 0.35,
+      'lfo1.rateHz': 4,
+    },
+    approach: '鳴り始めから消えるまでの音量の大きな流れと、そこに重なる細かな揺れを、別々に聴き分けてみましょう',
+    blockHints: {
+      filter: 'カットオフを1.5kHzくらいまで下げて、角の取れたやわらかい音にしてみて',
+      ampEnv: 'サステインを20%くらいまで下げて、ディケイを1秒ちょっとに。リリースも少し長めにしてみて',
+      mod: '変調元をLFO1に、変調先をOSC音量につないでみて。深さは控えめに',
+      lfo1: '速さを4Hzくらいにしてみて',
+    },
+    insight: '音量の大きな流れはENV1、細かな揺れはLFO1。役割を分けて重ねるのが、音の組み立て方です。',
+  },
+  {
+    id: 'talking-bass',
+    title: 'しゃべるベース',
+    goal: '「ウォウォウォ」と口を動かしてしゃべっているような、音色そのものが動くベース',
+    difficulty: 3,
+    audition: { notes: [48, 48, 51, 46], dur: 0.8 },
+    init: {},
+    target: {
+      'oscA.wave': 'wt.basic', 'oscA.wtPos': 0.5, 'oscA.octave': -1,
+      'filter.cutoff': 2500,
+      'mod1.src': 'lfo1', 'mod1.dst': 'oscA.wtPos', 'mod1.amt': 1,
+      'lfo1.rateHz': 3.5,
+    },
+    approach: '揺れているのは明るさ（削り方）か、音の形そのものか。OSC出口とFILTER出口の表示も見比べてみましょう',
+    blockHints: {
+      oscA: '波形をWTベーシックにして、WT位置を真ん中（50%）に。オクターブも1つ下げてみて',
+      filter: 'カットオフを2〜3kHzくらいまで下げてみて。フィルターは揺らしません',
+      mod: '変調元をLFO1に、変調先をWT位置につないで、深さを目いっぱい（100%近く）にしてみて',
+      lfo1: '速さを3〜4Hzくらいにしてみて',
+    },
+    insight: '同じ「ワウワウ」でも、カットオフを揺らすと削り方が、WT位置を揺らすと素材の形そのものが動きます。出口の表示で、揺れの出どころを見抜けるようになりました。',
   },
 ];
