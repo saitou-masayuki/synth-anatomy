@@ -945,6 +945,7 @@ const lesson = {
   done: false,       // 挑戦中のクエストをクリアしたか
   rankUp: null,      // クリアでランクが上がったときの { from, to }
   selected: null,    // 道のりで選んでいるクエストID（null なら「次の一歩」）
+  hintOpen: false,   // この挑戦でヒントを開いたか（開いたら、その場で説明の欄を見せる）
 };
 
 // 答え合わせで「どのあたりがズレているか」を伝える呼び名。画面のブロックの見出しに合わせる。
@@ -1935,12 +1936,15 @@ function renderCoach() {
   more.type = 'button';
   more.disabled = !details.firstChild;
   more.setAttribute('aria-controls', details.id);
+  // 説明を出すのは、「説明」を開いているとき（保存する好み）と、この挑戦でヒントを開いたとき。
+  // ヒントを開いただけで保存する好みまで「開く」に変えると、次のクエストから長い文が常に出てしまう
   const showDetails = () => {
-    details.hidden = more.disabled || !settings.coachDetails;
+    details.hidden = more.disabled || !(settings.coachDetails || lesson.hintOpen);
     more.setAttribute('aria-expanded', String(!details.hidden));
   };
   more.addEventListener('click', () => {
-    settings.coachDetails = !settings.coachDetails;
+    settings.coachDetails = details.hidden;
+    lesson.hintOpen = false;
     showDetails();
     saveSettings();
     Viz.updateGeometry();
@@ -2174,8 +2178,7 @@ function revealNextHint() {
   if (!lesson.recipe || lesson.done || lesson.hints.length >= HINT_LABELS.length || SynthEngine.auditioning) return;
   const levelIdx = lesson.hints.length;
   lesson.hints.push({ label: HINT_LABELS[levelIdx], text: hintTextAt(lesson.recipe, levelIdx) });
-  settings.coachDetails = true;
-  saveSettings();
+  lesson.hintOpen = true; // 開いたヒントは、その場で見せる（「説明」の開閉の好みは変えない）
   const openedHint = lesson.hints[lesson.hints.length - 1];
   renderLesson();
   announceStatus(`${openedHint.label}。${openedHint.text}`);
@@ -2225,6 +2228,7 @@ function startQuest(q) {
   lesson.needPlay = false;
   lesson.stray = [];
   lesson.hints = [];
+  lesson.hintOpen = false;
   lesson.mismatch = null;
   lesson.lastDistance = null;
   lesson.trend = null;

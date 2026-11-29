@@ -504,7 +504,10 @@ body.train-home #modeTabs, body.train-home #presetSelect, body.train-home #prese
   transform: rotate(45deg); margin-right: 2px;
 }
 .step-chip.play-next { background: var(--accent); color: var(--accent-ink); }
-.quest-target { fill: none; stroke: var(--accent-text); stroke-width: 2; pointer-events: none; }
+/* ノブの上の目印: 細い弧が合格の範囲、太い線が止める位置。値の弧（基調色）と紛れないよう、文字色で描く */
+.quest-target { fill: none; stroke: var(--text); stroke-width: 2; pointer-events: none; }
+.quest-target path { opacity: .55; }
+.quest-target line { stroke-width: 3.5; stroke-linecap: round; }
 body.audition-target .quest-target { display: none; }
 .target-met .quest-target { stroke: var(--ok); }
 .coach-details { grid-column: 1 / -1; border-top: 1px solid var(--border); font-size: 13px; line-height: 1.6; }
