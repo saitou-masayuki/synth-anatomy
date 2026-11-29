@@ -537,6 +537,8 @@ function assignTo(knobParamId) {
 }
 
 function unassign() {
+  // 押した「×」は、外すと一緒に消える。キーボードで押していたら、フォーカスを「LFO1をノブにつなぐ」へ移す
+  const hadFocus = $('assignedList').contains(document.activeElement);
   const prev = SynthEngine.getPatch()['mod1.dst'];
   const changes = modUnassignChanges();
   SynthEngine.applyParam('mod1.src', changes['mod1.src']);
@@ -548,6 +550,7 @@ function unassign() {
   if (d) $('roDetail').innerHTML = readoutDetailHtml(d);
   flashReadout();
   announceReadout();
+  if (hadFocus) $('assignBtn').focus({ preventScroll: true });
 }
 
 function renderAssigned() {
@@ -1373,6 +1376,11 @@ function runStepDemo() {
           Viz.releaseGhosts();
           demo.ghostHeld = false;
         }
+        // 深さを動かし終えたら、つなぎ先の表示（深さ0%なら「揺れていません」）と、揺れを運ぶ線も合わせる
+        if (id.startsWith('mod1.')) {
+          renderAssigned();
+          Viz.updateGeometry();
+        }
         demoUnmark(wrap);
         next();
       }
@@ -1415,8 +1423,10 @@ function runStepDemo() {
   const envelope = demoUsesEnvelope(ids);
   const wiring = ids.includes('mod1.dst');
   // 鍵盤を離したあとの余韻が消えるまでの待ち時間。余韻が鳴っている間に元のパッチへ戻すと、
-  // 余韻の音色が「変える前の音」に変わってしまう（リリースの長い音ほど目立つ）
-  const tail = (patch) => Math.min(2500, patch['ampEnv.release'] * 1000) + 400;
+  // 余韻の音色が「変える前の音」に変わってしまう（リリースの長い音ほど目立つ）。
+  // 音量は「リリース」の時間で約5%まで下がる（synth-engine.js の noteOff）。短く打ち切ると、リリースを
+  // 最大（6秒）にしている人では余韻が2割以上残ったまま戻ってしまうので、リリースの長さだけ待つ
+  const tail = (patch) => patch['ampEnv.release'] * 1000 + 400;
   const actions = [];
   for (const id of ids) {
     if (wiring && id.startsWith('mod1.')) continue; // 配線は下でまとめて実演する
@@ -1955,8 +1965,12 @@ function renderCoach() {
       addAct('coachNext', '道のりへ', '道のりの画面へ戻る', exitQuest, 'btn-go');
     }
   } else if (q.kind === 'challenge') {
-    // お手本の再生中に押されたら、先に再生を止めて自分の音へ戻してから確かめる
-    addAct('coachCheck', '答え合わせ', 'いまの音が、お手本と同じか確かめる', () => { stopAudition(); doCheck(); }, 'btn-go');
+    // お手本の再生中に押されたら、先に再生を止めて自分の音へ戻してから確かめる。
+    // 自分の音の「くり返す」は止めない（手順の欄の「答え合わせ」と同じ動きにする）
+    addAct('coachCheck', '答え合わせ', 'いまの音が、お手本と同じか確かめる', () => {
+      if (SynthEngine.auditioning) stopAudition();
+      doCheck();
+    }, 'btn-go');
   }
   side.appendChild(acts);
   if (lesson.session) {
@@ -1991,6 +2005,12 @@ function renderCoach() {
     main.appendChild(more);
   }
   restoreFocus(box, focusKey);
+  // フォーカスしていたボタンが、描き直しで無くなった（見本・続きを読む・答え合わせ は、状態によって出ない）。
+  // 帯の中の、いつもあるボタンへ移す。クリアしたときは「つぎへ」へ
+  if (focusKey && (!document.activeElement || document.activeElement === document.body)) {
+    const fallback = $('coachNext') || $('coachNow');
+    if (fallback) fallback.focus({ preventScroll: true });
+  }
 }
 
 // 帯の更新を短い点滅で知らせる（アニメーションを毎回リスタートさせる）
@@ -2146,24 +2166,24 @@ function resetStrayParams() {
 // つまみを動かしている最中に表示を切り替えると、指の下で画面が動いて操作しづらい。
 // 手が止まってから（少し待ってから）判定する
 let questEvalTimer = null;
-let questEvalAt = null;         // 予約している判定の時刻（performance.now() の値）
+let questEvalPending = null;    // 予約している判定 { at: 時刻（performance.now() の値）, byPlay: 音を鳴らしたことによる予約か }
 let questEvalAfterDrag = false; // ノブを離すのを待っている判定があるか
 
 function cancelQuestEval() {
   clearTimeout(questEvalTimer);
   questEvalTimer = null;
-  questEvalAt = null;
+  questEvalPending = null;
   questEvalAfterDrag = false;
 }
 
-// keepEarlier = 先に入っている予約を後ろへずらさない（音を鳴らしたときに使う。
-// ずらすと、1周が短い「くり返す」の再生中は判定が一度も走らない。決まりは quest-engine.js の questEvalDeadline）
-function scheduleQuestEval(delayMs, keepEarlier) {
+// byPlay = 音を鳴らしたことによる予約。先に「鳴らした」ことで入っている予約は、後ろへずらさない
+// （ずらすと、1周が短い「くり返す」の再生中は判定が一度も走らない。決まりは quest-engine.js の questEvalDeadline）
+function scheduleQuestEval(delayMs, byPlay) {
   const now = performance.now();
-  const at = questEvalDeadline(questEvalTimer === null ? null : questEvalAt, now, delayMs, !!keepEarlier);
+  const next = questEvalDeadline(questEvalTimer === null ? null : questEvalPending, now, delayMs, !!byPlay);
   clearTimeout(questEvalTimer);
-  questEvalAt = at;
-  questEvalTimer = setTimeout(evaluateQuest, Math.max(0, at - now));
+  questEvalPending = next;
+  questEvalTimer = setTimeout(evaluateQuest, Math.max(0, next.at - now));
 }
 
 // ノブのドラッグが終わった。つかんでいる間に見送った判定があれば、ここで確かめる
@@ -2175,7 +2195,7 @@ function lessonOnDragEnd() {
 
 function evaluateQuest() {
   questEvalTimer = null;
-  questEvalAt = null;
+  questEvalPending = null;
   const q = lesson.quest;
   if (lesson.view !== 'make' || !q || !lesson.session || lesson.session.finished) return;
   // お手本や見本の再生中は、エンジンのパッチが一時的に差し替わっている。自分の音ではないので判定しない。
@@ -2184,18 +2204,20 @@ function evaluateQuest() {
     scheduleQuestEval(500);
     return;
   }
-  // ノブをつかんでいる間は、手を止めていても表示を切り替えない（つかんだまま手順が進むと、
-  // 指の下で帯や手順が描き直される）。離したとき（lessonOnDragEnd）に確かめる
-  if (activeKnobDrags.size > 0) {
-    questEvalAfterDrag = true;
-    return;
-  }
   const patch = SynthEngine.getPatch();
   // 音が鳴っている最中（鍵盤を押さえたまま・くり返しの再生中）なら「鳴らして確かめた」に数える。
   // 鍵盤を押さえたまま次のステップへ進んだときに、押し直しを求めないため
   // ただしアタック・ディケイ・リリースは、押さえたままの音では違いが聴こえないので、弾き直しを待つ
   if (SynthEngine.playing && !questStepNeedsFreshNote(q.steps[lesson.session.stepIdx])) {
     lesson.session = questSessionPlayed(q, lesson.session, patch);
+  }
+  // ノブをつかんでいる間は、手を止めていても表示を切り替えない（つかんだまま手順が進むと、
+  // 指の下で帯や手順が描き直される）。離したとき（lessonOnDragEnd）に確かめる。
+  // 上の「鳴らして確かめた」の記録は、つかんでいる間にも付ける（鍵盤を押さえながらノブを合わせ、
+  // 鍵盤を先に離した人に、もう一度鳴らすよう求めないため）
+  if (activeKnobDrags.size > 0) {
+    questEvalAfterDrag = true;
+    return;
   }
   const r = questSessionAdvance(q, lesson.session, patch);
   lesson.session = r.session;
@@ -2248,9 +2270,12 @@ function evaluateQuest() {
   }
 }
 
-// クリアしたら、つぎの行き先のボタン（帯の「つぎへ」）へフォーカスを移す。
-// キーボードで操作している人が、手順の欄までたどり直さずに、そのまま Enter で進める
+// クリアしたとき、フォーカスが行き場を失っていたら（押していたボタンが描き直しで無くなったら）、
+// つぎの行き先のボタン（帯の「つぎへ」）へ移す。フォーカスが残っているときは動かさない
+// （「♪ いまの音」を Enter で続けて押している人のフォーカスを奪うと、次の Enter でクリアの画面を飛ばしてしまう）
 function focusCoachNext() {
+  const active = document.activeElement;
+  if (active && active !== document.body && document.contains(active)) return;
   const b = $('coachNext');
   if (b) b.focus({ preventScroll: true });
 }
@@ -2595,6 +2620,16 @@ document.addEventListener('pointerdown', (e) => {
   if (!document.body.classList.contains('assign-mode')) return;
   if (e.target.closest('.knob') || e.target.closest('#assignBtn')) return;
   exitAssignMode();
+});
+
+// 画面の幅が変わると（ウィンドウを縮める・端末を回す）、帯の説明が3行で切れるかどうかも変わる。
+// 「続きを読む」を出すかどうかを測り直す
+let coachResizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(coachResizeTimer);
+  coachResizeTimer = setTimeout(() => {
+    if (lesson.view === 'make' && lesson.quest) renderCoach();
+  }, 200);
 });
 
 $('modeSimple').addEventListener('click', () => applyMode('simple'));

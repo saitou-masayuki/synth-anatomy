@@ -225,12 +225,15 @@ function questSessionAdvance(quest, session, patch) {
 // ---- 判定の予約 ----
 // ステップの完了は、少し待ってから確かめる。待ち方は2とおりある。
 //   つまみを動かしたとき: 手が止まるまで待つ。動かすたびに、予約を後ろへずらす
-//   音を鳴らしたとき: 音を聴く間を置く。ただし、先に入っている予約は後ろへずらさない（keepEarlier）。
-//     ずらすと、1周が待ち時間より短い「くり返す」の再生中は、毎周ずれ続けて判定が一度も走らない
-// pendingAt = すでに入っている予約の時刻（無ければ null）。戻り値 = 新しい予約の時刻（どちらも ms）
-function questEvalDeadline(pendingAt, now, delayMs, keepEarlier) {
+//   音を鳴らしたとき（byPlay）: 音を聴く間を置く。ただし、先に「鳴らした」ことで入っている予約は後ろへずらさない。
+//     ずらすと、1周が待ち時間より短い「くり返す」の再生中は、毎周ずれ続けて判定が一度も走らない。
+//     つまみを動かしたことによる予約は流用しない（つまみを合わせた直後に鳴らすと、音を聴く前に手順が進んでしまう）
+// 予約は { at: 時刻(ms), byPlay: 音を鳴らしたことによる予約か }。pending = すでに入っている予約（無ければ null）。
+// 戻り値 = 新しい予約
+function questEvalDeadline(pending, now, delayMs, byPlay) {
   const at = now + delayMs;
-  return keepEarlier && pendingAt !== null && pendingAt !== undefined && pendingAt <= at ? pendingAt : at;
+  if (byPlay && pending && pending.byPlay && pending.at <= at) return { at: pending.at, byPlay: true };
+  return { at, byPlay: !!byPlay };
 }
 
 // ---- 道のり（数・地図・つぎの一歩を、同じ材料から作る） ----

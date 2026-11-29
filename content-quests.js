@@ -275,8 +275,9 @@ var QUESTS = [
       },
       {
         say: 'サインのまま、「カットオフ」を1kHzくらいまで下げて、弾こう',
-        focus: ['filter.cutoff'],
-        done: [{ id: 'filter.cutoff', op: 'near', value: 1000 }, { ev: 'play' }],
+        // 波形がサインのままであることも条件にする（ノコギリに戻すと音は変わるのに、「変わりません」と出てしまう）
+        focus: ['oscA.wave', 'filter.cutoff'],
+        done: [{ id: 'oscA.wave', op: 'is', value: 'sine' }, { id: 'filter.cutoff', op: 'near', value: 1000 }, { ev: 'play' }],
         learned: '今度は音色がほとんど変わりません。サインには削る倍音が無いからです（音の高さより下まで下げると、音そのものが小さくなります）。フィルターは、倍音の多い素材でこそ効きます。',
         watch: 'filter',
         noEffect: true,
@@ -506,8 +507,9 @@ var QUESTS = [
       },
       {
         say: 'サステイン100%のまま、「ディケイ」を1.00s以上に上げて、弾こう',
-        focus: ['ampEnv.decay'],
-        done: [{ id: 'ampEnv.decay', op: 'gte', value: 1 }, { ev: 'play' }],
+        // サステインが100%のままであることも条件にする（下げると音は変わるのに、「変わりません」と出てしまう）
+        focus: ['ampEnv.sustain', 'ampEnv.decay'],
+        done: [{ id: 'ampEnv.sustain', op: 'gte', value: 0.99 }, { id: 'ampEnv.decay', op: 'gte', value: 1 }, { ev: 'play' }],
         learned: 'ディケイを回しても、音は変わりません。サステイン100%だと、下がる先が最大の音量と同じだからです。ディケイは、サステインが低いほどよく聴こえます。',
         watch: 'ampEnv',
         noEffect: true,

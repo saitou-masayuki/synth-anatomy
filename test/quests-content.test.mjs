@@ -365,6 +365,26 @@ test('わざと「効かない」ことを確かめるステップ（noEffect）
   }
 });
 
+test('わざと「効かない」ことを確かめるステップは、前提（サステイン100%・サイン波）も完了条件に持つ', () => {
+  // 前提を崩す（サステインを下げる・波形をノコギリに戻す）と音は変わる。それでも完了になると、
+  // 実際には変わった音に「変わりません」という説明が付いてしまう
+  for (const q of STEP_QUESTS()) {
+    q.steps.forEach((step, i) => {
+      if (!step.noEffect) return;
+      const conds = paramConds(step);
+      const ids = conds.map((c) => c.id);
+      if (ids.includes('ampEnv.decay')) {
+        assert.ok(conds.some((c) => c.id === 'ampEnv.sustain' && c.op === 'gte' && c.value >= 0.99),
+          `${where(q, i)}: 「サステイン100%」を完了条件に持っていない`);
+      }
+      if (ids.some((id) => id.startsWith('filter.'))) {
+        assert.ok(conds.some((c) => c.id === 'oscA.wave' && c.op === 'is' && c.value === 'sine'),
+          `${where(q, i)}: 「波形がサイン」を完了条件に持っていない`);
+      }
+    });
+  }
+});
+
 test('聴こえる状態の点検は、音に効かない組み合わせを実際に検出できる', () => {
   // 点検そのものが空振りしていないことを、わざと作った悪い例で確かめる
   const base = Object.assign(plain(ctx.defaultPatch()), {});
@@ -415,4 +435,40 @@ test('純粋データの点検は、関数や undefined を実際に検出でき
   assert.throws(() => assertPlainData({ a: undefined }, 'x'));
   assert.throws(() => assertPlainData({ a: NaN }, 'x'));
   assert.throws(() => assertPlainData({ a: new Date(0) }, 'x'));
+});
+
+// ---- 言葉の決まり（設計書「言葉の決まり」） ----
+// 画面のボタンは「LFO1をノブにつなぐ」。本文が別の言葉（割当・配線・変調）で同じ操作を指すと、
+// 画面のどれのことか分からなくなる。画面に出る文字列をまとめて点検する
+
+function collectStrings(value, out) {
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) value.forEach((v) => collectStrings(v, out));
+  else if (value && typeof value === 'object') Object.values(value).forEach((v) => collectStrings(v, out));
+  return out;
+}
+
+test('画面に出る文は、配線を「つなぐ」で書く（割当・配線・変調とは書かない）', () => {
+  const banned = /割当|割り当て|配線|変調/;
+  const sources = {
+    'content-quests.js': collectStrings([QUEST_CHAPTERS, QUESTS], []),
+    'content-recipes.js': collectStrings(RECIPES, []),
+    'content-params.js': collectStrings([ctx.PARAMS, ctx.MOD_DESTS], []),
+  };
+  for (const [file, strings] of Object.entries(sources)) {
+    for (const text of strings) {
+      assert.doesNotMatch(text, banned, `${file}: 「${text.slice(0, 40)}…」`);
+    }
+  }
+  // index.html は、コメントとスクリプトを除いた、画面に出る文字だけを見る
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<script[\s\S]*?<\/script>/g, '');
+  const hit = html.match(banned);
+  assert.equal(hit, null, `index.html: 「${hit && html.slice(Math.max(0, hit.index - 20), hit.index + 20)}」`);
+});
+
+test('言葉の点検は、決まりに反する文を実際に検出できる', () => {
+  assert.match('LFOを割り当てたノブ', /割当|割り当て|配線|変調/);
+  assert.deepEqual(collectStrings({ a: ['x', { b: 'y' }], c: 3 }, []), ['x', 'y']);
 });

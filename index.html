@@ -92,7 +92,7 @@
         <div class="pipe"><div class="flow"></div></div>
         <section class="block" id="block-amp">
           <h3 class="block-title">AMP <span class="tip">音量の時間変化</span></h3>
-          <div class="controls"><div class="param" style="width:auto"><div class="p-label">ENV1が音量を制御（固定配線）</div></div></div>
+          <div class="controls"><div class="param" style="width:auto"><div class="p-label">ENV1が音量を動かす（いつもつながっている）</div></div></div>
           <div class="scopes">
             <div class="scope"><div class="scope-label">AMP出口: 波形</div><canvas id="scope-amp-wave"></canvas></div>
           </div>
@@ -110,7 +110,7 @@
       <div class="rack" id="modRack">
         <section class="block" id="block-ampEnv">
           <div>
-            <h3 class="block-title">ENV1 → AMP <span class="tip">固定配線</span></h3>
+            <h3 class="block-title">ENV1 → AMP <span class="tip">いつもAMPにつながっている</span></h3>
             <div class="controls" id="controls-ampEnv"></div>
           </div>
           <div class="env-canvas-wrap">
@@ -127,7 +127,7 @@
             <button class="assign-btn" id="assignBtn" type="button">LFO1をノブにつなぐ</button>
             <div class="assigned" id="assignedList"></div>
             <div style="font-size:10.5px; color: var(--text-faint); line-height:1.5;">
-              つないだノブは外周のリングが揺れの範囲を示し、点が実際の位置を動きます（Serum/Vitalのモッドリングと同じ表示）
+              揺れているノブでは、外周のリングが揺れの範囲を示し、点が実際の位置を動きます（深さが0%のときは出ません。Serum/Vitalのモッドリングと同じ表示）
             </div>
           </div>
         </section>

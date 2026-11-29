@@ -436,26 +436,38 @@ function states(view) {
 }
 
 // ---- 判定の予約（手が止まってから確かめる・鳴らしてから少し待つ） ----
+// 予約は { at: 時刻(ms), byPlay: 音を鳴らしたことによる予約か }
 
 test('判定の予約: 予約が無ければ、いまから待ち時間のあとに予約する', () => {
-  assert.equal(questEvalDeadline(null, 1000, 350, false), 1350);
-  assert.equal(questEvalDeadline(null, 1000, 900, true), 1900);
+  assert.deepEqual(plain(questEvalDeadline(null, 1000, 350, false)), { at: 1350, byPlay: false });
+  assert.deepEqual(plain(questEvalDeadline(null, 1000, 900, true)), { at: 1900, byPlay: true });
 });
 
 test('判定の予約: つまみを動かしている間は、手が止まるまで後ろへずらす', () => {
-  assert.equal(questEvalDeadline(1350, 1200, 350, false), 1550);
+  assert.deepEqual(plain(questEvalDeadline({ at: 1350, byPlay: false }, 1200, 350, false)), { at: 1550, byPlay: false });
 });
 
-test('判定の予約: 音を鳴らしたときは、先に入っている予約を後ろへずらさない（1周が短いくり返しでも判定が走る）', () => {
-  // 1周550msのくり返し。0msで鳴って900msに予約 → 550ms・1100msでまた鳴っても、最初の予約が生きている
-  let at = questEvalDeadline(null, 0, 900, true);
-  assert.equal(at, 900);
-  at = questEvalDeadline(at, 550, 900, true);
-  assert.equal(at, 900, 'くり返しの次の周で、予約が後ろへずれた');
+test('判定の予約: 音を鳴らしたときは、先に鳴らした音の予約を後ろへずらさない（1周が短いくり返しでも判定が走る）', () => {
+  // 1周550msのくり返し。0msで鳴って900msに予約 → 550msでまた鳴っても、最初の予約が生きている
+  let pending = plain(questEvalDeadline(null, 0, 900, true));
+  assert.equal(pending.at, 900);
+  pending = plain(questEvalDeadline(pending, 550, 900, true));
+  assert.equal(pending.at, 900, 'くり返しの次の周で、予約が後ろへずれた');
+});
+
+test('判定の予約: つまみを合わせた直後に鳴らしても、つまみの予約は流用しない（鳴らしてから待ち時間が経つまで進めない）', () => {
+  // 1000msにつまみを止めた（1350msに予約）→ 1300msに鍵盤を押した。1350msに判定すると、押して50msで手順が進み、
+  // 変えた音を聴く前に説明が出てしまう
+  const pending = plain(questEvalDeadline({ at: 1350, byPlay: false }, 1300, 900, true));
+  assert.deepEqual(pending, { at: 2200, byPlay: true });
 });
 
 test('判定の予約: 音を鳴らしたとき、先の予約のほうが遅ければ、鳴らしてからの待ち時間に合わせる', () => {
-  assert.equal(questEvalDeadline(5000, 1000, 900, true), 1900);
+  assert.deepEqual(plain(questEvalDeadline({ at: 5000, byPlay: true }, 1000, 900, true)), { at: 1900, byPlay: true });
+});
+
+test('判定の予約: 鳴らしたあとにつまみを動かしたら、手が止まるのを待つ予約に切り替える', () => {
+  assert.deepEqual(plain(questEvalDeadline({ at: 1900, byPlay: true }, 1100, 350, false)), { at: 1450, byPlay: false });
 });
 
 // ---- クエストで使うつまみ（かんたん表示で隠れているノブを、クエストの間ずっと出しておく） ----
