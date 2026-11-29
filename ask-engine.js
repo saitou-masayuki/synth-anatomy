@@ -204,7 +204,11 @@ function askFeed(carry, chunk) {
   return { carry: rest, events: events };
 }
 
-// 1行ぶんを答えの状態に足す。state = { text, done, cut, error }。終わったあと・エラーのあとの行は無視する
+// 答えの流れの中で届く失敗のうち、そのまま画面の種類として使うもの（中継の askSseToNdjson が流す種類）
+var ASK_STREAM_ERRORS = ['busy', 'refusal', 'empty'];
+
+// 1行ぶんを答えの状態に足す。state = { text, done, cut, error }。終わったあと・エラーのあとの行は無視する。
+// ここへ渡すのは、答えの流れの行だけ（流れにならなかった応答の理由は askFailed で入れる）
 function askApply(state, event) {
   const s = state || { text: '', done: false, cut: false, error: null };
   if (!event || s.done || s.error) return s;
@@ -215,17 +219,28 @@ function askApply(state, event) {
   }
   if (event.done === true) return { text: s.text, done: true, cut: event.cut === true, error: null };
   if (typeof event.error === 'string') {
-    // 答えが途中まで届いてから止まったときは、「使えない」ではなく「途中で切れた」と伝える
-    const kind = askErrorKind(event.error);
-    return { text: s.text, done: false, cut: false, error: kind === 'unavailable' && s.text ? 'broken' : kind };
+    // 流れが始まったあとの失敗（時間切れ・接続が切れた・Claude API の一時的な不具合）は、送り直せば直ることが多い。
+    // 答えの文字が届く前でも、「今は使えません」（本人が直すまで続く失敗。入力欄を止める）にはせず、「途中で切れた」にする
+    return askFailed(s, ASK_STREAM_ERRORS.indexOf(event.error) !== -1 ? event.error : 'broken');
   }
   return s;
+}
+
+// 答えの状態を、失敗で終わらせる。kind は画面の種類（ASK_MESSAGES の鍵）。届いていた文字は残す
+function askFailed(state, kind) {
+  const s = state || askApply(null, null);
+  return { text: s.text, done: false, cut: false, error: askErrorKind(kind) };
 }
 
 // 流れが終わったときの仕上げ。終わりの合図もエラーも無いまま終わったら、「途中で切れた」
 function askFinish(state) {
   const s = state || askApply(null, null);
-  return s.done || s.error ? s : { text: s.text, done: false, cut: false, error: 'broken' };
+  return s.done || s.error ? s : askFailed(s, 'broken');
+}
+
+// 続けて送っても直らない失敗か（今日の分が終わった・オフライン・今は使えない）。画面は、入力欄と「送る」を止める
+function askIsLasting(kind) {
+  return kind === 'limit' || kind === 'offline' || kind === 'unavailable';
 }
 
 function askMessage(code) {

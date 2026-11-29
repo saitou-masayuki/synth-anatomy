@@ -2322,12 +2322,13 @@ function lessonOnParamChange() {
 const ASK_ENDPOINT = 'api/ask';
 
 const ask = {
-  panel: null, form: null, input: null, send: null, answer: null,
+  panel: null, form: null, input: null, send: null, answer: null, text: null, note: null,
   open: false,
   questId: null,    // この欄を使っているクエスト。替わったら、中身を消して閉じる
   status: null,     // 使えるか: null（未確認）| 'checking' | 'ready' | 'limit' | 'unavailable' | 'offline'
   checkSeq: 0,      // 「使えるか」の確認の通し番号。いちばん新しい確認の結果だけを使う
-  notice: false,    // 答えの欄に出ているのが、使えない理由の知らせか（使えるようになったら消す）
+  notice: false,    // 知らせに出ているのが、続く理由（使えない・オフライン・今日の分は終わり）か。使えるようになったら消す
+  parked: false,    // 入力欄を止めたときに、フォーカスを「聞く」のボタンへ移した。使えるようになったら入力欄へ戻す
   busy: false,      // 答えを待っている・流れている
   composing: false, // 日本語入力の変換中
   abort: null,      // 今の通信を止めるための AbortController
@@ -2350,12 +2351,18 @@ function buildAskPanel() {
   send.type = 'submit';
   const answer = el('p', 'ask-answer');
   answer.id = 'askAnswer';
+  // 答えの文字と、知らせ（待っている印・うまくいかなかった理由）は、別々の要素に出す。
+  // 途中まで届いた答えを残したまま、知らせだけを消せるようにする（つながり直したときなど）
+  const text = el('span', 'ask-text');
+  const note = el('span', 'ask-note');
+  answer.appendChild(text);
+  answer.appendChild(note);
   form.appendChild(input);
   form.appendChild(send);
   panel.appendChild(form);
   panel.appendChild(answer);
   $('questCoach').appendChild(panel);
-  Object.assign(ask, { panel, form, input, send, answer });
+  Object.assign(ask, { panel, form, input, send, answer, text, note });
 
   // 送信は form の submit で受ける（Enter でも「送る」でも同じ道を通る）。
   // 日本語入力の変換を確定する Enter では送らない。Safari は確定の Enter より先に compositionend を出すので、
@@ -2373,9 +2380,13 @@ function buildAskPanel() {
   window.addEventListener('online', () => {
     if (!ask.open || ask.status !== 'offline') return;
     ask.status = null;
-    if (ask.notice) askShow('', false);
+    if (ask.notice) askSetNote(''); // 「オフラインです」だけを消す。途中まで届いていた答えは残す
     askRender();
     askCheck();
+  });
+  // こちらでフォーカスを「聞く」のボタンへ移したあと、利用者が自分でほかへ動かしたら、もう入力欄へは戻さない
+  document.addEventListener('focusin', () => {
+    if (document.activeElement !== $('coachAskBtn')) ask.parked = false;
   });
 }
 
@@ -2404,12 +2415,18 @@ function askState() {
   };
 }
 
-// 答えの欄に文字を出す。必ず文字として描く（Claude の答えを HTML として解釈させない）。
-// note は、答えではない知らせ（使えない理由・待っている印）。notice は、そのうち「使えない理由」の知らせ
-function askShow(text, note, notice) {
-  ask.answer.textContent = text;
-  ask.answer.classList.toggle('note', !!note);
-  ask.notice = !!notice;
+// 答えの文字を出す。必ず文字として描く（Claude の答えを HTML として解釈させない）
+function askSetText(text) {
+  ask.text.textContent = text;
+}
+
+// 知らせ（待っている印・うまくいかなかった理由）を出す。空なら消す。
+// lasting は、続く理由（使えない・オフライン・今日の分は終わり）のとき true。使えるようになったら、その知らせだけを消す
+function askSetNote(text, lasting) {
+  ask.note.textContent = text;
+  ask.notice = !!text && !!lasting;
+  // 答えの下に知らせを足したときは、知らせが見える所まで送る（欄の高さは決まっていて、長い答えの下は隠れている）
+  if (text && ask.text.textContent) ask.answer.scrollTop = ask.answer.scrollHeight;
 }
 
 // 入力欄の例を、今の手順に合わせる（帯が描き直されたときにも呼ぶ。入力中の文字とフォーカスには触らない）
@@ -2419,32 +2436,35 @@ function askRefreshExample() {
 
 // 欄の部品を、今の状態に合わせる
 function askRender() {
-  const blocked = ask.status === 'unavailable' || ask.status === 'offline' || ask.status === 'limit';
-  // 使えないと分かって入力欄や「送る」を止めるとき、そこにあったフォーカスが行き場を失わないよう「聞く」のボタンへ戻す
+  const blocked = askIsLasting(ask.status);
+  // 使えないと分かって入力欄や「送る」を止めるとき、そこにあったフォーカスが行き場を失わないよう「聞く」のボタンへ移す
   const hadFocus = document.activeElement === ask.input || document.activeElement === ask.send;
   ask.send.textContent = ask.busy ? '止める' : '送る';
   ask.send.type = ask.busy ? 'button' : 'submit';
   ask.send.disabled = blocked && !ask.busy;
   ask.input.disabled = blocked;
   askRefreshExample();
-  if (hadFocus && blocked && !ask.busy && $('coachAskBtn')) $('coachAskBtn').focus({ preventScroll: true });
+  if (hadFocus && blocked && !ask.busy && $('coachAskBtn')) {
+    $('coachAskBtn').focus({ preventScroll: true });
+    ask.parked = true; // 移したことを覚える（上の focus() で届く知らせは「聞く」のボタン宛てなので、この印は消えない）
+  }
 }
 
 function askSetStatus(status) {
   ask.status = status;
   if (status === 'ready') {
     // 使えるようになったら、前に出した「使えません」の知らせを消す（答えは消さない）
-    if (ask.notice) askShow('', false);
+    if (ask.notice) askSetNote('');
   } else if (!ask.busy) {
     const text = askMessage(status);
-    askShow(text, true, true);
-    announceStatus(text);
+    askSetNote(text, true);
+    if (ask.open) announceStatus(text);
   }
+  // 止めていた入力欄が使えるようになったら、こちらで「聞く」のボタンへ移したフォーカスを入力欄へ戻す。
+  // 利用者が自分でボタンへ移動していたとき（ask.parked が偽）は、動かさない
+  const giveBack = status === 'ready' && ask.open && ask.parked && document.activeElement === $('coachAskBtn');
   askRender();
-  // 止めていた入力欄が使えるようになったら、「聞く」のボタンに残っているフォーカスを入力欄へ移す
-  if (status === 'ready' && ask.open && document.activeElement === $('coachAskBtn')) {
-    ask.input.focus({ preventScroll: true });
-  }
+  if (giveBack) ask.input.focus({ preventScroll: true });
 }
 
 // 使えるかどうかを確かめる（費用はかからない）。使えると分かったあとは、開くたびには確かめない。
@@ -2455,7 +2475,8 @@ async function askCheck() {
     askSetStatus('offline');
     return;
   }
-  if (ask.status === 'ready' || ask.status === 'checking') return;
+  // 答えを待っている間は確かめない（その送信の結果で、使えるかどうかが分かる）
+  if (ask.busy || ask.status === 'ready' || ask.status === 'checking') return;
   ask.status = 'checking';
   const seq = ++ask.checkSeq;
   let status;
@@ -2473,6 +2494,7 @@ async function askCheck() {
 
 function toggleAsk() {
   ask.open = !ask.open;
+  ask.parked = false;
   ask.panel.hidden = !ask.open;
   const button = $('coachAskBtn');
   if (button) button.setAttribute('aria-expanded', String(ask.open));
@@ -2496,13 +2518,19 @@ async function askSubmit() {
     askSetStatus('offline');
     return;
   }
+  // ここから先は、この送信の結果で「使えるか」を決める。先に始めていた確認（GET）の結果は、もう使わない
+  // （確認の失敗があとから届いて、答えが出たのに入力欄が止まる、という食い違いを防ぐ）
+  ask.checkSeq += 1;
+  if (ask.status === 'checking') ask.status = null;
   const controller = new AbortController();
   ask.abort = controller;
   ask.busy = true;
-  askShow('…', true);
+  askSetText('');
+  askSetNote('…');
   askRender();
   let state = askApply(null, null);
   let stopped = false;
+  let reached = false; // 中継が答えを流し始めた（設定が済んでいて、回数も残っている）
   try {
     const res = await fetch(ASK_ENDPOINT, {
       method: 'POST', cache: 'no-store', signal: controller.signal,
@@ -2511,8 +2539,10 @@ async function askSubmit() {
     });
     const type = res.headers.get('Content-Type');
     if (!askIsStream(res.status, type) || !res.body) {
-      state = askApply(state, { error: askPostFailure(res.status, type, await res.text()) });
+      // 流れにならなかった応答（中継の短い応答）。その理由を、そのまま使う
+      state = askFailed(state, askPostFailure(res.status, type, await res.text()));
     } else {
+      reached = true;
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let carry = '';
@@ -2522,17 +2552,18 @@ async function askSubmit() {
         const fed = askFeed(carry, decoder.decode(value, { stream: true }));
         carry = fed.carry;
         for (const event of fed.events) state = askApply(state, event);
-        if (state.text && ask.abort === controller) askShow(state.text, false);
+        if (state.text && ask.abort === controller) {
+          askSetText(state.text);
+          askSetNote('');
+        }
       }
       reader.cancel().catch(() => {});
       state = askFinish(state);
     }
   } catch (err) {
     stopped = controller.signal.aborted; // 「止める」を押した・クエストを替えた
-    if (!stopped) {
-      const kind = navigator.onLine === false ? 'offline' : (state.text ? 'broken' : 'unavailable');
-      state = { text: state.text, done: false, cut: false, error: kind };
-    }
+    // つながっているのに届かない・途中で切れたときは、送り直せば直ることが多いので、「途中で切れた」にする（入力欄は止めない）
+    if (!stopped) state = askFailed(state, navigator.onLine === false ? 'offline' : 'broken');
   }
   if (ask.abort !== controller) return; // クエストが替わって欄が片付けられた。この答えは、もう出さない
   ask.abort = null;
@@ -2540,24 +2571,22 @@ async function askSubmit() {
 
   // 続けて送っても直らない理由（今日の分が終わった・オフライン・今は使えない）のときは、入力欄と「送る」を止める。
   // 「今は使えない」は、鍵の誤りや月の上限など、本人が直すまで続くもの。送り直すたびに今日の回数だけが減るので止める
-  // （「聞く」を閉じて開き直すと、もう一度確かめる）。混雑などの一時的な理由では止めない
-  const lasting = !stopped && (state.error === 'limit' || state.error === 'offline' || state.error === 'unavailable');
-  let text = state.text;
-  let note = false;
-  if (!stopped && state.error) {
-    // 断られたとき・答えの文字が無いときは、理由だけを出す。途中まで届いていたら、その下に理由を足す
-    const reason = askMessage(state.error);
-    note = state.error === 'refusal' || !state.text;
-    text = note ? reason : state.text + '\n' + reason;
-  } else if (!stopped && state.cut) {
-    text += '…';
-  }
-  askShow(text, note, lasting && note);
+  // （「聞く」を閉じて開き直すと、もう一度確かめる）。混雑・時間切れ・途中で切れたなどの一時的な理由では止めない
+  const failed = !stopped && !!state.error;
+  const lasting = failed && askIsLasting(state.error);
   if (lasting) ask.status = state.error;
+  else if (reached) ask.status = 'ready'; // 答えが流れ始めたのなら、使える
+
+  // 断られたときは、途中まで届いた文字を消して理由だけを出す。それ以外は、届いた分を残して、その下に理由を足す
+  const text = failed && state.error === 'refusal' ? '' : state.text + (!failed && !stopped && state.cut ? '…' : '');
+  const reason = failed ? askMessage(state.error) : '';
+  askSetText(text);
+  askSetNote(reason, lasting);
   // 送った質問は、答えが届いたら消す。待っている間に次の質問を書き始めていたら、それは残す
   if (!stopped && !state.error && ask.input.value === typed) ask.input.value = '';
   askRender();
-  if (text) announceStatus(text);
+  const spoken = [text, reason].filter(Boolean).join('\n');
+  if (spoken) announceStatus(spoken);
 }
 
 // クエストが替わった・道のりへ戻った・「使う」へ移ったときは、通信を止めて欄を片付ける（syncTrainLayout が呼ぶ）
@@ -2572,9 +2601,11 @@ function askSync() {
   }
   ask.busy = false;
   ask.open = false;
+  ask.parked = false;
   ask.panel.hidden = true;
   ask.input.value = '';
-  askShow('', false);
+  askSetText('');
+  askSetNote('');
   ask.checkSeq += 1; // 始めていた「使えるか」の確認の結果は、もう使わない
   if (ask.status !== 'ready') ask.status = null;
   askRender();

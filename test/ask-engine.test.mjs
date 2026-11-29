@@ -18,7 +18,7 @@ for (const file of [
 const {
   ASK_Q_MAX, ASK_CTX_BYTES, ASK_MESSAGES,
   askByteLen, askCleanQuestion, askClip, askPatchLines, askContextText, askPlaceholder,
-  askStatusOf, askIsStream, askPostFailure, askFeed, askApply, askFinish, askMessage,
+  askStatusOf, askIsStream, askPostFailure, askFeed, askApply, askFailed, askFinish, askIsLasting, askMessage,
   defaultPatch, QUESTS, RECIPES,
 } = ctx;
 
@@ -372,11 +372,43 @@ test('途中で切れた答え・断られた答え・エラーを見分ける',
   assert.equal(runStream(['{"t":"それは"}\n{"error":"refusal"}\n']).error, 'refusal');
   assert.equal(runStream(['{"error":"busy"}\n']).error, 'busy');
   assert.equal(runStream(['{"error":"empty"}\n']).error, 'empty');
-  assert.equal(runStream(['{"error":"upstream"}\n']).error, 'unavailable');
-  assert.equal(runStream(['{"error":"what"}\n']).error, 'unavailable');
-  // 答えが途中まで届いてから止まったときは、「使えない」ではなく「途中で切れた」
+  // 流れが始まったあとの失敗（時間切れ・接続が切れた）は、文字が届く前でも「途中で切れた」。
+  // 「今は使えません」（入力欄を止める種類）にはしない。送り直せば直ることが多い
+  assert.equal(runStream(['{"error":"upstream"}\n']).error, 'broken');
+  assert.equal(runStream(['{"error":"what"}\n']).error, 'broken');
   assert.deepEqual(runStream(['{"t":"途中まで"}\n{"error":"upstream"}\n']), { text: '途中まで', done: false, cut: false, error: 'broken' });
   assert.equal(runStream(['{"t":"途中まで"}\n{"error":"busy"}\n']).error, 'busy', '混雑は、途中でも混雑と伝える');
+  // 流れの中からは、入力欄を止める種類（今日の分は終わり・オフライン・今は使えない）を作れない
+  for (const kind of ['limit', 'limit_day', 'offline', 'unavailable', 'unconfigured', 'too_long']) {
+    const error = runStream([`{"error":"${kind}"}\n`]).error;
+    assert.equal(error, 'broken', kind);
+    assert.equal(askIsLasting(error), false, kind);
+  }
+});
+
+test('入力欄を止めるのは、続けて送っても直らない理由のときだけ', () => {
+  for (const kind of ['limit', 'offline', 'unavailable']) assert.equal(askIsLasting(kind), true, kind);
+  for (const kind of ['busy', 'broken', 'empty', 'refusal', 'too_long', null, undefined]) assert.equal(askIsLasting(kind), false, String(kind));
+});
+
+test('流れにならなかった応答の理由は、そのまま答えの状態に入る（鍵の誤りなどは「今は使えません」のまま）', () => {
+  const json = (error) => JSON.stringify({ ask: 1, ok: false, error });
+  const failed = (status, error) => plain(askFailed(null, askPostFailure(status, 'application/json', json(error))));
+  // 本人が直すまで続く失敗: 入力欄を止める
+  for (const [status, error] of [[502, 'upstream'], [503, 'unconfigured'], [503, 'unavailable']]) {
+    assert.deepEqual(failed(status, error), { text: '', done: false, cut: false, error: 'unavailable' }, error);
+    assert.equal(askIsLasting(failed(status, error).error), true, error);
+  }
+  assert.equal(askIsLasting(failed(429, 'limit_person').error), true);
+  // 少し待てば直る失敗: 止めない（本文の受け取りが遅かった 408 も、混雑として届く）
+  for (const status of [408, 503, 504]) {
+    assert.equal(failed(status, 'busy').error, 'busy');
+    assert.equal(askIsLasting(failed(status, 'busy').error), false);
+  }
+  // 届いていた文字は残す
+  assert.deepEqual(plain(askFailed({ text: '途中', done: false, cut: false, error: null }, 'offline')),
+    { text: '途中', done: false, cut: false, error: 'offline' });
+  assert.equal(plain(askFailed(null, '知らない種類')).error, 'unavailable');
 });
 
 test('終わりの合図が無いまま流れが終わったら、「途中で切れた」とする', () => {

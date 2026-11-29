@@ -4,7 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 // 「Claude に聞く」を、既存の仕組み（Service Worker・index.html・画面のコード）へつなぐ部分の検査。
-// 画面そのものの動きはブラウザで確かめる。ここでは、壊すと気づきにくい決まりだけを固定する。
+// ここでは、壊すと気づきにくい決まりのうち、ファイルを読めば分かるものを固定する。
+// 欄の動きは test/ask-ui.test.mjs（実物のコードを動かす）、見た目と本物のブラウザでの操作は内蔵ブラウザで確かめる。
 
 const read = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
 const sw = read('sw.js');
@@ -158,27 +159,6 @@ test('帯を描き直しても、「聞く」の欄は作り直さない（入�
   assert.match(body, /'聞く'/, '帯に「聞く」のボタンが無い');
 });
 
-test('変換中（日本語入力の確定の Enter）では送らない', () => {
-  // 画面の動きそのものは、ブラウザで確かめる（変換中の送信が0件・確定後の送信が1件）。
-  // ここでは、その仕組みの3か所（変換の始まり・終わりを覚える／送信のときに見る）が消えていないことを見張る
-  const section = askSection();
-  assert.match(section, /addEventListener\('compositionstart', \(\) => \{ ask\.composing = true; \}\)/, '変換の始まりを覚えていない');
-  assert.match(section, /addEventListener\('compositionend', \(\) => \{ setTimeout\(\(\) => \{ ask\.composing = false; \}, 0\); \}\)/,
-    '変換の終わりを、少し遅らせて受け取っていない（Safari は確定の Enter より先に終わりを知らせる）');
-  const submit = section.match(/addEventListener\('submit', \(event\) => \{([\s\S]*?)\n  \}\);/);
-  assert.ok(submit, '送信を form の submit で受けていない');
-  assert.match(submit[1], /event\.preventDefault\(\)/, 'ページの移動を止めていない');
-  assert.match(submit[1], /if \(!ask\.busy && !ask\.composing\) askSubmit\(\);/, '変換中・送信中でも送ってしまう');
-});
-
-test('答えを待つ間に次の質問を書き始めていたら、答えが届いても消さない', () => {
-  const section = askSection();
-  assert.match(section, /const typed = ask\.input\.value;/);
-  assert.match(section, /ask\.input\.value === typed\) ask\.input\.value = '';/);
-});
-
-test('「使えるか」の確認は、いちばん新しいものの結果だけを使う', () => {
-  const section = askSection();
-  assert.match(section, /const seq = \+\+ask\.checkSeq;/);
-  assert.match(section, /if \(seq !== ask\.checkSeq/);
-});
+// 欄の動き（変換中は送らない・書きかけの次の質問を消さない・古い確認の結果を使わない・失敗の出し方・フォーカス）は、
+// 実物のコードを動かす test/ask-ui.test.mjs で確かめる。ここに「その行があること」を見るテストを置くと、
+// 処理をコメントにしても、あとで打ち消しても通ってしまう（Codex の再監査の指摘）
