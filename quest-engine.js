@@ -191,8 +191,12 @@ function questStrayParams(quest, patch) {
   for (const step of (quest.steps || [])) {
     for (const c of questParamConds(step)) stepIds.add(c.id);
   }
-  return Object.keys(final).filter((id) => id !== 'master.gain' && !stepIds.has(id)
-    && recipeParamDistance(id, patch[id], final[id]) > RECIPE_DEFAULT_TOL + RECIPE_TOL_EPSILON);
+  // 段で動くつまみ（オクターブ・半音）は、1段ずれただけで別の高さになる。回転量で比べると、半音1つ（1/24）は
+  // 許容幅の内側に入ってしまうので、値そのものを比べる
+  const off = (id) => (paramById(id).type === 'int'
+    ? patch[id] !== final[id]
+    : recipeParamDistance(id, patch[id], final[id]) > RECIPE_DEFAULT_TOL + RECIPE_TOL_EPSILON);
+  return Object.keys(final).filter((id) => id !== 'master.gain' && !stepIds.has(id) && off(id));
 }
 
 // クエストで触るつまみのID（重複なし）。かんたん表示で隠れているノブを、クエストの間ずっと出しておくのに使う

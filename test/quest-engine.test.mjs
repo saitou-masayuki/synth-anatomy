@@ -844,3 +844,12 @@ test('最初に鳴らすものの既定の決まり: 実験は各ステップの
   assert.equal(ctx.QUEST_AUTO.guide.demo, 'off');
   assert.equal(ctx.QUEST_AUTO.guide.target, true);
 });
+
+test('レシピ: 手順に出てこない「半音」「オクターブ」は、1段ずれただけでも別の音として数える', () => {
+  // 回転量で比べると、半音1つ（1/24）は許容幅の内側に入り、半音ずれた音のままクリアできていた
+  const final = plain(questFinalPatch(GUIDE));
+  assert.deepEqual(plain(questStrayParams(GUIDE, Object.assign({}, final, { 'oscA.semi': 1 }))), ['oscA.semi']);
+  assert.deepEqual(plain(questStrayParams(GUIDE, Object.assign({}, final, { 'oscA.semi': -1 }))), ['oscA.semi']);
+  assert.deepEqual(plain(questStrayParams(GUIDE, Object.assign({}, final, { 'oscA.octave': 1 }))), ['oscA.octave']);
+  assert.deepEqual(plain(questStrayParams(GUIDE, final)), []);
+});

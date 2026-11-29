@@ -768,6 +768,12 @@ test('「高速アルペジオ」の完成形は、弾いた鍵盤の音と、�
   const wire = q.steps.find((step) => step.done.some((c) => c.id === 'mod1.dst'));
   const depth = wire.done.find((c) => c.id === 'mod1.amt');
   assert.ok(depth && depth.op === 'near' && depth.value === 0.5, 'つなぐ手順が、深さを見ていない');
+  assert.match(wire.say, /「深さ」/, 'つなぐ手順の指示に、深さのことが書かれていない（札は未達なのに、何をすればよいか分からない）');
+  // 2音の間隔を説明する手順（LFO1の波形を矩形にする）でも、深さを見る（深さ0%に戻しても進めてしまうのを防ぐ）
+  const shape = q.steps.find((step) => step.done.some((c) => c.id === 'lfo1.shape'));
+  assert.ok(shape.done.some((c) => c.id === 'mod1.amt' && c.op === 'near' && c.value === 0.5), '音程を説明する手順が、深さを見ていない');
+  // 許容幅があるので、説明は「ちょうど」と言い切らない
+  for (const step of q.steps) assert.doesNotMatch(step.learned, /ちょうど1オクターブ/);
   for (const sign of [-1, 1]) {
     const amt = ctx.denormParam('mod1.amt', ctx.normParam('mod1.amt', depth.value) + sign * depth.tol);
     assert.ok(Math.abs(amt * PITCH_RANGE * 2 - 1200) < 100, `合格の境目の深さ ${amt.toFixed(2)} では、間隔が ${(amt * PITCH_RANGE * 2).toFixed(0)} セントになる`);
@@ -789,6 +795,7 @@ test('「動くアルペジオ」の完成形は、説明のとおり（カッ�
   const wire = q.steps.find((step) => step.done.some((c) => c.id === 'mod1.dst'));
   const depth = wire.done.find((c) => c.id === 'mod1.amt');
   assert.ok(depth && depth.op === 'near' && depth.value === 0.5, 'つなぐ手順が、深さを見ていない');
+  assert.match(wire.say, /「深さ」/, 'つなぐ手順の指示に、深さのことが書かれていない');
   const low = ctx.denormParam('mod1.amt', ctx.normParam('mod1.amt', depth.value) - depth.tol);
   assert.ok(low * CUTOFF_RANGE > 2000, `合格の境目の深さ ${low.toFixed(2)} では、動く幅が ${(low * CUTOFF_RANGE).toFixed(0)} セントしかない`);
   // 「押さえていても、すぐに消える」と説明するので、サステインは消えたと言える範囲（2%以下）まで下げる

@@ -423,3 +423,69 @@ test('高さが大きくずれているときも、合計のずれが小さく�
   // 低いほうへのずれも同じ
   assert.ok(dist({ 'oscA.octave': -2 }) > dist({ 'oscA.octave': -1 }));
 });
+
+// ---- 2回目の監査の指摘: 高さの距離を1本の物差しにする ----
+
+test('高さの距離: 100セントまではファインの回転量と同じ、それより上は対数でゆっくり増える', () => {
+  const d = ctx.recipePitchDistance;
+  assert.equal(d(0), 0);
+  assert.ok(Math.abs(d(12) - 0.06) < 1e-9, '12セント = 許容幅0.06の境目');
+  assert.ok(Math.abs(d(100) - 0.5) < 1e-9);
+  assert.equal(d(-100), d(100), '高いほう・低いほうで同じ距離');
+  // 大きくずれているときも、近づけば距離が縮む（頭打ちにしない）
+  assert.ok(d(101) > d(100) && d(165) > d(101) && d(365) > d(165) && d(1200) > d(365) && d(2400) > d(1200));
+  assert.ok(d(4800) <= 1 && d(9600) === 1);
+});
+
+test('答え合わせの勢い: 同じ高さの音は、どのノブで作っても前回と同じ距離になる（チューニング）', () => {
+  // 勢い（近づいた・遠ざかった）は課題のノブで数えるが、高さはお手本の全体から合計で求める。
+  // 課題のノブ（半音・ファイン）だけで比べると、同じ高さでも「遠ざかった」と出ていた
+  const recipe = { init: { 'oscA.semi': 4, 'oscA.fine': -35 }, target: { 'oscA.semi': 0, 'oscA.fine': 0 }, tol: 0.04 };
+  const full = recipeFullTarget(recipe);
+  const dist = (overrides) => recipeTotalDistance(Object.assign(defaultPatch(), overrides), recipe.target, recipe.tol, full);
+  assert.equal(dist({ 'oscA.fine': 10 }), dist({ 'oscA.semi': 1, 'oscA.fine': -90 }));
+  assert.ok(dist({ 'oscA.fine': 10 }) > 0);
+  assert.equal(dist({ 'oscA.semi': 1, 'oscA.fine': -100 }), 0, '同じ高さなのに、距離が0でない');
+  // 開始時（+365セント）から近づけていくと、距離が縮み続ける
+  assert.ok(dist({ 'oscA.semi': 4, 'oscA.fine': -35 }) > dist({ 'oscA.semi': 2, 'oscA.fine': -35 }));
+  assert.ok(dist({ 'oscA.semi': 2, 'oscA.fine': -35 }) > dist({ 'oscA.semi': 1 }));
+  assert.ok(dist({ 'oscA.semi': 1 }) > dist({ 'oscA.fine': 30 }));
+  // 課題に高さのノブがオクターブしか無いときも、高さのずれは勢いに数える
+  const bass = { init: {}, target: { 'oscA.octave': -1 } };
+  const bassFull = recipeFullTarget(bass);
+  const bassDist = (overrides) => recipeTotalDistance(Object.assign(defaultPatch(), overrides), bass.target, undefined, bassFull);
+  assert.ok(bassDist({ 'oscA.octave': 1 }) > bassDist({ 'oscA.octave': 0 }));
+  assert.equal(bassDist({ 'oscA.semi': -12 }), 0);
+});
+
+test('近さの枠: 課題の許容幅で決まる（不合格なのに、いちばん太い枠にならない）', () => {
+  const recipe = { init: {}, target: { 'oscA.semi': 0, 'oscA.fine': 0 }, tol: 0.04 };
+  const full = recipeFullTarget(recipe);
+  const near = (overrides) => recipeBlockCloseness(Object.assign(defaultPatch(), overrides), full, 'oscA', recipe.tol);
+  // ±8セントまでが合格。+10セントは不合格なので、近さは1より小さい
+  assert.deepEqual(plain(recipeJudgeAll(Object.assign(defaultPatch(), { 'oscA.fine': 10 }), full, recipe.tol)), ['oscA']);
+  assert.ok(near({ 'oscA.fine': 10 }) < 1);
+  assert.equal(near({ 'oscA.fine': 8 }), 1);
+  // 大きなずれから近づけていくと、枠が太くなり続ける
+  assert.ok(near({ 'oscA.semi': 4, 'oscA.fine': -35 }) < near({ 'oscA.semi': 2, 'oscA.fine': -35 }));
+  assert.ok(near({ 'oscA.semi': 2, 'oscA.fine': -35 }) < near({ 'oscA.semi': 1 }));
+  assert.ok(near({ 'oscA.semi': 1 }) < near({ 'oscA.fine': 30 }));
+});
+
+test('具体的なヒントの出し分け: 課題のノブが合っていて、課題に出てこないノブだけがずれているブロックを見分ける', () => {
+  // 「はじける音」で、波形は合っているのに半音だけ動かした人に「波形を矩形にしてみて」と出していた
+  const recipe = { init: {}, target: { 'oscA.wave': 'square', 'ampEnv.sustain': 0, 'ampEnv.decay': 0.1 } };
+  const solved = Object.assign(defaultPatch(), recipe.target);
+  const kind = (overrides, block) => ctx.recipeBlockHintKind(Object.assign({}, solved, overrides), recipe, block);
+  assert.equal(kind({ 'oscA.semi': 1 }, 'oscA'), 'extra');
+  assert.equal(kind({ 'oscA.level': 0.3 }, 'oscA'), 'extra');
+  assert.equal(kind({ 'oscA.wave': 'saw' }, 'oscA'), 'target');
+  assert.equal(kind({ 'oscA.wave': 'saw', 'oscA.semi': 1 }, 'oscA'), 'target', '課題のノブもずれているときは、課題のヒントを出す');
+  assert.equal(kind({ 'ampEnv.attack': 1 }, 'ampEnv'), 'extra');
+  assert.equal(kind({ 'ampEnv.sustain': 0.5 }, 'ampEnv'), 'target');
+  // 課題に出てこないブロックは、いつも「動かさない」ほう
+  assert.equal(kind({ 'filter.cutoff': 500 }, 'filter'), 'extra');
+  // 課題に高さのノブ（オクターブ）があるときの高さのずれは、課題のノブのずれ
+  const bass = { init: {}, target: { 'oscA.wave': 'square', 'oscA.octave': -1 } };
+  assert.equal(ctx.recipeBlockHintKind(Object.assign(defaultPatch(), bass.target, { 'oscA.semi': 1 }), bass, 'oscA'), 'target');
+});

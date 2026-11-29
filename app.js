@@ -747,7 +747,11 @@ function noteOff(note) {
   SynthEngine.noteOff(note);
   const r = kbRects.get(note);
   if (r) r.classList.remove('on');
-  if (noteRefs.size === 0) document.body.classList.remove('playing');
+  if (noteRefs.size === 0) {
+    document.body.classList.remove('playing');
+    // 離したあとの余韻を聴いている間は、自動の見本を始めない（リリースの長い音を、途中で切らない）
+    ownPhraseUntil = Math.max(ownPhraseUntil, performance.now() + ownTailMs());
+  }
 }
 
 // 指（ポインター）ごとに押鍵を管理し、離した指の音だけを止める（chord-lab実績パターン）
@@ -1021,6 +1025,15 @@ function el(tag, cls, text) {
   return e;
 }
 
+// 「どこで使われている音か」の札。題名の横に並べるので、読み上げでは題名と続けて読まれる。
+// 何の札かが分かるように、読み上げ用の前置きを付ける（見た目は ♪ の印だけ）
+function usedTag(tag) {
+  const node = el('span', 'used-tag');
+  node.appendChild(el('span', 'sr-only', '、実在の音: '));
+  node.appendChild(document.createTextNode(tag));
+  return node;
+}
+
 function refreshAfterPatchApply() {
   refreshAllVisuals();
   renderAssigned();
@@ -1157,8 +1170,13 @@ function playAuditionPhrase(audition, opts) {
 
 // いま鳴らしている試聴の種類（'target' = 手本 / 'compare' = 聴き比べ）。鳴っている間、帯のボタンを「止める」に替える
 let auditionKind = null;
-// 「今の音」のフレーズが鳴り終わる時刻（performance.now() の値）。鳴っている間は、自動の見本を始めない
+// 「今の音」のフレーズや、鍵盤で弾いた音の余韻が消える時刻（performance.now() の値）。それまでは、自動の見本を始めない
 let ownPhraseUntil = 0;
+
+// 鍵盤を離してから、余韻が消えるまでの長さ（ミリ秒）。見本が余韻を待つ長さと同じ決まり（リリースの長さ + 0.4秒）
+function ownTailMs() {
+  return SynthEngine.ownPatch['ampEnv.release'] * 1000 + 400;
+}
 
 // 試聴（お手本/いまの音）・くり返し・見本を中断し、UIロックも解除する
 function stopAudition() {
@@ -1182,6 +1200,7 @@ function stopAudition() {
 function stopByUser() {
   if (demo.running && demo.auto && lesson.auto) lesson.auto.skipped = true;
   stopAudition();
+  cancelAnnounce(); // 「見本を再生します」などの、待っている案内を読ませない
 }
 
 // 手本・聴き比べのボタンを、鳴っている間だけ「止める」にする。帯を描き直さないので、フォーカスは動かない
@@ -1271,9 +1290,11 @@ function auditionTarget(audition, targetPatch, onEnd) {
 function auditionCurrent(audition) {
   stopAudition();
   // 「いまの音を聴く」も、自分の音を鳴らして確かめたことに数える（音声が使えず再生が始まらなかったときは数えない）
-  const total = playAuditionPhrase(audition);
-  if (total === undefined) return;
-  ownPhraseUntil = performance.now() + total; // 余韻まで含めた長さ
+  if (playAuditionPhrase(audition) === undefined) return;
+  // 最後の音を離す時刻 + 余韻（リリースの長さ）。フレーズの再生が返す長さは、余韻を2秒で打ち切ってあるので使わない
+  // （リリースを6秒にして聴いている人の余韻に、次の見本が割り込む）
+  const lastOff = ((audition.notes.length - 1) * (audition.dur + 0.08) + audition.dur) * 1000;
+  ownPhraseUntil = performance.now() + lastOff + ownTailMs();
   questOnPlay();
 }
 
@@ -1523,8 +1544,13 @@ function runStepDemo(auto) {
       demoMark(knobWrap);
       at(800, () => {
         demoUnmark(knobWrap);
+        // 画面でつないだときと同じ決まりで変える（深さは、0%のときだけ50%が入る。mod-engine.js の modAssignChanges）。
+        // 手順が深さも指定していて、つないだだけでは合わないとき（先に深さを動かしてあった）は、
+        // このあとで深さのノブを回して見せる（depthAfterWire）。見本だけが、つないだ瞬間に深さまで合わせてしまうと、
+        // 同じ操作をしても進めない
+        const wired = dst === 'none' ? modUnassignChanges() : modAssignChanges(SynthEngine.getPatch(), dst);
         for (const id of ['mod1.src', 'mod1.amt', 'mod1.dst']) {
-          if (id in changes) SynthEngine.applyParam(id, changes[id]);
+          if (id in wired) SynthEngine.applyParam(id, wired[id]);
         }
         refreshAfterPatchApply();
         next();
@@ -1547,6 +1573,9 @@ function runStepDemo(auto) {
     else actions.push(turn(id, envelope ? 900 : 1700, !envelope));
   }
   if (wiring) actions.push(wire());
+  // つないだあとの深さが、手順の値と違うときは、深さのノブを回して見せる
+  const wiredAmt = wiring && changes['mod1.dst'] !== 'none' ? modAssignChanges(start, changes['mod1.dst'])['mod1.amt'] : undefined;
+  if (wiredAmt !== undefined && 'mod1.amt' in changes && changes['mod1.amt'] !== wiredAmt) actions.push(turn('mod1.amt', 1200, false));
 
   const steps = [];
   if (envelope) {
@@ -1619,7 +1648,7 @@ function scheduleAutoDemo(delayMs, tries) {
     if (document.hidden || SynthEngine.auditioning || demo.running) return;
     // ループで聴いている・つなぎ先を選んでいる途中の人には割り込まない（「見本」を押せば、いつでも出る）
     if (loopOn || document.body.classList.contains('assign-mode')) { skipAutoDemoForStep(); return; }
-    // 鍵盤を押さえている・ノブをつかんでいる・「今の音」のフレーズが鳴っている間は、終わるまで待つ
+    // 鍵盤を押さえている・ノブをつかんでいる・「今の音」のフレーズや余韻が鳴っている間は、終わるまで待つ
     // （見本は、鳴っている音を止めて始まる。聴いている途中の音を切らない）。10秒待っても終わらなければ、出さない
     if (noteRefs.size > 0 || activeKnobDrags.size > 0 || performance.now() < ownPhraseUntil) {
       if ((tries || 0) >= 20) skipAutoDemoForStep();
@@ -1745,7 +1774,7 @@ function applyProximityFrames() {
   const domCloseness = {};
   for (const block of blocks) {
     const domId = BLOCK_DOM_ID[block];
-    const c = recipeBlockCloseness(patch, full, block);
+    const c = recipeBlockCloseness(patch, full, block, lesson.recipe.tol);
     // 1つのDOM要素に複数のブロックが重なる場合（mod+lfo1）は、厳しい方の近さを見せる
     domCloseness[domId] = domId in domCloseness ? Math.min(domCloseness[domId], c) : c;
   }
@@ -1947,7 +1976,7 @@ function renderQuestDetail(questId, view) {
   box.appendChild(title);
   // どこで使われている音か（実在の音との結びつき）
   const used = questUsedIn(q, RECIPES);
-  if (used) box.appendChild(el('span', 'used-tag', used.tag));
+  if (used) box.appendChild(usedTag(used.tag));
   const start = el('button', cell.state === 'next' ? 'btn-primary' : 'btn-quiet',
     cell.state === 'done' ? 'もう一度' : '始める');
   start.type = 'button';
@@ -2008,7 +2037,7 @@ function renderCoach() {
   const main = el('div', 'coach-main');
   const title = el('h2', 'coach-title', `${cell.label} ${info.title}`);
   // どこで使われている音か（実在の音との結びつき）を、題名の横に短い札で出す
-  if (used) title.appendChild(el('span', 'used-tag', used.tag));
+  if (used) title.appendChild(usedTag(used.tag));
   main.appendChild(title);
   const step = lesson.session && q.steps[lesson.session.stepIdx];
   const details = el('div', 'coach-details');
@@ -2380,9 +2409,13 @@ function staleJudgeMark(id) {
     lesson.judged = null;
   } else {
     const dom = JUDGE_DOM_ID[def.block];
+    // 動かしたノブが、ほかのブロックの判定を変えることがある（波形を基本波形に替えると、WT位置へのつなぎは音に
+    // 効かなくなり、LFO1のズレが消える、など）。今の判定と食い違う印も、古いので消す。
+    // 消すだけで、新しい印は付けない（新しい判定は、「答え合わせ」を押したときに出す）
+    const nowOff = recipeJudgeAll(SynthEngine.ownPatch, recipeFullTarget(lesson.recipe), lesson.recipe.tol);
     lesson.judged = {
-      ok: lesson.judged.ok.filter((b) => JUDGE_DOM_ID[b] !== dom),
-      off: lesson.judged.off.filter((b) => JUDGE_DOM_ID[b] !== dom),
+      ok: lesson.judged.ok.filter((b) => JUDGE_DOM_ID[b] !== dom && !nowOff.includes(b)),
+      off: lesson.judged.off.filter((b) => JUDGE_DOM_ID[b] !== dom && nowOff.includes(b)),
     };
   }
   applyJudgeMarks();
@@ -2419,9 +2452,17 @@ function hintTextAt(r, levelIdx) {
   const off = currentMismatchBlocks();
   if (off.length === 0) return '今のところ近づけているようです。答え合わせしてみましょう';
   if (levelIdx === 1) return `${off.map((b) => BLOCK_LABELS[b] || b).join('、')}のあたりに注目してみて`;
-  // 課題に出てこないブロックがズレているときは、決まった文言で「動かさない」ことを伝える
-  return off.map((b) => r.blockHints[b]
-    || `${BLOCK_LABELS[b] || b}は、このお手本では最初の状態から動かしません。動かしたノブを、ダブルクリック（スマートフォンではダブルタップ）で元に戻してみて`).join('　/　');
+  // 課題で動かすノブがずれているブロックには、課題のヒントを出す。課題に出てこないブロックがズレているときや、
+  // 課題のノブは合っていて、同じブロックの別のノブだけが動いているとき（波形は合っているのに半音を動かした、など）は、
+  // 決まった文言で「元に戻す」と伝える（課題のヒントを出すと、もう合っているノブを直すよう案内してしまう）
+  const patch = SynthEngine.getPatch();
+  const undo = 'ダブルクリック（スマートフォンではダブルタップ）で元に戻してみて';
+  return off.map((b) => {
+    const label = BLOCK_LABELS[b] || b;
+    if (!r.blockHints[b]) return `${label}は、このお手本では最初の状態から動かしません。動かしたノブを、${undo}`;
+    if (recipeBlockHintKind(patch, r, b) === 'extra') return `${label}の、このお手本では動かさないノブが動いています。そのノブを、${undo}`;
+    return r.blockHints[b];
+  }).join('　/　');
 }
 
 function revealNextHint() {
@@ -2441,7 +2482,8 @@ function doCheck() {
   if (!lesson.recipe || lesson.done || SynthEngine.auditioning) return;
   const off = currentMismatchBlocks();
   // 全体距離の推移から「近づいているか」の勢いを出す（2回目以降の不一致時のみ表示）
-  const dist = recipeTotalDistance(SynthEngine.getPatch(), lesson.recipe.target);
+  // 距離はお手本の全体から求める（高さを合計で比べる）。平均を取るのは、課題で動かすつまみ
+  const dist = recipeTotalDistance(SynthEngine.getPatch(), lesson.recipe.target, lesson.recipe.tol, recipeFullTarget(lesson.recipe));
   lesson.trend = (lesson.lastDistance === null || off.length === 0) ? null
     : (lesson.lastDistance - dist > 0.02 ? 'closer' : (dist - lesson.lastDistance > 0.02 ? 'farther' : 'same'));
   lesson.lastDistance = dist;

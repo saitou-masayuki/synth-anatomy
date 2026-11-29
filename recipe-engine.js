@@ -79,7 +79,7 @@ function recipeRouteActive(patch) {
 //   6. 深さの向き（プラス・マイナス）は、ノコギリ以外では揺れの始まりの位置がずれるだけ。LFOは鍵盤を
 //      押しても最初から揺れ直さないので、音の違いにならない（ノコギリだけは、上がる・下がるが入れ替わる）
 //   7. 音の高さは、オクターブ・半音・ファインの合計で決まる（オクターブ -1 と 半音 -12 は同じ高さ）。
-//      合否も近さも合計で決める（合計がずれているときは、ずれの大きさを、ファイン → 半音 → オクターブの順に寄せて表す）
+//      合計が許容幅の内側なら、お手本と同じ書き方に直す。外側のときの距離も、合計のずれから求める（recipeDistances）
 // tol は、高さの合計を比べるときの許容幅（つまみの回転量。ファインなら 0.04 で±8セント）
 function recipeEquivalentPatch(patch, target, tol) {
   let out = patch;
@@ -122,32 +122,45 @@ function recipeEquivalentPatch(patch, target, tol) {
     const cents = (p) => p['oscA.octave'] * 1200 + p['oscA.semi'] * 100 + p['oscA.fine'];
     const fine = paramById('oscA.fine');
     const allowed = (tol === undefined ? RECIPE_DEFAULT_TOL : tol) * (fine.max - fine.min);
-    const diff = cents(out) - cents(target);
-    // 高さは合計で比べる。合計のずれを、お手本からの決まった書き方に直す: まずファインに入るだけ入れ（最大100セント）、
-    // 入りきらないぶんを半音、さらにオクターブへ回す。こうすると、同じだけずれた音は、どのノブで作っても
-    // 同じ合否・同じ近さになる（ノブごとに比べると、半音1つのずれは許容幅の内側、ファイン100セントのずれは外側になり、
-    // 合否が分かれる）。ファインを先に埋めるので、許容幅を超えるずれは必ずファインの違いとして現れる
-    if (Math.abs(diff) <= allowed + 1e-9) {
+    // 合計が許容幅の内側なら、お手本と同じ書き方に直す（同じ高さの、別の合わせ方）。
+    // 外側のときの距離は、ノブごとではなく合計のずれから求める（recipeDistances）
+    if (Math.abs(cents(out) - cents(target)) <= allowed + 1e-9) {
       set('oscA.octave', target['oscA.octave']);
       set('oscA.semi', target['oscA.semi']);
       set('oscA.fine', target['oscA.fine']);
-    } else {
-      // ファインの端を超えるずれは、端で止める。お手本のファインが端に近いと、止めた値が許容幅に入ってしまうので、
-      // お手本から遠いほうの向きへ寄せる
-      const toward = clampParam('oscA.fine', target['oscA.fine'] + diff);
-      const away = clampParam('oscA.fine', target['oscA.fine'] - diff);
-      const far = (v) => Math.abs(v - target['oscA.fine']);
-      const fineValue = far(toward) >= far(away) ? toward : away;
-      // 入りきらなかったぶん（100セント単位）を、半音12個までは半音に、残りをオクターブに回す。
-      // 合否はファインで決まっている。こちらは、大きくずれたときに「近づいた・遠ざかった」が分かるようにするための距離
-      const sign = diff < 0 ? -1 : 1;
-      const semis = Math.floor((Math.abs(diff) - far(fineValue)) / 100 + 1e-9);
-      const viaSemi = Math.min(12, semis);
-      const viaOctave = Math.floor((semis - viaSemi) / 12);
-      set('oscA.fine', fineValue);
-      set('oscA.semi', clampParam('oscA.semi', target['oscA.semi'] + sign * viaSemi));
-      set('oscA.octave', clampParam('oscA.octave', target['oscA.octave'] + sign * viaOctave));
     }
+  }
+  return out;
+}
+
+// 音の高さ（オクターブ・半音・ファインの合計）のずれ（セント）を、距離（0..1）に直す。高さの物差しは、これ1本。
+//   100セントまで: ファインのノブの回転量と同じ（100セント = 0.5）。許容幅の境目が、ほかのノブと同じ意味になる
+//                  （既定の 0.06 = ±12セント、チューニングの 0.04 = ±8セント）
+//   100セントより上: 0.5 から 1 へ、対数でゆっくり増やす（4オクターブで1）。大きくずれているときも、近づけば距離が縮む
+// ノブごとに比べると、同じ高さの音でも合否・近さ・勢いが分かれる（半音1つのずれは許容幅の内側、ファイン100セントの
+// ずれは外側）。合計のずれをファインだけに寄せると、半音1つ以上のずれが全部同じ距離になる。どちらも避ける
+var RECIPE_PITCH_KNOBS = ['oscA.octave', 'oscA.semi', 'oscA.fine'];
+
+function recipePitchDistance(diffCents) {
+  const d = Math.abs(diffCents);
+  if (d <= 100) return d / 200;
+  return Math.min(1, 0.5 + 0.5 * Math.log2(d / 100) / Math.log2(48));
+}
+
+// お手本（target）の各つまみについて、今の音との距離を返す（{paramId: 距離}）。
+// 音に出ない違いは言い換え（recipeEquivalentPatch）、高さは合計のずれから求める。答え合わせ・近さ・勢いは、すべてこれを使う。
+// 高さの3つのつまみには、同じ距離（合計のずれの距離）を入れる。お手本が3つすべてを持つときだけ（一部しか持たない
+// お手本では合計を決められないので、つまみごとに比べる。画面は、お手本の全体＝recipeFullTarget を渡す）
+function recipeDistances(rawPatch, target, tol) {
+  const patch = recipeEquivalentPatch(rawPatch, target, tol);
+  const out = {};
+  for (const [id, targetValue] of Object.entries(target)) {
+    if (paramById(id)) out[id] = recipeParamDistance(id, patch[id], targetValue);
+  }
+  if (RECIPE_PITCH_KNOBS.every((id) => id in target)) {
+    const cents = (p) => p['oscA.octave'] * 1200 + p['oscA.semi'] * 100 + p['oscA.fine'];
+    const pitch = recipePitchDistance(cents(patch) - cents(target));
+    for (const id of RECIPE_PITCH_KNOBS) out[id] = pitch;
   }
   return out;
 }
@@ -156,40 +169,51 @@ function recipeEquivalentPatch(patch, target, tol) {
 // パラメーター名や具体的な値は一切含めない（「答え合わせ」はどれだけ・どこがではなく
 // 何個ズレているかしか教えない、という設計上の制約をここで担保する）
 function recipeJudgeAll(rawPatch, target, tol) {
-  const patch = recipeEquivalentPatch(rawPatch, target, tol);
   const t = tol === undefined ? RECIPE_DEFAULT_TOL : tol;
   const offBlocks = new Set();
-  for (const [id, targetValue] of Object.entries(target)) {
-    const def = paramById(id);
-    if (!def) continue;
-    if (recipeParamDistance(id, patch[id], targetValue) > t + RECIPE_TOL_EPSILON) offBlocks.add(def.block);
+  for (const [id, distance] of Object.entries(recipeDistances(rawPatch, target, tol))) {
+    if (distance > t + RECIPE_TOL_EPSILON) offBlocks.add(paramById(id).block);
   }
   return [...offBlocks];
 }
 
 // target全体の平均距離（0=完全一致、1=最大の隔たり）。答え合わせの「前回より
 // 近づいたか」のトレンド表示に使う。ブロック判定（最悪1件方式）とは目的が違い、
-// こちらは全体の進み具合を連続値で追いたいので平均を使う
-function recipeTotalDistance(rawPatch, target) {
-  const patch = recipeEquivalentPatch(rawPatch, target);
-  const ids = Object.keys(target).filter((id) => paramById(id));
+// こちらは全体の進み具合を連続値で追いたいので平均を使う。
+// tol = 課題の許容誤差。fullTarget = お手本の全体（recipeFullTarget）。渡すと、距離はお手本の全体から求め
+// （高さを合計で比べられる）、平均は target のつまみ（課題で動かすつまみ）で取る。全体で平均すると、つまみが多くて
+// 1つの動きが薄まるので、数えるのは課題のつまみだけにしている
+function recipeTotalDistance(rawPatch, target, tol, fullTarget) {
+  const distances = recipeDistances(rawPatch, fullTarget || target, tol);
+  const ids = Object.keys(target).filter((id) => id in distances);
   if (ids.length === 0) return 0;
-  const sum = ids.reduce((acc, id) => acc + recipeParamDistance(id, patch[id], target[id]), 0);
-  return sum / ids.length;
+  return ids.reduce((acc, id) => acc + distances[id], 0) / ids.length;
 }
 
 // 指定ブロックの「近さ」を0..1で返す（1=完全一致）。targetのうちそのブロックに
 // 属するパラメーターだけを対象に、最も遠い1件の距離から算出する。
 // recipeJudgeAll（「1つでも許容誤差を超えたらそのブロックはアウト」）と基準を揃えるため、
 // 平均ではなく最大距離を使う（平均だと、大きくズレた1件が他の近い項目に薄められてしまう）。
-// 対象パラメーターが無いブロック（そもそもズレようがない）は1を返す
-function recipeBlockCloseness(rawPatch, target, block) {
-  const patch = recipeEquivalentPatch(rawPatch, target);
-  const ids = Object.keys(target).filter((id) => {
-    const def = paramById(id);
-    return def && def.block === block;
-  });
+// 対象パラメーターが無いブロック（そもそもズレようがない）は1を返す。
+// tol = 課題の許容誤差（渡さないと、高さの合計が既定の幅で「同じ」とみなされ、不合格なのに近さ1になることがある）
+function recipeBlockCloseness(rawPatch, target, block, tol) {
+  const distances = recipeDistances(rawPatch, target, tol);
+  const ids = Object.keys(distances).filter((id) => paramById(id).block === block);
   if (ids.length === 0) return 1;
-  const maxDist = Math.max(...ids.map((id) => recipeParamDistance(id, patch[id], target[id])));
-  return Math.max(0, 1 - maxDist);
+  return Math.max(0, 1 - Math.max(...ids.map((id) => distances[id])));
+}
+
+// ズレているブロックへの具体的なヒントを、どちらで出すか。
+//   'target' = 課題で動かすつまみがずれている（課題のヒント blockHints を出す）
+//   'extra'  = 課題のつまみは合っていて、課題に出てこないつまみだけが動いている（「元に戻す」と案内する）
+// 課題に出てこないブロックは、いつも 'extra'。波形は合っているのに半音だけ動かした人に、
+// 「波形を矩形にしてみて」と出さないために使う
+function recipeBlockHintKind(rawPatch, recipe, block) {
+  const t = recipe.tol === undefined ? RECIPE_DEFAULT_TOL : recipe.tol;
+  const distances = recipeDistances(rawPatch, recipeFullTarget(recipe), recipe.tol);
+  const taskOff = Object.keys(recipe.target).some((id) => {
+    const def = paramById(id);
+    return def && def.block === block && distances[id] > t + RECIPE_TOL_EPSILON;
+  });
+  return taskOff ? 'target' : 'extra';
 }
