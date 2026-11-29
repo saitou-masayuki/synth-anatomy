@@ -21,6 +21,9 @@
 //     watch    説明に合わせて光らせる表示（oscA / filter / ampEnv / master）
 //     noEffect わざと「動かしても音が変わらない」ことを確かめるステップに付ける（聴こえる状態の点検から外す）
 //   insight   クリア後の一言（持ち帰る因果関係）
+//   clues     （省略可）'show' と書くと、全部の手順を値つきで出す。書かなければ、2回目以降に触るノブの手順は
+//             値を伏せて、手本の音を聴いて耳で合わせる（決まりは quest-engine.js の questStepMode）。
+//             'show' にするのは、値を読むことに意味があるクエスト（最初の1本・原因を探す・波形の違いを比べる）
 //   recipe    （challenge のみ）元になる課題のID。クエストのIDと同じにする
 //   usedIn    （省略可）どこで使われている音か。題名の横に出す短い札（16字まで）。実在の機種・曲・身の回りの音との結びつき
 //   usedFact  usedIn の根拠になる事実（80字まで）。「説明」を開いたときに出す
@@ -46,6 +49,7 @@ var QUESTS = [
   // ===== 1章 音の素材 =====
   {
     id: 'osc-hello', chapter: 'osc', kind: 'learn',
+    clues: 'show',
     title: '音量を合わせる',
     goal: '鍵盤で音を出し、2か所ある音量のノブの違いを知る',
     intro: 'まずは音を出すところから。音が出ないときは、端末の音量と消音の設定を確かめましょう。パソコンならAやSのキーでも弾けます。',
@@ -821,6 +825,7 @@ var QUESTS = [
   },
   {
     id: 'lfo-shapes', chapter: 'lfo', kind: 'learn',
+    clues: 'show',
     title: 'LFOの波形',
     goal: 'LFO1の波形を切り替えて、同じつなぎ方でも揺れの性格が変わることを聴く',
     intro: 'LFOにも波形があります。今回はLFO1を最初から音の高さにつないであります。LFO1ブロックの「波形」を切り替えて、揺れ方を聴き比べましょう（OSC Aの「波形」とは別の切り替えです）。',
@@ -1049,6 +1054,7 @@ var QUESTS = [
   // ===== 5章 組み立てる =====
   {
     id: 'design-diagnose', chapter: 'design', kind: 'learn',
+    clues: 'show',
     title: '出口を読む',
     goal: '音が OSC A → FILTER → AMP の順に加工される流れを、3つの出口の表示で確かめる',
     intro: '音は OSC A → FILTER → AMP → OUT の順に流れます。各ブロックの出口の表示を見れば、どこで音が変わったかが分かります。お手本の音をまねするときの「診断」の練習です。',
@@ -1090,6 +1096,7 @@ var QUESTS = [
   },
   {
     id: 'design-fix', chapter: 'design', kind: 'learn',
+    clues: 'show',
     title: '困った音を直す',
     goal: '聴こえ方の困りごとから、原因のブロックとノブを見つけて直す',
     intro: 'わざと4か所おかしくした音を用意しました。まず鳴らして、どこが変か聴いてから直しましょう。',
@@ -1129,6 +1136,7 @@ var QUESTS = [
   },
   {
     id: 'design-source', chapter: 'design', kind: 'learn',
+    clues: 'show',
     title: '揺れの出どころを見抜く',
     goal: '同じような揺れでも、FILTERが削っているのか、OSC Aの素材が変わっているのかを見分ける',
     intro: 'WTベーシックの音で、LFO1がカットオフを揺らしています。出口ごとの表示を見比べて、揺れの出どころを探ります。',

@@ -853,3 +853,266 @@ test('レシピ: 手順に出てこない「半音」「オクターブ」は、
   assert.deepEqual(plain(questStrayParams(GUIDE, Object.assign({}, final, { 'oscA.octave': 1 }))), ['oscA.octave']);
   assert.deepEqual(plain(questStrayParams(GUIDE, final)), []);
 });
+
+// ---- 耳で合わせる手順（2回目以降のノブは、数値を伏せる） ----
+
+const {
+  questCondKey, questStepKeys, questSeenKeys, questStepMode, questClueStages, questClueShown,
+  questStepDirections, questStepClues, questStepSample, questAutoSample, questProximityRule, questTaskLine: taskLine,
+  questAutoDemo: autoDemo, questStepChips: stepChips,
+} = ctx;
+
+// カットオフを2回・波形を2種類・つなぎ先を2種類・音量・「変わらない」手順を含む実験
+const EAR = {
+  id: 't-ear', chapter: 'c1', kind: 'learn', init: {},
+  steps: [
+    { say: 'カットオフを1000Hzに', done: [{ id: 'filter.cutoff', op: 'near', value: 1000 }, { ev: 'play' }], learned: 'l' },
+    { say: 'カットオフを200Hzまで下げる', done: [{ id: 'filter.cutoff', op: 'lte', value: 300, show: 200 }, { ev: 'play' }], learned: 'l' },
+    { say: '波形を矩形に', done: [{ id: 'oscA.wave', op: 'is', value: 'square' }, { ev: 'play' }], learned: 'l' },
+    { say: '波形をサインに', done: [{ id: 'oscA.wave', op: 'is', value: 'sine' }, { ev: 'play' }], learned: 'l' },
+    { say: '波形を矩形に戻す', done: [{ id: 'oscA.wave', op: 'is', value: 'square' }, { ev: 'play' }], learned: 'l' },
+    { say: '弾く', done: [{ ev: 'play' }], learned: 'l' },
+    { say: '音量を40%に', done: [{ id: 'master.gain', op: 'near', value: 0.4 }, { ev: 'play' }], learned: 'l' },
+    { say: 'カットオフを全開に', done: [{ id: 'filter.cutoff', op: 'gte', value: 15000 }, { ev: 'play' }], learned: 'l', noEffect: true },
+    { say: 'LFO1をカットオフにつなぐ', done: [{ id: 'mod1.src', op: 'is', value: 'lfo1' }, { id: 'mod1.dst', op: 'is', value: 'filter.cutoff' }, { ev: 'play' }], learned: 'l' },
+    { say: 'LFO1をピッチにつなぐ', done: [{ id: 'mod1.dst', op: 'is', value: 'oscA.pitch' }, { ev: 'play' }], learned: 'l' },
+    { say: 'LFO1をカットオフにつなぐ', done: [{ id: 'mod1.dst', op: 'is', value: 'filter.cutoff' }, { ev: 'play' }], learned: 'l' },
+  ],
+};
+
+test('questCondKey: ノブはIDごと、選択肢とつなぎ先は値ごとに数える', () => {
+  assert.equal(questCondKey({ id: 'filter.cutoff', op: 'near', value: 1000 }), 'filter.cutoff');
+  assert.equal(questCondKey({ id: 'oscA.octave', op: 'is', value: -1 }), 'oscA.octave');
+  assert.equal(questCondKey({ id: 'oscA.wave', op: 'is', value: 'square' }), 'oscA.wave=square');
+  assert.equal(questCondKey({ id: 'mod1.dst', op: 'is', value: 'filter.cutoff' }), 'mod1.dst=filter.cutoff');
+  // 変調元（画面に部品が無い）と、音を鳴らす条件は数えない
+  assert.deepEqual(plain(questStepKeys(EAR.steps[8])), ['mod1.dst=filter.cutoff']);
+  assert.deepEqual(plain(questStepKeys(EAR.steps[5])), []);
+});
+
+test('questStepMode: 初めてのノブは見せ、2回目以降は耳で合わせる', () => {
+  const modes = EAR.steps.map((_, i) => questStepMode(EAR, i, []));
+  assert.deepEqual(modes, [
+    'show', // カットオフは初めて
+    'ear',  // カットオフは2回目
+    'show', // 矩形は初めて
+    'show', // サインは初めて（波形のノブは触ったが、選択肢は値ごと）
+    'ear',  // 矩形は2回目
+    'play', // 鳴らすだけ
+    'show', // 音量（手本の音量は自分の設定に合わせるので、耳では合わせられない）
+    'show', // 「変わらない」ことを確かめる手順
+    'show', // カットオフへつなぐのは初めて
+    'show', // ピッチへつなぐのは初めて
+    'ear',  // カットオフへつなぐのは2回目
+  ]);
+});
+
+test('questStepMode: クリア済みのクエストで触ったノブは、最初の手順から耳で合わせる', () => {
+  const seen = plain(questSeenKeys([EAR], { 't-ear': true }));
+  assert.ok(seen.includes('filter.cutoff') && seen.includes('oscA.wave=sine') && seen.includes('mod1.dst=oscA.pitch'));
+  assert.deepEqual(plain(questSeenKeys([EAR], {})), []);
+  assert.equal(questStepMode(EAR, 0, seen), 'ear');
+  assert.equal(questStepMode(EAR, 3, seen), 'ear');
+  // 音量と「変わらない」手順は、何度目でも見せる
+  assert.equal(questStepMode(EAR, 6, seen), 'show');
+  assert.equal(questStepMode(EAR, 7, seen), 'show');
+});
+
+test('questStepMode: clues が show のクエストと、決まりが show の種類は、全部の手順を見せる', () => {
+  const seen = plain(questSeenKeys([EAR], { 't-ear': true }));
+  const shown = Object.assign({}, EAR, { clues: 'show' });
+  assert.equal(questStepMode(shown, 1, seen), 'show');
+  assert.equal(questStepMode(shown, 5, seen), 'play');
+  assert.equal(questStepMode(EAR, 1, seen, { learn: 'show', guide: 'ear' }), 'show');
+  assert.equal(questStepMode(Object.assign({}, EAR, { kind: 'guide' }), 1, seen, { learn: 'show', guide: 'ear' }), 'ear');
+  // 既定の決まり: 実験もレシピも、2回目以降のノブは耳で合わせる
+  assert.deepEqual(plain(ctx.QUEST_CLUES), { learn: 'ear', guide: 'ear' });
+});
+
+test('questClueStages: ヒントは 向き → 範囲 → 実演。選択肢とつなぎ先には向きが無い', () => {
+  assert.deepEqual(plain(questClueStages(EAR.steps[1])), ['dir', 'range', 'demo']);
+  assert.deepEqual(plain(questClueStages(EAR.steps[4])), ['range', 'demo']);
+  assert.deepEqual(plain(questClueStages(EAR.steps[10])), ['range', 'demo']);
+  // 範囲まで開いたら、値を見せる
+  assert.equal(questClueShown(EAR.steps[1], 0), false);
+  assert.equal(questClueShown(EAR.steps[1], 1), false);
+  assert.equal(questClueShown(EAR.steps[1], 2), true);
+  assert.equal(questClueShown(EAR.steps[4], 0), false);
+  assert.equal(questClueShown(EAR.steps[4], 1), true);
+});
+
+test('questStepDirections: 今の値から見て、上げるか下げるか。もう合っているノブは ok', () => {
+  assert.deepEqual(plain(questStepDirections(EAR.steps[1], patchWith({ 'filter.cutoff': 1000 }))), { 'filter.cutoff': 'down' });
+  assert.deepEqual(plain(questStepDirections(EAR.steps[1], patchWith({ 'filter.cutoff': 250 }))), { 'filter.cutoff': 'ok' });
+  assert.deepEqual(plain(questStepDirections(EAR.steps[0], patchWith({ 'filter.cutoff': 200 }))), { 'filter.cutoff': 'up' });
+  assert.deepEqual(plain(questStepDirections(EAR.steps[0], patchWith({ 'filter.cutoff': 9000 }))), { 'filter.cutoff': 'down' });
+  // 範囲（以上と以下の組）は、範囲の外にいる側で決まる
+  const range = { done: [{ id: 'filter.reso', op: 'gte', value: 0.4 }, { id: 'filter.reso', op: 'lte', value: 0.7, show: 0.5 }] };
+  assert.equal(questStepDirections(range, patchWith({ 'filter.reso': 0.1 }))['filter.reso'], 'up');
+  assert.equal(questStepDirections(range, patchWith({ 'filter.reso': 0.9 }))['filter.reso'], 'down');
+  assert.equal(questStepDirections(range, patchWith({ 'filter.reso': 0.45 }))['filter.reso'], 'ok');
+  // 選択肢とつなぎ先は返さない
+  assert.deepEqual(plain(questStepDirections(EAR.steps[4], patchWith({}))), {});
+});
+
+// 伏せた札に、答えにつながる文字が1つも無いこと（数字・単位・選択肢の名前・つなぎ先の名前・達成の印）
+function leaks(chips) {
+  const text = chips.map((c) => c.text).join(' ').replaceAll('LFO1', ''); // 部品の名前の「1」は数えない
+  return /[0-9０-９]|Hz|ms|秒|%|oct|矩形|サイン|三角|ノコギリ|カットオフ|ピッチ|外す/.test(text) || chips.some((c) => c.met);
+}
+
+test('questStepClues: 耳で合わせる手順は、値を「?」にして、達成の印も出さない', () => {
+  // ノブが合格の範囲に入っていても、札には出さない（回しながら印を見れば、耳を使わずに合わせられてしまう）
+  const inRange = patchWith({ 'filter.cutoff': 200 });
+  const chips = plain(questStepClues(EAR.steps[1], inRange, {}, 0, null));
+  assert.deepEqual(chips.map((c) => [c.type, c.name || '', c.text, c.met]), [
+    ['param', 'カットオフ', '?', false],
+    ['play', '', '弾く', false],
+  ]);
+  assert.equal(leaks(chips), false);
+  // 選択肢とつなぎ先も同じ
+  assert.equal(leaks(plain(questStepClues(EAR.steps[4], patchWith({ 'oscA.wave': 'square' }), {}, 0, null))), false);
+  const wire = plain(questStepClues(EAR.steps[10], patchWith({ 'mod1.src': 'lfo1', 'mod1.dst': 'filter.cutoff', 'mod1.amt': 0.5 }), {}, 0, null));
+  assert.deepEqual(wire.map((c) => c.text), ['LFO1 → ?', '弾く']);
+  assert.equal(leaks(wire), false);
+});
+
+test('questStepClues: ヒントを開くたびに、出る情報が増えるだけ（向き → 値）', () => {
+  const patch = patchWith({ 'filter.cutoff': 1000 });
+  const dirs = questStepDirections(EAR.steps[1], patch);
+  const dir = plain(questStepClues(EAR.steps[1], patch, {}, 1, dirs));
+  assert.equal(dir[0].text, '↓');
+  assert.equal(leaks(dir), false);
+  // 向きは、開いた時点のものを出し続ける（今の値では決め直さない。矢印が反転する位置で、答えが分かってしまうため）
+  const moved = plain(questStepClues(EAR.steps[1], patchWith({ 'filter.cutoff': 100 }), {}, 1, dirs));
+  assert.equal(moved[0].text, '↓');
+  assert.equal(moved[0].met, false);
+  // 範囲まで開いたら、見せる手順と同じ札（値・達成の印）になる
+  const shown = plain(questStepClues(EAR.steps[1], patchWith({ 'filter.cutoff': 100 }), {}, 2, dirs));
+  assert.deepEqual(shown, plain(stepChips(EAR.steps[1], patchWith({ 'filter.cutoff': 100 }), {})));
+  assert.equal(shown[0].met, true);
+  // もう合っているノブは「そのまま」
+  const ok = questStepDirections(EAR.steps[1], patchWith({ 'filter.cutoff': 250 }));
+  assert.equal(plain(questStepClues(EAR.steps[1], patchWith({ 'filter.cutoff': 250 }), {}, 1, ok))[0].text, 'そのまま');
+});
+
+test('questTaskLine: 値を伏せている間は、指示文（数字が入っている）を出さない', () => {
+  const session = { stepIdx: 1, reached: 1, events: {}, finished: false };
+  assert.equal(taskLine(EAR, [], session), 'カットオフを200Hzまで下げる');
+  assert.equal(taskLine(EAR, [], session, false), 'カットオフを200Hzまで下げる');
+  const hidden = taskLine(EAR, [], session, true);
+  assert.ok(hidden.length > 0 && hidden.length <= 20);
+  assert.ok(!/[0-9０-９]|Hz|カットオフ/.test(hidden), hidden);
+  assert.ok(hidden.includes('手本'));
+  // レシピの手本は完成形なので、1つの手順では同じ音にならない。言い方を分ける
+  const guideLine = taskLine(Object.assign({}, EAR, { kind: 'guide' }), [], session, true);
+  assert.ok(guideLine.includes('手本') && guideLine !== hidden);
+  assert.equal(taskLine(EAR, [], Object.assign({}, session, { finished: true }), true), '');
+});
+
+test('questStepSample: 手本の音は、今の音に、その手順の変更だけを重ねたもの', () => {
+  const live = patchWith({ 'oscA.wave': 'square', 'filter.cutoff': 1000 });
+  const changes = questStepChanges(EAR.steps[1], live);
+  const sample = plain(questStepSample(changes, live));
+  assert.equal(sample['filter.cutoff'], 200); // 指示文に書いた数字（show）で止まる
+  assert.equal(sample['oscA.wave'], 'square'); // ほかのノブは今の音に従う
+  // 入った時点で決めた変更を使う。あとでノブを動かしても、手本の音は動かない
+  const later = plain(questStepSample(changes, patchWith({ 'oscA.wave': 'sine', 'filter.cutoff': 5000 })));
+  assert.equal(later['filter.cutoff'], 200);
+  assert.equal(later['oscA.wave'], 'sine');
+  assert.equal(live['filter.cutoff'], 1000); // 引数を書き換えない
+});
+
+test('耳で合わせる手順では、自動の実演を出さず、実験だけ手本の音を自動で鳴らす', () => {
+  const session = { stepIdx: 1, reached: 1, events: {}, finished: false };
+  const auto = { cleared: false, skipped: false, shown: [] };
+  const patch = patchWith({ 'filter.cutoff': 1000 });
+  assert.equal(autoDemo(EAR, session, auto, patch), true);
+  assert.equal(autoDemo(EAR, session, auto, patch, undefined, 'show'), true);
+  assert.equal(autoDemo(EAR, session, auto, patch, undefined, 'ear'), false); // 実演は、ノブを答えの位置まで回して見せてしまう
+  assert.equal(questAutoSample(EAR, session, auto, 'ear'), true);
+  assert.equal(questAutoSample(EAR, session, auto, 'show'), false);
+  assert.equal(questAutoSample(EAR, session, auto, 'play'), false);
+  // クリア済みのやり直しでも鳴らす（手本の音が課題そのものなので）。止めた人・もう鳴らした手順では鳴らさない
+  assert.equal(questAutoSample(EAR, session, Object.assign({}, auto, { cleared: true }), 'ear'), true);
+  assert.equal(questAutoSample(EAR, session, Object.assign({}, auto, { skipped: true }), 'ear'), false);
+  assert.equal(questAutoSample(EAR, session, Object.assign({}, auto, { shown: [1] }), 'ear'), false);
+  assert.equal(questAutoSample(EAR, Object.assign({}, session, { finished: true }), auto, 'ear'), false);
+  // レシピの手本は完成形のまま。開いたときに1回鳴らしているので、手順ごとには鳴らさない
+  assert.equal(questAutoSample(Object.assign({}, EAR, { kind: 'guide' }), session, auto, 'ear'), false);
+});
+
+test('questProximityRule: 近さの枠は、ランクが上がるほど減らす（B 常に / A 答え合わせのときだけ / S 出さない）', () => {
+  assert.equal(questProximityRule('B'), 'live');
+  assert.equal(questProximityRule('A'), 'check');
+  assert.equal(questProximityRule('S'), 'off');
+  assert.equal(questProximityRule('D'), 'off');
+  assert.equal(questProximityRule(undefined), 'off');
+});
+
+// ---- Codex の監査（2026-11-29）で見つかった経路 ----
+
+const { questStepFixed, questFramesKept, questAnswerNamed } = ctx;
+
+test('questStepFixed: 手本で固定するのは、手順の条件に出てくる設定の全部（もう合っているものは、入った時点の値）', () => {
+  // WT位置はもう95%以上。波形だけを変える手順
+  const step = { done: [{ id: 'oscA.wave', op: 'is', value: 'wt.harm' }, { id: 'oscA.wtPos', op: 'gte', value: 0.95 }, { ev: 'play' }] };
+  const entry = patchWith({ 'oscA.wave': 'wt.pulse', 'oscA.wtPos': 1 });
+  const fixed = plain(questStepFixed(step, entry));
+  assert.deepEqual(fixed, { 'oscA.wave': 'wt.harm', 'oscA.wtPos': 1 });
+  // あとでWT位置を0%にしても、手本は手順の条件を満たしたまま（手本どおりにしても進めない、を防ぐ）
+  const sample = questStepSample(fixed, patchWith({ 'oscA.wave': 'wt.pulse', 'oscA.wtPos': 0, 'filter.cutoff': 500 }));
+  assert.equal(step.done.filter((c) => !c.ev).every((c) => questCondMet(c, sample)), true);
+  assert.equal(sample['filter.cutoff'], 500); // 手順に出てこないノブは、今の音に従う
+});
+
+test('questStepMode: 高さのノブを2つ以上使う手順は、何度目でも見せる（同じ高さを別の組み合わせで作れるため）', () => {
+  const q = {
+    id: 't-pitch', chapter: 'c1', kind: 'learn', init: {},
+    steps: [
+      { say: 's', done: [{ id: 'oscA.semi', op: 'is', value: 7 }, { ev: 'play' }], learned: 'l' },
+      { say: 's', done: [{ id: 'oscA.fine', op: 'gte', value: 90 }, { ev: 'play' }], learned: 'l' },
+      { say: 's', done: [{ id: 'oscA.semi', op: 'is', value: 0 }, { id: 'oscA.fine', op: 'gte', value: 90 }, { ev: 'play' }], learned: 'l' },
+      { say: 's', done: [{ id: 'oscA.semi', op: 'is', value: 5 }, { ev: 'play' }], learned: 'l' },
+    ],
+  };
+  assert.deepEqual(q.steps.map((_, i) => questStepMode(q, i, [])), ['show', 'show', 'show', 'ear']);
+});
+
+test('questStepMode: 答えが題名・札・事実・導入・直前の説明に書いてある手順は、伏せない', () => {
+  const base = {
+    id: 't-named', chapter: 'c1', kind: 'guide', init: {},
+    steps: [
+      { say: 's', done: [{ id: 'oscA.wave', op: 'is', value: 'tri' }, { ev: 'play' }], learned: '柔らかい音になりました。' },
+      { say: 's', done: [{ id: 'filter.cutoff', op: 'near', value: 500 }, { ev: 'play' }], learned: 'こもりました。' },
+    ],
+  };
+  const seen = ['oscA.wave=tri', 'filter.cutoff'];
+  assert.deepEqual(base.steps.map((_, i) => questStepMode(base, i, seen)), ['ear', 'ear']);
+  for (const key of ['title', 'usedIn', 'usedFact', 'intro']) {
+    const named = Object.assign({}, base, { [key]: 'ファミコンの三角波のベース' });
+    assert.equal(questAnswerNamed(named, 0), true, key);
+    assert.deepEqual(named.steps.map((_, i) => questStepMode(named, i, seen)), ['show', 'ear'], key);
+  }
+  // 直前の手順の説明に、次の手順の値が書いてある
+  const told = JSON.parse(JSON.stringify(base));
+  told.steps[0].learned = '次は500Hzまで下げます。';
+  assert.deepEqual(told.steps.map((_, i) => questStepMode(told, i, seen)), ['ear', 'show']);
+  // 「1500Hz」の中の「500Hz」は、答えが書いてあることにしない
+  told.steps[0].learned = '1500Hzより上が削れています。';
+  assert.equal(questAnswerNamed(told, 1), false);
+  // もう合っている設定（この手順では動かさない）の名前は、答えではない
+  const kept = JSON.parse(JSON.stringify(base));
+  kept.steps[1].done.unshift({ id: 'oscA.wave', op: 'is', value: 'tri' });
+  kept.steps[0].learned = '三角の柔らかい音になりました。';
+  assert.equal(questAnswerNamed(kept, 1), false);
+});
+
+test('questFramesKept: 答え合わせの時点の枠は、今の近さと変わっていないものだけ残す', () => {
+  const frames = { 'block-oscA': 1, 'block-filter': 0.4, 'block-lfo1': 0 };
+  // フィルターを動かした（近さが変わった）・LFO1 は音に効かなくなって枠の対象から外れた
+  assert.deepEqual(plain(questFramesKept(frames, { 'block-oscA': 1, 'block-filter': 0.7 })), { 'block-oscA': 1 });
+  // 値が変わっていなければ（初期値のノブをダブルクリックしただけ）、消さない
+  assert.deepEqual(plain(questFramesKept(frames, frames)), frames);
+  assert.deepEqual(plain(questFramesKept(null, frames)), {});
+});
