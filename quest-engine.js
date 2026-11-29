@@ -191,8 +191,12 @@ function questStrayParams(quest, patch) {
   for (const step of (quest.steps || [])) {
     for (const c of questParamConds(step)) stepIds.add(c.id);
   }
-  return Object.keys(final).filter((id) => id !== 'master.gain' && !stepIds.has(id)
-    && recipeParamDistance(id, patch[id], final[id]) > RECIPE_DEFAULT_TOL + RECIPE_TOL_EPSILON);
+  // 段で動くつまみ（オクターブ・半音）は、1段ずれただけで別の高さになる。回転量で比べると、半音1つ（1/24）は
+  // 許容幅の内側に入ってしまうので、値そのものを比べる
+  const off = (id) => (paramById(id).type === 'int'
+    ? patch[id] !== final[id]
+    : recipeParamDistance(id, patch[id], final[id]) > RECIPE_DEFAULT_TOL + RECIPE_TOL_EPSILON);
+  return Object.keys(final).filter((id) => id !== 'master.gain' && !stepIds.has(id) && off(id));
 }
 
 // クエストで触るつまみのID（重複なし）。かんたん表示で隠れているノブを、クエストの間ずっと出しておくのに使う
@@ -393,4 +397,107 @@ function questInfo(quest, recipes) {
     return { title: recipe ? recipe.title : quest.id, goal: recipe ? recipe.goal : '' };
   }
   return { title: quest.title || quest.id, goal: quest.goal || '' };
+}
+
+// ---- 導線: 課題の1行・最初に鳴らすもの・再現の次の一手 ----
+// クエストを開いた人に「何の課題で、何をすればよいか」を、1行と音で伝えるための決まり。
+// 画面（app.js）は、ここが返す値のとおりに出すだけにする。
+
+// 帯に出す「課題の1行」。再現はお手本のねらい、実験・レシピは今の手順の指示。
+// クリアしたあとや、元の課題が見つからないときは空（画面に undefined を出さない）
+function questTaskLine(quest, recipes, session) {
+  if (quest.kind === 'challenge') return questInfo(quest, recipes).goal;
+  const step = session && !session.finished ? (quest.steps || [])[session.stepIdx] : null;
+  return step ? step.say : '';
+}
+
+// どこで使われている音か（実在の音との結びつき）。実験・レシピはクエスト自身、再現は元の課題に書く。
+// 戻り値: { tag: 短い札, fact: 事実の1文 }。書いていなければ null
+function questUsedIn(quest, recipes) {
+  const src = quest.kind === 'challenge' ? (recipes || []).find((r) => r.id === quest.recipe) : quest;
+  if (!src || !src.usedIn) return null;
+  return { tag: src.usedIn, fact: src.usedFact || '' };
+}
+
+// 事実の1文（usedFact）を出してよいか。実験・レシピは、いつ出してもよい。
+// 再現は、事実が答えの手がかりになる（「2つの音を0.65秒ずつ」など）ので、クリアしたあとだけ出す
+function questShowsFact(quest, cleared) {
+  return quest.kind !== 'challenge' || !!cleared;
+}
+
+// 見本（アプリの実演）で動かす設定のID。手本どおりの操作のうち、今の値から実際に変わるものだけ。
+// 空なら、実演する動きが無い（鳴らすだけのステップ、もう合っているステップ）
+function questStepDemoIds(step, patch) {
+  const changes = questStepChanges(step, patch);
+  return Object.keys(changes).filter((id) => changes[id] !== patch[id]);
+}
+
+// クエストを開いたとき・ステップの頭で、アプリが先に鳴らすもの。決まりはここ1か所。
+//   target  開いたときに、お手本（レシピは完成形）を1回鳴らす
+//   demo    手順の見本（アプリの実演）を自動で出す範囲
+//             each  各ステップの頭（説明から入って、それを再現する）
+//             first 最初のステップだけ
+//             off   出さない（「見本」を押したときだけ）
+// 実験にはお手本が無い。再現には手順が無い
+var QUEST_AUTO = {
+  learn: { target: false, demo: 'each' },
+  guide: { target: true, demo: 'off' },
+  challenge: { target: true, demo: 'off' },
+};
+
+// 開いたときに、お手本を自動で鳴らすか
+function questAutoTarget(quest, rules) {
+  const rule = (rules || QUEST_AUTO)[quest.kind];
+  return !!rule && rule.target === true && quest.kind !== 'learn';
+}
+
+// 今のステップで、見本を自動で出すか。毎日使う人の邪魔にならないよう、出すのは必要なときだけにする。
+// auto = { cleared: 開く前からクリア済みだったか, skipped: この挑戦で自動の見本を止めたか,
+//          shown: この挑戦で自動の見本を出したステップ番号の配列 }
+//   クリア済みのやり直し・止めたあと・見せたステップ・戻されたステップ・実演する動きが無いステップ・
+//   ノブがもう合っているステップでは出さない
+function questAutoDemo(quest, session, auto, patch, rules) {
+  const rule = (rules || QUEST_AUTO)[quest.kind];
+  const mode = rule ? rule.demo : 'off';
+  if (mode !== 'each' && mode !== 'first') return false;
+  if (!session || session.finished || !auto || auto.cleared || auto.skipped) return false;
+  if (session.stepIdx < session.reached) return false; // 戻されたステップ（一度は自分でできている）
+  if ((auto.shown || []).includes(session.stepIdx)) return false;
+  if (mode === 'first' && session.stepIdx !== 0) return false;
+  const step = (quest.steps || [])[session.stepIdx];
+  if (!step || questStepDemoIds(step, patch).length === 0) return false;
+  // ノブがもう合格の範囲に入っている（あとは鳴らすだけ）なら出さない。手本の値とぴったり同じでなくても、
+  // 合っているノブをロックして少しだけ動かして見せる意味は無い
+  return !questParamConds(step).every((c) => questCondMet(c, patch));
+}
+
+// 再現の進み方: 手本 → 聴き比べ →（ノブ）→ 聴き比べ → 答え合わせ → ヒント →（ノブ）→ …
+// 帯は「次に押すボタン」を1つだけ目立たせて、この順を文字に頼らずに伝える。
+// flow = { heard: お手本を聴いたか, touched: ノブを動かしたか,
+//          compared / checked / hinted: 最後にノブを動かしてから、聴き比べ・答え合わせ・ヒントを済ませたか }
+function questFlowStart() {
+  return { heard: false, touched: false, compared: false, checked: false, hinted: false };
+}
+
+// 出来事（target = お手本を聴いた / compare = 聴き比べた / check = 答え合わせ / hint = ヒントを開いた /
+// change = ノブを動かした）を記録する。flow は書き換えず、新しい記録を返す
+function questFlowOn(flow, event) {
+  switch (event) {
+    case 'target': return Object.assign({}, flow, { heard: true });
+    case 'compare': return Object.assign({}, flow, { heard: true, compared: true });
+    case 'check': return Object.assign({}, flow, { checked: true });
+    case 'hint': return Object.assign({}, flow, { hinted: true });
+    // ノブを動かすと、前の聴き比べ・答え合わせ・ヒントは古くなる
+    case 'change': return Object.assign({}, flow, { touched: true, compared: false, checked: false, hinted: false });
+    default: return flow;
+  }
+}
+
+// 次に押すボタン。'target'（手本）| 'compare'（聴き比べ）| 'check'（答え合わせ）| 'hint'（ヒント）|
+// null（押すボタンは無い = ノブを触る番）。hintsLeft = まだ開いていないヒントの数
+function questFlowNext(flow, hintsLeft) {
+  if (!flow.heard) return 'target';
+  if (flow.checked) return !flow.hinted && hintsLeft > 0 ? 'hint' : null;
+  if (!flow.compared) return 'compare';
+  return flow.touched ? 'check' : null;
 }

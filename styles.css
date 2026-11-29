@@ -499,6 +499,9 @@ body.train-home #modeTabs, body.train-home #presetSelect, body.train-home #prese
 /* 難しさ（ランク）は、色だけでなく右下の文字でも示す */
 .th-cell .n { display: block; line-height: 1; margin: -3px 0 0 -3px; }
 .th-cell .r { position: absolute; right: 3px; bottom: 2px; font-size: 10px; line-height: 1; }
+/* 実在の音（ファミコン・曲・身の回りの音）と結びついたクエストの印。左上に小さく出す */
+.th-cell .u { position: absolute; left: 3px; top: 2px; font-size: 9.5px; line-height: 1; }
+.th-legend .u { color: var(--text); font-size: 12px; font-weight: 700; }
 /* つぎはここ: マスの上に「つぎ」の札を付ける。選んでいるマスの輪・フォーカスの点線とは形が違うので、重なっても見分けられる */
 .th-cell.next::before {
   content: '次'; position: absolute; left: 50%; top: -10px; transform: translateX(-50%);
@@ -521,6 +524,8 @@ body.train-home #modeTabs, body.train-home #presetSelect, body.train-home #prese
   background: var(--panel); border: 1px solid var(--border); border-left: 6px solid var(--rank); border-radius: 12px;
   padding: 10px 14px; display: flex; align-items: center; gap: 8px;
 }
+.th-detail { flex-wrap: wrap; }
+.th-detail .used-tag { margin-left: 0; }
 .th-detail button { margin-left: auto; flex: none; }
 .th-detail-title { margin: 0; font-family: var(--font-round); font-size: 17px; font-weight: 800; }
 .th-detail-title .num { color: var(--text-dim); font-weight: 700; margin-right: 8px; font-variant-numeric: tabular-nums; }
@@ -533,6 +538,23 @@ body.train-home #modeTabs, body.train-home #presetSelect, body.train-home #prese
   box-shadow: 0 8px 22px rgba(0, 0, 0, .18); min-height: 66px;
 }
 .coach-title { margin: 0; font-size: 12px; color: var(--text-dim); line-height: 1.5; }
+/* 課題の1行: 何の課題で、何をすればよいか。帯でいちばん目立つ文字にする（札だけでは、課題が伝わらなかった） */
+.coach-task { font-size: 14.5px; font-weight: 700; line-height: 1.45; margin: 2px 0 3px; }
+/* 「お手本」の札。枠は、お手本の破線と同じ琥珀色（同じものを指している）。文字は、小さくても読める文字色のまま */
+.task-label {
+  display: inline-block; margin-right: 7px; padding: 0 6px; border: 1.5px solid var(--scope-target); border-radius: 5px;
+  font-size: 11px; font-weight: 700; line-height: 1.6; vertical-align: 1px;
+}
+/* どこで使われている音か（実在の音との結びつき）。題名の横の小さな札 */
+.used-tag {
+  display: inline-block; margin-left: 8px; padding: 0 8px; border: 1px solid var(--border); border-radius: 9px;
+  background: var(--panel-2); color: var(--text); font-size: 11px; font-weight: 600; line-height: 1.7;
+  white-space: nowrap; vertical-align: 1px; letter-spacing: 0;
+}
+.used-tag::before { content: '♪'; margin-right: 4px; color: var(--accent); }
+/* クリアしたときに出す、その音の事実（実在の音のクエスト）。1行に収めず、折り返して全部読めるようにする */
+.coach-fact { font-size: 12.5px; line-height: 1.5; margin-top: 2px; }
+.coach-fact::before { content: '♪'; margin-right: 5px; color: var(--accent); font-weight: 700; }
 .coach-chips, .coach-result, .coach-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
 .coach-chips, .coach-result { margin: 3px 0; }
 .coach-result { font-weight: 700; }
@@ -582,6 +604,19 @@ body.audition-target .quest-target { display: none; }
 #questCoach .coach-side { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
 .coach-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .coach-actions .btn-quiet { padding: 6px 11px; font-size: 12.5px; white-space: nowrap; }
+/* 再現の進む順（手本 › 聴き比べ › 答え合わせ）。ボタンの間に「›」を置いて、この順に進むことを示す。
+   次に押すボタンだけが基調色になる（app.js の syncFlowButtons）。目立たせる・戻すで幅が変わらないよう、文字と余白は固定する */
+#coachTarget, #coachCompare, #coachCheck, #coachHint {
+  font-family: var(--font-round); font-weight: 800; font-size: 12.5px; padding: 6px 12px;
+}
+.coach-actions .flow-step { position: relative; }
+.coach-actions .flow-step + .flow-step { margin-left: 9px; }
+.coach-actions .flow-step + .flow-step::before {
+  content: '›'; position: absolute; left: -13px; top: 50%; transform: translateY(-54%);
+  color: var(--text-dim); font-size: 15px; font-weight: 700; pointer-events: none;
+}
+/* 鳴っている間の「止める」（基調色のボタンのとき）は、内側の縁で示す */
+.btn-go[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent-ink); }
 #questCoach button:disabled { opacity: .45; cursor: default; }
 .coach-dots { display: flex; gap: 5px; }
 /* 「まだ」の点の縁は、背景と 3:1 以上の差がある色にする。「いま」は色だけでなく、ひと回り大きい輪でも示す */
@@ -591,6 +626,22 @@ body.audition-target .quest-target { display: none; }
 .coach-dots i.now { width: 13px; height: 13px; border-color: var(--accent); border-width: 3px; }
 #questCoach.flash { animation: coach-flash .7s ease-out 1; }
 @keyframes coach-flash { 0% { background: var(--accent-dark); } 100% { background: var(--panel); } }
+
+/* ---- 再現: 答え合わせの結果の印と、「ノブを触る番」の合図 ---- */
+/* 合っていたブロックの見出しに ✓、ズレていたブロックの見出しに「ズレ」。色だけに頼らず、文字でも示す */
+.block.judge-ok .block-title::after, .block.judge-off .block-title::after {
+  margin-left: auto; flex: none; padding: 0 8px; border-radius: 9px;
+  font-size: 11px; font-weight: 800; letter-spacing: 0; line-height: 1.6;
+}
+.block.judge-ok .block-title::after { content: '✓'; background: var(--ok); color: var(--accent-ink); }
+.block.judge-off .block-title::after { content: 'ズレ'; background: var(--ng); color: var(--rank-ink); }
+.block.judge-off { border-color: var(--ng); }
+/* 押すボタンが無い＝ノブを触る番。お手本で動かすブロックの外側を、2回だけ光らせて知らせる（光らせ続けない） */
+body.flow-knobs .block.flow-target { animation: flow-knobs 1.3s ease-in-out 2; }
+@keyframes flow-knobs {
+  0%, 100% { outline: 3px solid transparent; outline-offset: 2px; }
+  50% { outline: 3px solid var(--accent); outline-offset: 2px; }
+}
 
 /* ---- いま触る部品を光らせる（実験・レシピのステップ） ---- */
 .param.quest-focus .knob { animation: quest-focus 1.5s ease-in-out infinite; }
@@ -611,6 +662,7 @@ body.assign-mode .param.quest-focus .knob:not(.assignable) { animation: none; }
     animation: none; box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent);
   }
   #questCoach.flash { animation: none; }
+  body.flow-knobs .block.flow-target { animation: none; }
   .th-cell[aria-pressed="true"] { transform: none; }
 }
 
@@ -640,6 +692,17 @@ body.assign-mode .param.quest-focus .knob:not(.assignable) { animation: none; }
   #questCoach .coach-side { flex-direction: column; align-items: stretch; }
   .coach-actions { justify-content: flex-start; }
   .coach-actions .btn-quiet, .coach-actions .btn-go { min-height: 44px; padding: 6px 9px; font-size: 12px; }
+  #coachTarget, #coachCompare, #coachCheck, #coachHint { padding: 6px 9px; font-size: 12px; }
+  .coach-task { font-size: 14px; }
+  .coach-result { font-size: 13.5px; line-height: 1.45; }
+  /* 狭い画面では、ランクの印を題名の行の頭に小さく置き、課題の1行に帯の横幅をすべて使う
+     （印に1列を取られると、長い指示が3行になって、帯がシンセ本体を隠す） */
+  #questCoach { grid-template-columns: minmax(0, 1fr); }
+  #questCoach > .rank-badge {
+    position: absolute; left: 12px; top: 9px; min-width: 20px; height: 20px; padding: 0 5px;
+    border-radius: 5px; font-size: 11.5px;
+  }
+  #questCoach .coach-title { padding-left: 27px; min-height: 20px; line-height: 20px; }
   .coach-progress { justify-content: space-between; }
   .coach-details { max-height: 24vh; overflow-y: auto; }
   /* 幅が狭いと1行に入る文字が少ないので、答えの欄を高くする。入力欄と「送る」は、指で押せる大きさにする */

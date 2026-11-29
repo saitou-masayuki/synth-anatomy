@@ -56,6 +56,52 @@ test('S&H LFO: 同一周期内は一定、周期が変わると変化し、決�
   assert.ok(a1 >= -1 && a1 <= 1 && b >= -1 && b <= 1);
 });
 
+// ---- 音源で鳴らす矩形・ノコギリの係数（音の実体が、上の式と同じ振れ幅になるように） ----
+// ブラウザの発振器の矩形・ノコギリは、平らな部分が±0.85ほどしか無い（角の跳ねの頂点を1にそろえるため。Chrome で実測）。
+// 表示と内容は±1の式で計算しているので、音源は自前の係数で±1の波を作る
+
+// 係数（sin の級数）から、位相 phase（0..1）での値を求める
+function waveAt(coeffs, phase) {
+  let v = 0;
+  for (let n = 1; n < coeffs.imag.length; n++) v += coeffs.imag[n] * Math.sin(2 * Math.PI * n * phase) + coeffs.real[n] * Math.cos(2 * Math.PI * n * phase);
+  return v;
+}
+
+test('LFOの係数: 矩形とノコギリは、角から離れた所で式（±1）と同じ値になる', () => {
+  for (const shape of ['square', 'saw']) {
+    const coeffs = ctx.lfoWaveCoeffs(shape, 256);
+    assert.equal(coeffs.real.length, 257);
+    assert.equal(coeffs.imag.length, 257);
+    assert.equal(coeffs.real[0], 0, '直流（0番目）は0');
+    for (const phase of [0.05, 0.13, 0.25, 0.37, 0.45, 0.55, 0.63, 0.75, 0.87, 0.95]) {
+      const want = lfoValue(shape, phase, 1);
+      assert.ok(Math.abs(waveAt(coeffs, phase) - want) < 0.01, `${shape} 位相${phase}: ${waveAt(coeffs, phase).toFixed(4)}（式は ${want}）`);
+    }
+  }
+});
+
+test('LFOの係数: 角の跳ねを抑えてあり、どこでも±1.03を超えない', () => {
+  for (const shape of ['square', 'saw']) {
+    const coeffs = ctx.lfoWaveCoeffs(shape, 256);
+    let max = 0;
+    for (let i = 0; i < 4096; i++) max = Math.max(max, Math.abs(waveAt(coeffs, i / 4096)));
+    assert.ok(max <= 1.03, `${shape}: 最大 ${max.toFixed(4)}`);
+    assert.ok(max >= 0.99, `${shape}: 最大 ${max.toFixed(4)}（±1に届いていない）`);
+  }
+});
+
+test('LFOの係数: 矩形は奇数番目だけ・ノコギリは全部の倍音を持ち、サインや三角には係数を作らない', () => {
+  const sq = ctx.lfoWaveCoeffs('square', 16);
+  for (let n = 2; n <= 16; n += 2) assert.equal(sq.imag[n], 0);
+  assert.ok(sq.imag[1] > 1.2 && sq.imag[3] > 0.3);
+  const saw = ctx.lfoWaveCoeffs('saw', 16);
+  for (let n = 1; n <= 16; n++) assert.notEqual(saw.imag[n], 0);
+  // サイン・三角は、ブラウザの発振器がそのまま±1で鳴らす
+  assert.equal(ctx.lfoWaveCoeffs('sine', 16), null);
+  assert.equal(ctx.lfoWaveCoeffs('tri', 16), null);
+  assert.equal(ctx.lfoWaveCoeffs('sh', 16), null);
+});
+
 test('LFOはレートに応じて周期が縮む', () => {
   // rate=2Hz なら t=0.125s が1/4周期 = サインの山
   assert.ok(Math.abs(lfoValue('sine', 0.125, 2) - 1) < 1e-9);
