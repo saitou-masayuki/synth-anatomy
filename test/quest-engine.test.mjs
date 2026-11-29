@@ -667,3 +667,157 @@ test('結果の1行は short を優先し、無ければ最初の句点の手前
   assert.equal(ctx.questStepHeadline({ learned: '句点なし' }), '句点なし');
   assert.equal(ctx.questStepHeadline({ learned: '長い説明。', short: '説明' }), '説明');
 });
+
+// ---- 導線: 課題の1行・最初に鳴らすもの・再現の次の一手（2026-11-29） ----
+// 本人の言葉:「どんな課題を出されていてどう近づければいいのか」「最初に見本の音が出てくれたりするとよりわかりやすい」
+// 「説明から入って、それを再現するような形にしたくて」
+
+test('課題の1行: 再現はお手本のねらい、実験・レシピは今の手順の指示', () => {
+  const recipes = [{ id: 'pluck', title: 'プラック', goal: 'ポロンと弾いて消える音' }];
+  assert.equal(ctx.questTaskLine({ id: 'pluck', kind: 'challenge', recipe: 'pluck' }, recipes, null), 'ポロンと弾いて消える音');
+  const s0 = questSessionStart();
+  assert.equal(ctx.questTaskLine(LEARN, recipes, s0), 's0');
+  assert.equal(ctx.questTaskLine(LEARN, recipes, Object.assign({}, s0, { stepIdx: 2, reached: 2 })), 's2');
+});
+
+test('課題の1行: クリアしたあと・元の課題が無いときは空（undefined を画面に出さない）', () => {
+  assert.equal(ctx.questTaskLine(LEARN, [], { stepIdx: 3, reached: 3, events: {}, finished: true }), '');
+  assert.equal(ctx.questTaskLine({ id: 'gone', kind: 'challenge', recipe: 'gone' }, [], null), '');
+});
+
+test('見本で動かす設定: 手本どおりの操作のうち、今の値から実際に変わるものだけ', () => {
+  const ids = (step, patch) => plain(ctx.questStepDemoIds(step, patch));
+  assert.deepEqual(ids(LEARN.steps[0], patchWith({ 'filter.cutoff': 2000 })), ['filter.cutoff']);
+  // もう合っている（あとは鳴らすだけ）・鳴らすだけのステップは、実演する動きが無い
+  assert.deepEqual(ids(LEARN.steps[0], patchWith({ 'filter.cutoff': 400 })), []);
+  assert.deepEqual(ids(LEARN.steps[2], patchWith({})), []);
+  // つなぐ操作は、つなぐ元・深さ・つなぎ先がまとめて変わる
+  assert.deepEqual(ids(GUIDE.steps[2], patchWith({})).sort(), ['mod1.amt', 'mod1.dst', 'mod1.src']);
+});
+
+test('最初に鳴らす: お手本を自動で鳴らすのは、お手本がある種類（再現・レシピ）で、決まりがオンのとき', () => {
+  const rules = { learn: { target: false, demo: 'each' }, guide: { target: true, demo: 'off' }, challenge: { target: true, demo: 'off' } };
+  assert.equal(ctx.questAutoTarget({ kind: 'challenge' }, rules), true);
+  assert.equal(ctx.questAutoTarget({ kind: 'guide' }, rules), true);
+  assert.equal(ctx.questAutoTarget({ kind: 'learn' }, rules), false);
+  // 実験にはお手本が無い。決まりを書き間違えても、鳴らすことにしない
+  assert.equal(ctx.questAutoTarget({ kind: 'learn' }, { learn: { target: true, demo: 'off' } }), false);
+  assert.equal(ctx.questAutoTarget({ kind: 'guide' }, { guide: { target: false, demo: 'each' } }), false);
+  // 既定の決まりは1か所（QUEST_AUTO）。再現は、開いたときにお手本を鳴らす
+  assert.equal(ctx.questAutoTarget({ kind: 'challenge' }), true);
+});
+
+const AUTO_EACH = { learn: { target: false, demo: 'each' } };
+const FRESH = { cleared: false, skipped: false, shown: [] };
+
+test('見本を自動で出す: まだクリアしていない実験の、動かすものがあるステップの頭', () => {
+  const s = questSessionStart();
+  assert.equal(ctx.questAutoDemo(LEARN, s, FRESH, patchWith({ 'filter.cutoff': 2000 }), AUTO_EACH), true);
+});
+
+test('見本を自動で出さない: クリア済み・止めたあと・見せたステップ・戻されたステップ・クリア後', () => {
+  const patch = patchWith({ 'filter.cutoff': 2000 });
+  const s = questSessionStart();
+  const off = (session, auto, p) => ctx.questAutoDemo(LEARN, session, auto, p || patch, AUTO_EACH);
+  assert.equal(off(s, Object.assign({}, FRESH, { cleared: true })), false, 'クリア済みのやり直し');
+  assert.equal(off(s, Object.assign({}, FRESH, { skipped: true })), false, '自動の見本を止めたあと');
+  assert.equal(off(s, Object.assign({}, FRESH, { shown: [0] })), false, 'もう見せたステップ');
+  assert.equal(off({ stepIdx: 0, reached: 2, events: {}, finished: false }, FRESH), false, '戻されたステップ');
+  assert.equal(off({ stepIdx: 3, reached: 3, events: {}, finished: true }, FRESH), false, 'クリア後');
+});
+
+test('見本を自動で出さない: 実演する動きが無いステップ（鳴らすだけ・もう合っている）', () => {
+  const play = { stepIdx: 2, reached: 2, events: {}, finished: false };
+  assert.equal(ctx.questAutoDemo(LEARN, play, FRESH, patchWith({ 'filter.cutoff': 9000 }), AUTO_EACH), false);
+  assert.equal(ctx.questAutoDemo(LEARN, questSessionStart(), FRESH, patchWith({ 'filter.cutoff': 300 }), AUTO_EACH), false);
+});
+
+test('見本を自動で出す範囲は、決まり（each / first / off）で変わる', () => {
+  const patch = patchWith({ 'filter.cutoff': 300 }); // 2つめのステップ（8kHz以上へ上げる）は、まだ動かすものがある
+  const second = { stepIdx: 1, reached: 1, events: {}, finished: false };
+  const first = questSessionStart();
+  const start = patchWith({ 'filter.cutoff': 2000 });
+  assert.equal(ctx.questAutoDemo(LEARN, second, FRESH, patch, { learn: { demo: 'each' } }), true);
+  assert.equal(ctx.questAutoDemo(LEARN, second, FRESH, patch, { learn: { demo: 'first' } }), false);
+  assert.equal(ctx.questAutoDemo(LEARN, first, FRESH, start, { learn: { demo: 'first' } }), true);
+  assert.equal(ctx.questAutoDemo(LEARN, first, FRESH, start, { learn: { demo: 'off' } }), false);
+  assert.equal(ctx.questAutoDemo(LEARN, first, FRESH, start, {}), false, '決まりに無い種類は出さない');
+  // レシピも、決まりを each にすれば出る
+  assert.equal(ctx.questAutoDemo(GUIDE, first, FRESH, patchWith({}), { guide: { demo: 'each' } }), true);
+  // 再現には手順が無い
+  assert.equal(ctx.questAutoDemo({ id: 'c', kind: 'challenge', recipe: 'c' }, null, FRESH, patchWith({}), { challenge: { demo: 'each' } }), false);
+});
+
+test('最初に鳴らすものの既定の決まり（QUEST_AUTO）は、3つの種類すべてを持ち、値が正しい', () => {
+  for (const kind of ['learn', 'guide', 'challenge']) {
+    const rule = ctx.QUEST_AUTO[kind];
+    assert.ok(rule, `${kind}: 決まりが無い`);
+    assert.equal(typeof rule.target, 'boolean', `${kind}: target は真偽値`);
+    assert.ok(['each', 'first', 'off'].includes(rule.demo), `${kind}: demo=${rule.demo}`);
+  }
+  assert.equal(ctx.QUEST_AUTO.learn.target, false, '実験にはお手本が無い');
+  assert.equal(ctx.QUEST_AUTO.challenge.target, true, '再現は、開いたときにお手本を鳴らす（本人の要望）');
+  assert.equal(ctx.QUEST_AUTO.challenge.demo, 'off', '再現には手順の見本が無い');
+});
+
+// 再現の次の一手: 手本 → 聴き比べ → （ノブ）→ 聴き比べ → 答え合わせ → ヒント →（ノブ）→ …
+function flowAfter(...events) {
+  return events.reduce((flow, ev) => ctx.questFlowOn(flow, ev), ctx.questFlowStart());
+}
+
+test('再現の次の一手: まだ聴いていなければ「手本」、聴いたら「聴き比べ」', () => {
+  assert.equal(ctx.questFlowNext(flowAfter(), 3), 'target');
+  assert.equal(ctx.questFlowNext(flowAfter('target'), 3), 'compare');
+});
+
+test('再現の次の一手: 聴き比べたあとは、ノブを触る番（押すボタンは無い）', () => {
+  assert.equal(ctx.questFlowNext(flowAfter('target', 'compare'), 3), null);
+});
+
+test('再現の次の一手: ノブを動かしたら「聴き比べ」、聴き比べたら「答え合わせ」', () => {
+  assert.equal(ctx.questFlowNext(flowAfter('target', 'compare', 'change'), 3), 'compare');
+  assert.equal(ctx.questFlowNext(flowAfter('target', 'compare', 'change', 'compare'), 3), 'check');
+  // 聴き比べは、手本を聴いたことにもなる（最初の手本を止めて、すぐ聴き比べた人）
+  assert.equal(ctx.questFlowNext(flowAfter('change', 'compare'), 3), 'check');
+});
+
+test('再現の次の一手: 答え合わせでズレが残ったら「ヒント」。開いたら、またノブを触る番', () => {
+  const checked = flowAfter('target', 'change', 'compare', 'check');
+  assert.equal(ctx.questFlowNext(checked, 3), 'hint');
+  assert.equal(ctx.questFlowNext(checked, 0), null, 'ヒントを使い切っていたら、押すボタンは無い');
+  assert.equal(ctx.questFlowNext(ctx.questFlowOn(checked, 'hint'), 2), null);
+  // ノブを動かすと、前の聴き比べ・答え合わせ・ヒントは古くなる
+  assert.equal(ctx.questFlowNext(flowAfter('target', 'change', 'compare', 'check', 'hint', 'change'), 2), 'compare');
+});
+
+test('再現の次の一手: 記録は書き換えず、新しい記録を返す。知らない出来事は無視する', () => {
+  const start = ctx.questFlowStart();
+  const next = ctx.questFlowOn(start, 'target');
+  assert.notEqual(next, start);
+  assert.equal(start.heard, false);
+  assert.deepEqual(plain(ctx.questFlowOn(next, 'unknown')), plain(next));
+});
+
+// ---- どこで使われている音か ----
+
+test('使われている所: 実験・レシピはクエスト自身、再現は元の課題から引く', () => {
+  const tag = { usedIn: 'ファミコンのメロディ', usedFact: 'パルス波の幅は3種類。', refs: ['https://a.example/', 'https://b.example/'] };
+  assert.deepEqual(plain(ctx.questUsedIn(Object.assign({ id: 'q', kind: 'guide' }, tag), [])),
+    { tag: 'ファミコンのメロディ', fact: 'パルス波の幅は3種類。' });
+  const recipes = [Object.assign({ id: 'wobble', title: 'ウォブルベース' }, tag)];
+  assert.deepEqual(plain(ctx.questUsedIn({ id: 'wobble', kind: 'challenge', recipe: 'wobble' }, recipes)),
+    { tag: 'ファミコンのメロディ', fact: 'パルス波の幅は3種類。' });
+});
+
+test('使われている所: 書いていないクエストは null（空の札を出さない）', () => {
+  assert.equal(ctx.questUsedIn({ id: 'q', kind: 'learn' }, []), null);
+  assert.equal(ctx.questUsedIn({ id: 'gone', kind: 'challenge', recipe: 'gone' }, []), null);
+  assert.equal(ctx.questUsedIn({ id: 'p', kind: 'challenge', recipe: 'p' }, [{ id: 'p' }]), null);
+});
+
+test('使われている所: 事実の文は、実験・レシピではいつでも、再現ではクリアしたあとだけ出す（答えの手がかりになる）', () => {
+  assert.equal(ctx.questShowsFact({ kind: 'learn' }, false), true);
+  assert.equal(ctx.questShowsFact({ kind: 'guide' }, false), true);
+  assert.equal(ctx.questShowsFact({ kind: 'challenge' }, false), false);
+  assert.equal(ctx.questShowsFact({ kind: 'challenge' }, true), true);
+});

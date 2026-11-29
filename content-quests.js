@@ -22,6 +22,10 @@
 //     noEffect わざと「動かしても音が変わらない」ことを確かめるステップに付ける（聴こえる状態の点検から外す）
 //   insight   クリア後の一言（持ち帰る因果関係）
 //   recipe    （challenge のみ）元になる課題のID。クエストのIDと同じにする
+//   usedIn    （省略可）どこで使われている音か。題名の横に出す短い札（16字まで）。実在の機種・曲・身の回りの音との結びつき
+//   usedFact  usedIn の根拠になる事実（80字まで）。「説明」を開いたときに出す
+//   refs      usedFact の出どころのURL（2つ以上。画面には出さない）。裏の取れた事実だけを書く
+//             再現（challenge）の usedIn / usedFact / refs は、元の課題（content-recipes.js）に書く
 //
 // レシピ（guide）は done に near / is / ev だけを使う。手順どおりに最後まで進めた状態が、
 // そのままお手本の音になる（quest-engine.js の questFinalPatch が手順から導く）。
@@ -188,7 +192,7 @@ var QUESTS = [
         watch: 'oscA',
       },
       {
-        say: '「繰り返す」で鳴らしながら、「WT位置」を100%まで回そう',
+        say: '「ループ」で鳴らしながら、「WT位置」を100%まで回そう',
         focus: ['oscA.wtPos'],
         done: [{ id: 'oscA.wtPos', op: 'gte', value: 0.95, show: 1 }, { ev: 'play' }],
         learned: '最後は矩形に。回している間、音色が滑らかに変わり続けました。波形（素材）そのものが、少しずつ入れ替わっていくのがウェーブテーブルです。',
@@ -196,6 +200,12 @@ var QUESTS = [
       },
     ],
     insight: 'WT位置は「素材を選び直す」ノブ。サイン・三角・ノコギリ・矩形のときは、回しても音は変わりません。',
+    usedIn: 'Serumのウェーブテーブル',
+    usedFact: 'Serum のオシレーターも、波形の表を読む方式です。読む位置のノブは「WT Pos」で、表は最大256枚の波形でできています。',
+    refs: [
+      'https://www.soundonsound.com/reviews/xfer-records-serum',
+      'https://www.musicradar.com/news/tech/xfer-records-releases-serum-the-dream-plugin-synth-607401',
+    ],
   },
   {
     id: 'osc-tables', chapter: 'osc', kind: 'learn',
@@ -292,6 +302,12 @@ var QUESTS = [
       },
     ],
     insight: '音作りは「どの素材を、どの高さで鳴らすか」から始まる。',
+    usedIn: 'ファミコンのパルス波',
+    usedFact: 'ファミコンのパルス波は、幅を12.5%・25%・50%・75%から選べます。矩形は幅50%のパルスで、メロディは主にこの音で鳴らしました。',
+    refs: [
+      'https://www.nesdev.org/wiki/APU_Pulse',
+      'https://ja.wikipedia.org/wiki/ファミリーコンピュータ',
+    ],
   },
   { id: 'chip-bass', chapter: 'osc', kind: 'challenge', recipe: 'chip-bass' },
   { id: 'thin-pulse', chapter: 'osc', kind: 'challenge', recipe: 'thin-pulse' },
@@ -361,7 +377,7 @@ var QUESTS = [
         watch: 'filter',
       },
       {
-        say: '「繰り返す」で鳴らしながら、「カットオフ」を3〜6kHzへ上げよう',
+        say: '「ループ」で鳴らしながら、「カットオフ」を3〜6kHzへ上げよう',
         focus: ['filter.cutoff'],
         done: [{ id: 'filter.cutoff', op: 'gte', value: 3000, show: 4500 }, { id: 'filter.cutoff', op: 'lte', value: 6000 }, { ev: 'play' }],
         learned: '山が右へ動き、「ミュー」と声のように明るく変わりました。強調された山ごと動くので、ただ削るよりも変化がはっきり聴こえます。',
@@ -626,8 +642,61 @@ var QUESTS = [
     ],
     insight: '音の印象は、波形よりも「時間の形（エンベロープ）」で大きく変わる。',
   },
+  {
+    id: 'env-fc-bass', chapter: 'env', kind: 'guide',
+    title: 'ファミコンのベース',
+    goal: 'ファミコンの三角波のような、音量が「鳴らすか止めるか」だけの低いベースを作る',
+    intro: 'ファミコンの音源には、三角波を鳴らすチャンネルが1つあります。音量を変える仕組みが無く、鳴らすか止めるかだけ。ベースによく使われました。ENV1で、その形を作ります。',
+    audition: { notes: [48, 48, 55, 51, 53], dur: 0.3 },
+    init: {},
+    steps: [
+      {
+        say: 'OSC Aの「波形」を三角にして、弾こう',
+        focus: ['oscA.wave'],
+        done: [{ id: 'oscA.wave', op: 'is', value: 'tri' }, { ev: 'play' }],
+        learned: '角の取れた、柔らかい音になりました。本物のファミコンの三角波は、16段の階段でできた、もう少しクセのある音です。',
+        watch: 'oscA',
+      },
+      {
+        say: 'OSC Aの「オクターブ」を-1octにして、弾こう',
+        focus: ['oscA.octave'],
+        done: [{ id: 'oscA.octave', op: 'is', value: -1 }, { ev: 'play' }],
+        learned: '1オクターブ下がって、ベースの高さになりました。ファミコンの三角波も、同じ設定のパルス波より1オクターブ低く鳴る作りです。',
+        watch: 'oscA',
+      },
+      {
+        say: 'ENV1の「サステイン」を最大（100%）にして、弾こう',
+        focus: ['ampEnv.sustain'],
+        done: [{ id: 'ampEnv.sustain', op: 'near', value: 1 }, { ev: 'play' }],
+        learned: '押さえている間、音量が下がらなくなりました。三角波のチャンネルは音量を変えられないので、鳴っている間はずっと同じ大きさです。',
+        watch: 'ampEnv',
+      },
+      {
+        say: 'ENV1の「リリース」を最小（10ms）にして、弾こう',
+        focus: ['ampEnv.release'],
+        done: [{ id: 'ampEnv.release', op: 'near', value: 0.01 }, { ev: 'play' }],
+        learned: '離した瞬間に、音が止まるようになりました。音量を少しずつ下げることもできないので、音はスイッチのように切れます。',
+        watch: 'ampEnv',
+      },
+      {
+        say: '「今の音」のボタンを押して、フレーズとして聴こう',
+        focus: [],
+        done: [{ ev: 'play' }],
+        learned: 'ファミコンのベースの完成。ENV1を、サステイン最大・リリース最小の四角い形にして、「鳴らすか止めるか」だけの音量を作りました。',
+      },
+    ],
+    insight: '音量を変えられない音源を、ENV1で言えば「サステイン最大・リリース最小」。エンベロープの形は、音源の個性も言い表せます。',
+    usedIn: 'ファミコンの三角波',
+    usedFact: 'ファミコンの三角波のチャンネルは、音量を変えられません。鳴らすか止めるかだけで、ベースによく使われました。',
+    refs: [
+      'https://www.nesdev.org/wiki/APU_Triangle',
+      'https://ja.wikipedia.org/wiki/ファミリーコンピュータ',
+      'https://en.wikipedia.org/wiki/Video_game_music',
+    ],
+  },
   { id: 'pluck', chapter: 'env', kind: 'challenge', recipe: 'pluck' },
   { id: 'round-bass', chapter: 'env', kind: 'challenge', recipe: 'round-bass' },
+  { id: 'popcorn', chapter: 'env', kind: 'challenge', recipe: 'popcorn' },
 
   // ===== 4章 揺らす =====
   {
@@ -848,6 +917,12 @@ var QUESTS = [
       },
     ],
     insight: '矩形のLFO×音量＝刻み。サインなら滑らかなトレモロ、矩形ならオン・オフのゲートになる。',
+    usedIn: 'トランスゲート',
+    usedFact: '伸ばした音を細かくオン・オフして刻む効果は、トランスやハウスで「トランスゲート」と呼ばれます。',
+    refs: [
+      'https://www.musicradar.com/news/overused-production-technique-trance-gate',
+      'https://musicradar.com/how-to/gated-sequence-synth',
+    ],
   },
   {
     id: 'lfo-talk', chapter: 'lfo', kind: 'guide',
@@ -902,11 +977,71 @@ var QUESTS = [
     ],
     insight: 'LFO×WT位置＝動き続ける音色。テーブルを替えると、同じ揺らし方でも別の動きになります。',
   },
+  {
+    id: 'lfo-arp', chapter: 'lfo', kind: 'guide',
+    title: '高速アルペジオ',
+    goal: '2つの高さをすばやく切り替えて、音が重なって鳴っているように聴かせる',
+    intro: '昔のゲーム機は、同時に鳴らせる音が少ししかありません。そこで、和音の音をすばやく順番に鳴らして、和音の代わりにしました。LFO1の矩形の揺れで、同じ仕組みを作ります。',
+    audition: { notes: [48, 53, 55, 48], dur: 0.8 },
+    init: {},
+    steps: [
+      {
+        say: 'OSC Aの「波形」を矩形にして、弾こう',
+        focus: ['oscA.wave'],
+        done: [{ id: 'oscA.wave', op: 'is', value: 'square' }, { ev: 'play' }],
+        learned: '中が空洞のような、昔のゲーム機の素材を選びました。',
+        watch: 'oscA',
+      },
+      {
+        say: '「LFO1をノブにつなぐ」→光ったOSC Aの「ファイン」をクリックして、弾こう',
+        focus: ['@assign', 'oscA.fine'],
+        done: [{ id: 'mod1.src', op: 'is', value: 'lfo1' }, { id: 'mod1.dst', op: 'is', value: 'oscA.pitch' }, { ev: 'play' }],
+        learned: 'LFO1が音の高さを揺らし始めました。深さ50%なので、上下に半オクターブずつ、滑らかに行き来しています。',
+        watch: 'oscA',
+      },
+      {
+        say: 'LFO1の「波形」を矩形にして、弾こう',
+        focus: ['lfo1.shape'],
+        done: [{ id: 'lfo1.shape', op: 'is', value: 'square' }, { ev: 'play' }],
+        learned: '2つの高さを、カクカクと行き来するようになりました。高い方と低い方の間は、ちょうど1オクターブです。',
+        watch: 'oscA',
+      },
+      {
+        say: 'OSC Aの「半音」を+6stにして、弾こう',
+        focus: ['oscA.semi'],
+        done: [{ id: 'oscA.semi', op: 'is', value: 6 }, { ev: 'play' }],
+        learned: '低い方の音が、弾いた鍵盤の高さになりました。LFO1は、ノブの位置を中心に上下へ動かします。中心を半オクターブ上げたので、鍵盤の音と、その1オクターブ上を行き来します。',
+        watch: 'oscA',
+      },
+      {
+        say: 'LFO1の「速さ」を最大（20Hz）まで上げて、弾こう',
+        // 許容幅を狭くする（既定の幅だと14Hzでも通り、「1秒に約40回」と言えない）。18Hz以上で、1秒に36回以上
+        focus: ['lfo1.rateHz'],
+        done: [{ id: 'lfo1.rateHz', op: 'near', value: 20, tol: 0.02 }, { ev: 'play' }],
+        learned: '2つの音が細かく入れ替わり、重なって鳴っているように聴こえます。切り替えは1秒に約40回。本物のゲーム機では、最速で1秒に50〜60回です。',
+        watch: 'oscA',
+      },
+      {
+        say: '鍵盤でいろいろな高さを弾いて、聴いてみよう',
+        focus: [],
+        done: [{ ev: 'play' }],
+        learned: '高速アルペジオの完成。矩形のLFO1で音の高さを切り替えると、1つのオシレーターでも、2つの音が鳴っているように聴かせられます。',
+      },
+    ],
+    insight: '矩形のLFO×音の高さ＝2つの音の切り替え。速くすると、音が重なって鳴っているように聴こえます。',
+    usedIn: 'チップチューンのアルペジオ',
+    usedFact: '同時に鳴らせる音が少ない昔の音源では、和音の音をすばやく順番に鳴らして、和音の代わりにしました。',
+    refs: [
+      'https://www.nesdev.org/wiki/Arpeggio',
+      'https://en.wikipedia.org/wiki/Chiptune',
+    ],
+  },
   { id: 'tremolo', chapter: 'lfo', kind: 'challenge', recipe: 'tremolo' },
   { id: 'wobble', chapter: 'lfo', kind: 'challenge', recipe: 'wobble' },
   { id: 'vibrato-lead', chapter: 'lfo', kind: 'challenge', recipe: 'vibrato-lead' },
   { id: 'siren', chapter: 'lfo', kind: 'challenge', recipe: 'siren' },
   { id: 'pwm-pulse', chapter: 'lfo', kind: 'challenge', recipe: 'pwm-pulse' },
+  { id: 'ambulance', chapter: 'lfo', kind: 'challenge', recipe: 'ambulance' },
 
   // ===== 5章 組み立てる =====
   {
@@ -1090,10 +1225,71 @@ var QUESTS = [
     ],
     insight: '音作りは「素材→削る→時間→揺れ」の順で考える。この順番は、ほかのシンセでも同じです。',
   },
+  {
+    id: 'design-arp', chapter: 'design', kind: 'guide',
+    title: '動くアルペジオ',
+    goal: '短い音を続けて弾くたびに、明るさが少しずつ変わっていくアルペジオの音を作る',
+    intro: '短く切った音を並べるアルペジオに、ゆっくり動くフィルターを重ねます。同じ音型を繰り返しても、明るさが変わり続けるので、音が先へ進んでいくように聴こえます。',
+    audition: { notes: [45, 52, 57, 52, 45, 52, 57, 52], dur: 0.22 },
+    init: {},
+    steps: [
+      {
+        say: '素材: OSC Aの「波形」を矩形にして、弾こう',
+        focus: ['oscA.wave'],
+        done: [{ id: 'oscA.wave', op: 'is', value: 'square' }, { ev: 'play' }],
+        learned: '中が空洞のような、矩形の素材を選びました。',
+        watch: 'oscA',
+      },
+      {
+        say: '削る: 「カットオフ」を700Hz、「レゾナンス」を25%くらいにして、弾こう',
+        focus: ['filter.cutoff', 'filter.reso'],
+        done: [{ id: 'filter.cutoff', op: 'near', value: 700 }, { id: 'filter.reso', op: 'near', value: 0.25 }, { ev: 'play' }],
+        learned: 'こもった音になり、カットオフの位置に小さな山ができました。このあと、この山ごと明るさを動かします。',
+        watch: 'filter',
+      },
+      {
+        say: '揺れ: 「LFO1をノブにつなぐ」→光った「カットオフ」をクリックして、弾こう',
+        focus: ['@assign', 'filter.cutoff'],
+        done: [{ id: 'mod1.src', op: 'is', value: 'lfo1' }, { id: 'mod1.dst', op: 'is', value: 'filter.cutoff' }, { ev: 'play' }],
+        learned: '明るさが、1秒に2回のテンポで開いたり閉じたりし始めました。深さ50%で、カットオフは上下に2オクターブずつ動きます。',
+        watch: 'filter',
+      },
+      {
+        say: 'LFO1の「速さ」を0.25Hzくらいまで下げて、長めに弾こう',
+        // 許容幅を狭くする（既定の幅だと0.18〜0.36Hzで通り、「約4秒」と言えない）。0.21〜0.30Hzで、1往復は3.3〜4.8秒
+        focus: ['lfo1.rateHz'],
+        done: [{ id: 'lfo1.rateHz', op: 'near', value: 0.25, tol: 0.03 }, { ev: 'play' }],
+        learned: '約4秒で1往復する、ゆっくりした動きになりました。押さえ続けると、明るさがじわじわ変わっていきます。',
+        watch: 'filter',
+      },
+      {
+        say: '時間: ENV1の「サステイン」を0%にして、鍵盤を続けて弾こう',
+        focus: ['ampEnv.sustain'],
+        done: [{ id: 'ampEnv.sustain', op: 'near', value: 0 }, { ev: 'play' }],
+        learned: '押さえていても、すぐに消える短い音になりました。LFO1は止まらずに動いているので、弾くたびに明るさの違う音が鳴ります。',
+        watch: 'ampEnv',
+      },
+      {
+        say: '「今の音」のボタンを押して、アルペジオとして聴こう',
+        focus: [],
+        done: [{ ev: 'play' }],
+        learned: '動くアルペジオの完成。同じ音型の繰り返しでも、フィルターがゆっくり動くと、1音ごとに明るさが変わっていきます。',
+      },
+    ],
+    insight: '短い音の繰り返し＋ゆっくり動くフィルター。音型は同じでも、明るさの変化で音が先へ進んでいきます。',
+    usedIn: '『ストレンジャー・シングス』風',
+    usedFact: 'ドラマ『ストレンジャー・シングス』のテーマ曲は、1つのアルペジオが繰り返す間に、フィルターの動きで音色が変わっていきます。',
+    refs: [
+      'https://splice.com/blog/recreating-stranger-things-theme',
+      'https://mixdownmag.com.au/features/how-to-recreate-and-play-the-iconic-stranger-things-intro-theme/',
+      'https://www.soundonsound.com/techniques/scoring-stranger-things',
+    ],
+  },
   // チューニングは数セントを耳で合わせる課題。1章の最後に置くと、道のりの序盤で急に難しくなるので、ここに置く
   { id: 'tune-up', chapter: 'design', kind: 'challenge', recipe: 'tune-up' },
   { id: 'random-wah', chapter: 'design', kind: 'challenge', recipe: 'random-wah' },
   { id: 'laser', chapter: 'design', kind: 'challenge', recipe: 'laser' },
+  { id: 'busy-tone', chapter: 'design', kind: 'challenge', recipe: 'busy-tone' },
   { id: 'soft-keys', chapter: 'design', kind: 'challenge', recipe: 'soft-keys' },
   { id: 'talking-bass', chapter: 'design', kind: 'challenge', recipe: 'talking-bass' },
   { id: 'wt-pad', chapter: 'design', kind: 'challenge', recipe: 'wt-pad' },

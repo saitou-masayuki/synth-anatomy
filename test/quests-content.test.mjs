@@ -23,10 +23,10 @@ const KIND_ORDER = { learn: 0, guide: 1, challenge: 2 };
 // 道のりの順に進めたとき、ランクが上がる位置（設計書の表と同じ内容。実物から計算した値を写す）
 const EXPECTED_RANK_UPS = [
   'E→D 1本目 1-1 osc-hello 1点',
-  'D→C 10本目 2-2 filter-reso 15点',
-  'C→B 20本目 3-6 round-bass 35点',
-  'B→A 30本目 4-10 siren 59点',
-  'A→S 40本目 5-9 talking-bass 90点',
+  'D→C 12本目 2-4 filter-bass 18点',
+  'C→B 22本目 3-8 popcorn 40点',
+  'B→A 34本目 4-12 pwm-pulse 70点',
+  'A→S 45本目 5-10 soft-keys 102点',
 ];
 const STEP_QUESTS = () => QUESTS.filter((q) => q.kind === 'learn' || q.kind === 'guide');
 const where = (q, i) => `${q.id} ステップ${i + 1}`;
@@ -602,8 +602,8 @@ test('ランクが上がる位置は、設計書（docs/design.md「データと
       prev = r.rank;
     }
   });
-  assert.equal(order.length, 41);
-  assert.equal(ctx.questPlayerRank(QUESTS, RECIPES, done).total, 95);
+  assert.equal(order.length, 47);
+  assert.equal(ctx.questPlayerRank(QUESTS, RECIPES, done).total, 112);
   assert.deepEqual(ups, EXPECTED_RANK_UPS);
 });
 
@@ -624,10 +624,144 @@ test('WT位置を「〜まで回す」手順は、合格の境目で止めても
   }
 });
 
-test('「細いピコピコ音」のお手本は、幅20%のフレームのちょうど上にある', () => {
+test('「細いピコピコ音」のお手本は、幅25%のフレームのちょうど上にある（ファミコンやゲームボーイが実際に出せる幅）', () => {
   const full = ctx.recipeFullTarget(RECIPES.find((r) => r.id === 'thin-pulse'));
   const table = ctx.WAVETABLES[full['oscA.wave']];
   const x = full['oscA.wtPos'] * (table.frames.length - 1);
   assert.equal(x, Math.round(x), 'フレームの途中（2枚を混ぜた音）になっている');
-  assert.equal(table.frameLabels[x], '20%');
+  assert.equal(table.frameLabels[x], '25%');
+});
+
+// ---- 実在の音と結びつけたクエスト（2026-11-29） ----
+// 本人の言葉:「ふぁみこんとかでよく使われる音とかこのゲームで使われている音とか、この曲で使われている音とかってのが
+// 鍛えるのコーナーで表示されるともっといい」。札（usedIn）と事実（usedFact）は、出どころ（refs）で裏の取れたものだけを書く。
+// 数字を書いた事実は、お手本の値と下で照合する
+
+// 実験・レシピはクエスト自身、再現は元の課題に書く
+function usedSources() {
+  return QUESTS.map((q) => ({ q, src: q.kind === 'challenge' ? RECIPES.find((r) => r.id === q.recipe) : q }));
+}
+
+test('実在の音の札は、短い札・事実の文・出どころ2つ以上を、必ずそろえて持つ', () => {
+  for (const { q, src } of usedSources()) {
+    const has = ['usedIn', 'usedFact', 'refs'].filter((k) => src[k] !== undefined);
+    if (has.length === 0) continue;
+    assert.equal(has.length, 3, `${q.id}: usedIn / usedFact / refs のどれかが欠けている`);
+    assert.ok(src.usedIn.length > 0 && src.usedIn.length <= 16, `${q.id}: 札が16字を超える（${src.usedIn.length}字）`);
+    assert.ok(src.usedFact.length <= 80 && src.usedFact.endsWith('。'), `${q.id}: 事実の文が長い（${src.usedFact.length}字）か、文で終わっていない`);
+    assert.ok(Array.isArray(src.refs) && new Set(src.refs).size >= 2, `${q.id}: 出どころが2つに満たない`);
+    for (const url of src.refs) assert.match(url, /^https:\/\/[^\s]+$/, `${q.id}: 出どころが https の住所ではない`);
+    // 札は題名の横に並ぶ。題名とまったく同じ言葉を札にしない（同じ言葉が2つ並ぶだけになる）
+    assert.notEqual(src.usedIn, ctx.questInfo(q, RECIPES).title, `${q.id}: 札が題名と同じ`);
+    // 再現クエストに書いても画面に出ない（札は元の課題から引く）。書く場所の取り違えを防ぐ
+    if (q.kind === 'challenge') assert.equal(q.usedIn, undefined, `${q.id}: 再現の札は、元の課題（content-recipes.js）に書く`);
+  }
+});
+
+test('実在の音の札は、どの章にもあり、3つの種類（実験・レシピ・再現）のどれにも付いている', () => {
+  const tagged = usedSources().filter(({ src }) => src.usedIn);
+  assert.ok(tagged.length >= 12, `札の付いたクエストが ${tagged.length} 本しかない`);
+  for (const c of QUEST_CHAPTERS) {
+    assert.ok(tagged.some(({ q }) => q.chapter === c.id), `${c.id}: 実在の音と結びついたクエストが無い`);
+  }
+  for (const kind of Object.keys(KIND_ORDER)) {
+    assert.ok(tagged.some(({ q }) => q.kind === kind), `${kind}: 実在の音と結びついたクエストが無い`);
+  }
+  // 札は重複させない（同じ札が並ぶと、どれがどの音か分からない）
+  const tags = tagged.map(({ src }) => src.usedIn);
+  assert.equal(new Set(tags).size, tags.length, '札が重複している');
+});
+
+test('指示文の「」で囲んだ名前は、画面のノブ・設定の名前か、帯やラックのボタンの名前と同じ', () => {
+  // 指示文（say）は帯に出る。前の名前（「繰り返す」など）が残っていると、画面のどれのことか分からない
+  const names = new Set(ctx.PARAMS.map((p) => p.name));
+  for (const button of ['見本', '手本', '今の音', '聴き比べ', 'ループ', '答え合わせ', 'ヒント', '次へ', '道のり', '説明', 'LFO1をノブにつなぐ']) names.add(button);
+  for (const q of STEP_QUESTS()) {
+    q.steps.forEach((step, i) => {
+      for (const m of step.say.matchAll(/「([^」]*)」/g)) {
+        assert.ok(names.has(m[1]), `${where(q, i)}: 「${m[1]}」という名前の部品は画面に無い`);
+      }
+    });
+  }
+});
+
+const cents = (ratio) => 1200 * Math.log2(ratio);
+const PITCH_RANGE = ctx.MOD_DESTS.find((d) => d.id === 'oscA.pitch').range; // 深さ100%のときの上下の幅（セント）
+const CUTOFF_RANGE = ctx.MOD_DESTS.find((d) => d.id === 'filter.cutoff').range;
+const noteHz = (n) => 440 * Math.pow(2, (n - 69) / 12);
+
+test('「救急車のサイレン」のお手本は、決まり（960Hzと770Hzを0.65秒ずつ）と同じ間隔・同じ速さ', () => {
+  const r = RECIPES.find((x) => x.id === 'ambulance');
+  const full = ctx.recipeFullTarget(r);
+  assert.equal(full['mod1.dst'], 'oscA.pitch');
+  assert.equal(full['lfo1.shape'], 'square', '2つの音を行き来するのは、矩形の揺れ');
+  // 矩形の揺れは、中心から上下へ同じ幅で動かす。2音の間隔 = 深さ × 幅 × 2
+  const interval = Math.abs(full['mod1.amt']) * PITCH_RANGE * 2;
+  assert.ok(Math.abs(interval - cents(960 / 770)) < 10, `2音の間隔 ${interval.toFixed(0)} セントが、決まりの ${cents(960 / 770).toFixed(0)} セントから離れている`);
+  assert.ok(Math.abs(1 / full['lfo1.rateHz'] - 1.3) < 0.03, `1往復 ${(1 / full['lfo1.rateHz']).toFixed(2)} 秒が、決まりの1.3秒から離れている`);
+  // 許容誤差は既定より狭い（既定のままだと、半音1つ〜7つの間隔がすべて合格になる）
+  assert.ok(r.tol <= 0.03);
+  // お手本のフレーズは、本物に近い高さ（960Hzと770Hzの間）を中心に鳴る
+  const center = noteHz(r.audition.notes[0]) * Math.pow(2, full['oscA.octave'] + full['oscA.semi'] / 12);
+  assert.ok(center > 770 && center < 960, `中心の高さ ${center.toFixed(0)}Hz`);
+});
+
+test('「話し中の音」のお手本は、決まり（400Hz±20Hzを、0.5秒鳴らして0.5秒休む）と同じ', () => {
+  const r = RECIPES.find((x) => x.id === 'busy-tone');
+  const full = ctx.recipeFullTarget(r);
+  assert.equal(full['oscA.wave'], 'sine');
+  assert.equal(full['mod1.dst'], 'oscA.level');
+  assert.equal(full['lfo1.shape'], 'square', 'スイッチのように鳴ったり止まったりするのは、矩形の揺れ');
+  assert.equal(full['lfo1.rateHz'], 1, '矩形の1Hz = 0.5秒鳴って0.5秒休む');
+  assert.equal(full['mod1.amt'], 1, '深さ100%で、休む側の音量が0になる');
+  const hz = noteHz(r.audition.notes[0]) * Math.pow(2, full['oscA.octave'] + full['oscA.semi'] / 12);
+  assert.ok(Math.abs(hz - 400) <= 20, `お手本のフレーズの高さ ${hz.toFixed(0)}Hz が、400Hz±20Hz の外`);
+});
+
+test('「はじける音」のお手本は、公開されている作り方（矩形・サステイン0・ごく短いディケイ）のとおり', () => {
+  const full = ctx.recipeFullTarget(RECIPES.find((x) => x.id === 'popcorn'));
+  assert.equal(full['oscA.wave'], 'square');
+  assert.equal(full['ampEnv.sustain'], 0);
+  assert.ok(full['ampEnv.decay'] <= 0.15, 'ディケイが長いと、はじける音にならない');
+});
+
+test('「ファミコンのベース」の完成形は、三角波・1オクターブ下・音量は「鳴らすか止めるか」だけ', () => {
+  const final = questFinalPatch(QUESTS.find((q) => q.id === 'env-fc-bass'));
+  assert.equal(final['oscA.wave'], 'tri');
+  assert.equal(final['oscA.octave'], -1);
+  assert.equal(final['ampEnv.sustain'], 1, '押さえている間、音量が下がらない');
+  assert.ok(final['ampEnv.release'] <= 0.03, '離した瞬間に止まる');
+});
+
+test('「高速アルペジオ」の完成形は、弾いた鍵盤の音と、その1オクターブ上を、1秒に約40回切り替える', () => {
+  const q = QUESTS.find((x) => x.id === 'lfo-arp');
+  const final = questFinalPatch(q);
+  assert.equal(final['mod1.dst'], 'oscA.pitch');
+  assert.equal(final['lfo1.shape'], 'square');
+  const half = Math.abs(final['mod1.amt']) * PITCH_RANGE; // 中心から上下への幅
+  assert.equal(half * 2, 1200, '2つの音の間が、ちょうど1オクターブではない');
+  // 中心を半オクターブ上げてあるので、低い方が鍵盤の高さ・高い方がその1オクターブ上になる
+  const centerCents = final['oscA.octave'] * 1200 + final['oscA.semi'] * 100 + final['oscA.fine'];
+  assert.equal(centerCents - half, 0, '低い方の音が、弾いた鍵盤の高さになっていない');
+  assert.equal(centerCents + half, 1200);
+  // 速さの手順は、合格の境目でも1秒に35回以上の切り替え（説明の「約40回」と言える範囲）
+  const rate = q.steps.find((step) => step.done.some((c) => c.id === 'lfo1.rateHz')).done.find((c) => c.id === 'lfo1.rateHz');
+  const edge = ctx.denormParam('lfo1.rateHz', ctx.normParam('lfo1.rateHz', rate.value) - rate.tol);
+  assert.equal(rate.value, 20);
+  assert.ok(edge * 2 >= 35, `合格の境目 ${edge.toFixed(1)}Hz では、切り替えが1秒に ${(edge * 2).toFixed(0)} 回しかない`);
+});
+
+test('「動くアルペジオ」の完成形は、説明のとおり（カットオフが上下に2オクターブずつ・約4秒で1往復・短く切れる音）', () => {
+  const q = QUESTS.find((x) => x.id === 'design-arp');
+  const final = questFinalPatch(q);
+  assert.equal(final['mod1.dst'], 'filter.cutoff');
+  assert.equal(Math.abs(final['mod1.amt']) * CUTOFF_RANGE, 2400, 'カットオフの動く幅が、上下に2オクターブずつではない');
+  assert.equal(final['ampEnv.sustain'], 0);
+  const rate = q.steps.find((step) => step.done.some((c) => c.id === 'lfo1.rateHz')).done.find((c) => c.id === 'lfo1.rateHz');
+  for (const sign of [-1, 1]) {
+    const edge = ctx.denormParam('lfo1.rateHz', ctx.normParam('lfo1.rateHz', rate.value) + sign * rate.tol);
+    assert.ok(1 / edge > 3 && 1 / edge < 5, `合格の境目 ${edge.toFixed(2)}Hz では、1往復が ${(1 / edge).toFixed(1)} 秒になり「約4秒」と言えない`);
+  }
+  // つないだ直後の説明「1秒に2回のテンポ」は、LFO1の速さの最初の値（2Hz）のこと
+  assert.equal(ctx.defaultPatch()['lfo1.rateHz'], 2);
 });

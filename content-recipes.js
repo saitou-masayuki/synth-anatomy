@@ -11,6 +11,9 @@
 //   insight   完成後に表示する、その音の核心となる因果関係の一言
 //   tol       （任意）答え合わせの許容誤差の上書き。半音1個のズレ（正規化1/24≒0.042）を
 //             区別したい課題などで、既定のRECIPE_DEFAULT_TOL(0.06)より狭める
+//   usedIn    （任意）どこで使われている音か。題名の横に出す短い札（16字まで）。実在の機種・曲・身の回りの音との結びつき
+//   usedFact  usedIn の根拠になる事実（80字まで）。答えの手がかりになるので、再現ではクリアしたあとに出す
+//   refs      usedFact の出どころのURL（2つ以上。画面には出さない）。裏の取れた事実だけを書く
 //
 // ヒント段階2（「まだズレているブロック」の提示）は、recipeJudgeAll()で実行時に
 // 動的に求まるため、コンテンツとしては持たない。
@@ -83,6 +86,12 @@ var RECIPES = [
       filter: 'カットオフ付近だけを残すタイプに変えて、1kHz前後に合わせてみて。レゾナンスを上げると細さが際立ちます',
     },
     insight: 'バンドパスは真ん中だけ残すフィルターです。上も下も削れると、電話やラジオの音になります。',
+    usedIn: '電話の声の帯域',
+    usedFact: '電話が通す音は、およそ300Hzから3.4kHzまで。それより低い音と高い音は、届きません。',
+    refs: [
+      'https://en.wikipedia.org/wiki/Voice_frequency',
+      'https://its.ntia.gov/publications/download/scw97b.pdf',
+    ],
   },
   {
     id: 'tremolo',
@@ -106,6 +115,12 @@ var RECIPES = [
       filter: 'カットオフを少し下げて、耳あたりを整えてみて',
     },
     insight: 'LFOをOSCの音量につなぐと、音量が周期的に揺れます。これがトレモロの正体でした。',
+    usedIn: 'ギターアンプのトレモロ',
+    usedFact: '音量を周期的に揺らす効果がトレモロです。古いフェンダーのギターアンプでは、この効果に「Vibrato」と書かれていました。',
+    refs: [
+      'https://en.wikipedia.org/wiki/Tremolo',
+      'https://en.wikipedia.org/wiki/Fender_Rhodes',
+    ],
   },
   {
     id: 'wobble',
@@ -128,6 +143,12 @@ var RECIPES = [
       ampEnv: 'サステインを上げて、鳴りっぱなしにしてみて',
     },
     insight: 'LFOをカットオフにつなぐと、フィルターが自動で開閉します。これがウォブルの正体でした。',
+    usedIn: 'ダブステップのベース',
+    usedFact: 'ダブステップのウォブルベースは、テンポに合わせたLFOで、ローパスフィルターのカットオフを揺らして作ります。',
+    refs: [
+      'https://www.soundonsound.com/techniques/dubstep-secrets',
+      'https://www.musicradar.com/how-to/lfo-wobble-bass',
+    ],
   },
   {
     id: 'random-wah',
@@ -209,6 +230,12 @@ var RECIPES = [
       lfo1: 'LFO1の波形を、徐々に上がって一気に戻るものにして、速さはかなりゆっくり（0.6Hzくらい）に',
     },
     insight: 'ノコギリ波のLFOは「上がって、一気に戻る」を繰り返します。音の高さに深くつなぐと、サイレンやライザー（せり上がっていく効果音）になります。',
+    usedIn: 'ダブ・サイレン',
+    usedFact: 'レゲエやダブで鳴らされる「ダブ・サイレン」は、1つの発振器の音程をLFOで動かす、小さなシンセです。',
+    refs: [
+      'https://en.wikipedia.org/wiki/Dub_siren',
+      'https://www.circuitbenders.co.uk/forsale/dubsiren.html',
+    ],
   },
   {
     id: 'wt-pad',
@@ -233,6 +260,12 @@ var RECIPES = [
       filter: 'カットオフを少しだけ下げて、まぶしさを取ってみて',
     },
     insight: 'LFOでWT位置を揺らすと、音色そのものが動き続けます。これがモーションパッドの正体でした。',
+    usedIn: 'PPGのウェーブテーブル',
+    usedFact: '波形の表の中を動いて音色を変えるシンセは、1978年にPPGのヴォルフガング・パルムが作ったものが最初期です。',
+    refs: [
+      'https://en.wikipedia.org/wiki/PPG_Wave',
+      'https://en.wikipedia.org/wiki/Wavetable_synthesis',
+    ],
   },
   {
     id: 'chip-bass',
@@ -247,6 +280,12 @@ var RECIPES = [
       oscA: '波形を矩形にして、オクターブを1つ下げてみて',
     },
     insight: '矩形は奇数番目の倍音だけを含む、中が空洞のような音です。同じ素材でも、オクターブで高さを変えるとメロディにもベースにもなります。',
+    usedIn: 'セガのゲーム機の音源',
+    usedFact: 'セガのマスターシステムやゲームギアの音源チップ（SN76489）が鳴らせるのは、矩形波3つとノイズ1つです。',
+    refs: [
+      'https://en.wikipedia.org/wiki/Texas_Instruments_SN76489',
+      'https://www.smspower.org/Development/SN76489',
+    ],
   },
   {
     id: 'laser',
@@ -319,13 +358,20 @@ var RECIPES = [
     difficulty: 1,
     audition: { notes: [60, 64, 67, 64], dur: 0.3 },
     init: {},
-    // WT位置75% = パルスの幅20%。0%（幅50%＝矩形と同じ音）をお手本にしない（基本波形でも作れてしまう）
-    target: { 'oscA.wave': 'wt.pulse', 'oscA.wtPos': 0.75, 'oscA.octave': 1 },
+    // WT位置62.5% = パルスの幅25%（表の6枚目のちょうど上）。ファミコンやゲームボーイが実際に出せる幅に合わせている。
+    // 0%（幅50%＝矩形と同じ音）をお手本にしない（基本波形でも作れてしまう）
+    target: { 'oscA.wave': 'wt.pulse', 'oscA.wtPos': 0.625, 'oscA.octave': 1 },
     approach: '音の高さと、音色の細さを聴いてみましょう。OSC出口の波形の点線（お手本）で、山の幅も見比べられます',
     blockHints: {
-      oscA: '波形をWTパルスにして、WT位置を75%くらい（幅20%）まで上げてみて。オクターブも1つ上げます',
+      oscA: '波形をWTパルスにして、WT位置を63%くらい（幅25%）まで上げてみて。オクターブも1つ上げます',
     },
     insight: 'パルスの幅を細くすると、同じ四角い波でも細く鼻にかかった音になります。昔のゲーム機は、この幅の違いで音色を使い分けていました。',
+    usedIn: 'ゲームボーイのパルス波',
+    usedFact: 'ゲームボーイのパルス波は、幅を12.5%・25%・50%・75%から選べます。25%と75%は、同じ音に聴こえます。',
+    refs: [
+      'https://gbdev.io/pandocs/Audio_Registers.html',
+      'https://en.wikipedia.org/wiki/Chiptune',
+    ],
   },
   {
     id: 'pwm-pulse',
@@ -349,5 +395,99 @@ var RECIPES = [
       lfo1: '速さを少しゆっくり（0.8Hzくらい）にしてみて',
     },
     insight: 'LFOでWT位置を揺らすと、幅の違うパルスの間を行き来して、音色そのものがうねります。パルスの幅を揺らすシンセの定番の技（PWM）に似た音です。',
+    usedIn: 'シンセのPWM',
+    usedFact: 'パルスの幅をLFOで揺らす機能は「PWM」と呼ばれ、Roland の Juno-106 などに付いています。',
+    refs: [
+      'https://www.roland.com/uk/blog/roland-icon-series-juno-106-synthesizer/',
+      'https://www.soundonsound.com/techniques/synthesizing-strings-pwm-string-sounds',
+    ],
+  },
+  // ---- ここから、実在の音と結びつけた課題（2026-11-29）。出どころは refs。旋律は、実在の曲と同じ並びにしない ----
+  {
+    id: 'popcorn',
+    title: 'はじける音',
+    goal: 'ポップコーンがはじけるような、ごく短い「ポッ」という音',
+    difficulty: 1,
+    // 音階を上がるだけの短いフレーズ（『ポップコーン』の旋律は使わない）
+    audition: { notes: [60, 62, 64, 65, 67], dur: 0.18 },
+    init: {},
+    // 公開されている再現の手順（MusicRadar・Syntorial）: 矩形、サステイン0、ごく短いディケイ。
+    // リリースは入れない（1音が鳴り切る長さで弾く間は、音に出ない）
+    target: { 'oscA.wave': 'square', 'ampEnv.sustain': 0, 'ampEnv.decay': 0.1 },
+    approach: '音の長さと、音色の中身を聴いてみましょう。お手本は、鍵盤を押さえている間ずっと鳴っているでしょうか',
+    blockHints: {
+      oscA: '波形を矩形にしてみて',
+      ampEnv: 'サステインを0%まで下げて、ディケイを100msくらいまで短くしてみて',
+    },
+    insight: 'サステインを0にしてディケイを短くすると、音は「ポッ」とはじけて消えます。短さだけで、音は打楽器のように聴こえます。',
+    usedIn: '『ポップコーン』の音',
+    usedFact: '1972年に世界でヒットした『ポップコーン』のメロディは、モーグ・シンセサイザーの、短くはじける音で演奏されています。',
+    refs: [
+      'https://www.musicradar.com/how-to/how-to-recreate-classic-synth-sounds-on-hardware-or-softsynths',
+      'https://www.syntorial.com/preset-recipe/hot-butter-popcorn-lead/',
+      'https://en.wikipedia.org/wiki/Popcorn_(instrumental)',
+    ],
+  },
+  {
+    id: 'ambulance',
+    title: '救急車のサイレン',
+    goal: '「ピーポー、ピーポー」と、高い音と低い音が入れ替わる救急車のサイレン',
+    difficulty: 2,
+    // 2つの音の間隔（深さ）と入れ替わる速さが、この音の中身。既定の許容誤差(0.06)だと深さ4〜28%（半音1つ〜7つ）で通るので狭める。
+    // 0.03なら、深さ10〜22%（半音2つ半〜5つ）・速さ0.64〜0.92Hz
+    tol: 0.03,
+    audition: { notes: [69], dur: 5 },
+    // ラの鍵盤（A4）で、本物に近い高さ（880Hzの上下）になるように、1オクターブ上げてある
+    init: { 'oscA.octave': 1 },
+    // 決まり: 960Hzと770Hzを0.65秒ずつ（1往復1.3秒 = 0.77Hz）。2音の間隔は382セント。
+    // 矩形のLFOは中心から上下へ同じ幅で動かすので、深さ16%（±192セント）で384セントになる
+    target: {
+      'ampEnv.sustain': 1,
+      'mod1.src': 'lfo1', 'mod1.dst': 'oscA.pitch', 'mod1.amt': 0.16,
+      'lfo1.shape': 'square', 'lfo1.rateHz': 0.77,
+    },
+    approach: '音程が滑らかに動いているか、2つの高さをカクッと行き来しているかを聴いてみましょう。1往復にかかる時間も数えてみましょう',
+    blockHints: {
+      ampEnv: 'サステインを上げて、鳴りっぱなしにしてみて',
+      mod: '「LFO1をノブにつなぐ」を押して、OSC Aの「ファイン」（音の高さ）のノブをクリックしてみて。深さは16%くらい。2つの音の間が、半音4つ分ほどになります',
+      lfo1: 'LFO1の波形を、2つの値を行き来するものにして、速さを0.77Hzくらい（1.3秒で1往復）にしてみて',
+    },
+    insight: '矩形のLFOを音の高さにつなぐと、2つの音を行き来します。間隔は深さで、入れ替わる速さはLFO1の速さで決まります。',
+    usedIn: '日本の救急車',
+    usedFact: '日本の救急車の「ピーポー」は、960Hzと770Hzの2つの音を、0.65秒ずつ交互に鳴らす決まりです。',
+    refs: [
+      'https://www.tfd.metro.tokyo.lg.jp/content/safetyreport/000007279.pdf',
+      'https://www.tfd.metro.tokyo.lg.jp/content/safetyreport/000007152.pdf',
+    ],
+  },
+  {
+    id: 'busy-tone',
+    title: '話し中の音',
+    goal: '電話の「ツー、ツー、ツー」という、話し中の音',
+    difficulty: 2,
+    // ソの鍵盤（G4 = 392Hz）は、決まりの400Hz±20Hzの内側
+    audition: { notes: [67], dur: 5 },
+    init: {},
+    // 決まり: 400Hzを1分に60回の断続、鳴っている割合50%（0.5秒鳴って0.5秒休む = 矩形の1Hz）
+    target: {
+      'oscA.wave': 'sine', 'ampEnv.sustain': 1,
+      'mod1.src': 'lfo1', 'mod1.dst': 'oscA.level', 'mod1.amt': 1,
+      'lfo1.shape': 'square', 'lfo1.rateHz': 1,
+    },
+    approach: '音色に倍音があるか、音量が滑らかに揺れているか、スイッチのように切れているかを聴いてみましょう',
+    blockHints: {
+      oscA: '波形を、倍音の無いものにしてみて',
+      ampEnv: 'サステインを上げて、鳴りっぱなしにしてみて',
+      mod: '「LFO1をノブにつなぐ」を押して、OSC Aの「レベル」（音量）のノブをクリックしてみて。深さは目いっぱい（100%近く）に',
+      lfo1: 'LFO1の波形を、2つの値を行き来するものにして、速さを1Hz（1秒に1回）にしてみて',
+    },
+    insight: '矩形のLFOを音量に深くつなぐと、音がスイッチのように鳴ったり止まったりします。速さ1Hzなら、0.5秒鳴って0.5秒休みます。',
+    usedIn: '日本の電話',
+    usedFact: '電話の話し中の音は、400Hzの音を0.5秒鳴らして0.5秒休む、と国の規則で決まっています。',
+    refs: [
+      'https://laws.e-gov.go.jp/law/360M50001000030',
+      'https://www.ntt-west.co.jp/gisanshi/analog/pdf/analog_gisanshi_06_02.pdf',
+      'https://ja.wikipedia.org/wiki/話中音',
+    ],
   },
 ];
