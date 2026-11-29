@@ -2295,8 +2295,7 @@ function applyMode(mode) {
   saveSettings();
 }
 
-// 明るさはタブごとに覚える（使う = settings.theme / 鍛える = settings.themeTrain）。
-// 既定は「使う」が暗い機材風、「鍛える」が明るい教材風で、どちらのタブにいるかがひと目で分かる
+// 明るさはタブごとに覚える（使う = settings.theme / 鍛える = settings.themeTrain）。既定はどちらも暗い画面
 function applyThemeForView() {
   const root = document.documentElement;
   root.dataset.theme = lesson.view === 'make' ? settings.themeTrain : settings.theme;
