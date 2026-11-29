@@ -403,12 +403,13 @@ var Viz = (() => {
       const row = document.querySelector('.route-row[data-slot="' + route.slot + '"]');
       const knobEl = knobElForDest(route.dst);
       if (row && row.offsetWidth && knobEl) {
-        const a = centerOf(row, mainRect);
+        const a = centerOf(row.closest('.block'), mainRect);
         const b = centerOf(knobEl, mainRect);
-        const p0 = { x: a.x, y: a.top };
+        const offset = MOD_SLOTS[route.src].indexOf(route.slot) === 0 ? -8 : 8;
+        const p0 = { x: a.x + offset, y: a.top };
         const p1 = { x: b.x, y: b.y + 26 };
         const c1 = { x: p0.x, y: p0.y - 70 };
-        const c2 = { x: p1.x, y: p1.y + 70 };
+        const c2 = { x: p1.x, y: Math.min(p0.y - 8, p1.y + 70) };
         const d = bezierPath(p0, c1, c2, p1);
         const glow = mk('path', { d, class: 'mod-line-glow ' + route.src, 'stroke-width': 7, opacity: 0.2 });
         const core = mk('path', { d, class: 'mod-line-core ' + route.src, 'stroke-width': 1.8, opacity: 0.7 });

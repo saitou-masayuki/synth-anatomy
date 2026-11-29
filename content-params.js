@@ -302,14 +302,3 @@ function completePatch(saved) {
   }
   return patch;
 }
-
-function patchFromUrl(url) {
-  const text = url.searchParams.get('patch') ?? new URLSearchParams(url.hash.slice(1)).get('patch');
-  if (!text) return null;
-  try {
-    const saved = JSON.parse(text);
-    return saved && typeof saved === 'object' && !Array.isArray(saved) ? completePatch(saved) : null;
-  } catch {
-    return null;
-  }
-}

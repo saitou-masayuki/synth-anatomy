@@ -175,6 +175,7 @@ test('最悪の費用の計算には、システムの指示・質問・画面�
 
 test('システムの指示は、費用の計算に使った大きさの上限に収まっている', () => {
   const bytes = askByteLength(ASK_SYSTEM_PROMPT);
+  assert.ok(ASK_LIMITS.systemBytes <= 11000);
   assert.ok(bytes <= ASK_LIMITS.systemBytes, `システムの指示が ${bytes} バイト（上限 ${ASK_LIMITS.systemBytes}）`);
   assert.ok(bytes > 1500, 'システムの指示が短すぎる（アプリの決まりが入っていない）');
 });
@@ -237,6 +238,27 @@ test('システムの指示に書いた「向き」は、この音源で本当�
   const says = (text) => assert.ok(ASK_SYSTEM_PROMPT.includes(text), `システムの指示に「${text}」が無い`);
   const { PARAMS, lfoValue, envHeldValue } = engine;
   const param = (id) => PARAMS.find((p) => p.id === id);
+  says('プラスなら上がって戻り、マイナスなら下がって戻る');
+  says('サステインが高いと押している間は動いたまま');
+  says('戻る速さはディケイ、ゆっくり動き始めるにはアタック');
+  says('つないでいないときや深さ0%では音は変わらない');
+  says('同じノブへの動きは足し算');
+  const p = engine.defaultPatch();
+  const adsr = engine.envelopeAdsr(p, 'env2');
+  for (const sign of [1, -1]) {
+    const route = { range: 1200, amt: sign };
+    const at = (t) => engine.modContribution(route, envHeldValue(adsr, t));
+    assert.equal(at(adsr.attack), sign * 1200);
+    assert.ok(Math.abs(at(1)) < 1);
+  }
+  assert.ok(envHeldValue({ ...adsr, attack: 1 }, 0.1) < 0.11);
+  assert.ok(envHeldValue({ ...adsr, decay: 1.2 }, 0.2) > envHeldValue(adsr, 0.2));
+  assert.equal(envHeldValue({ ...adsr, sustain: 1 }, 1), 1);
+  assert.equal(engine.resolveModRoutes(p).length, 0);
+  Object.assign(p, engine.modAssignChanges(p, 'oscA.wtPos', 'env2'), { 'mod3.amt': 0 });
+  assert.equal(engine.resolveModRoutes(p).length, 0);
+  Object.assign(p, engine.modAssignChanges(p, 'oscA.wtPos'), { 'mod3.amt': 0.5, 'oscA.wtPos': 0.2 });
+  assert.equal(engine.modulatedWtPos(p, engine.resolveModRoutes(p), { lfo1: 1, env2: 1 }), 0.7);
   // LFO1 のノコギリは、上がってから一気に戻る形だけ。下がる音は、深さをマイナスにして作る
   says('ノコギリは、プラスなら上がってすぐ戻る、マイナスなら下がってすぐ戻る');
   const saw = Array.from({ length: 20 }, (_, i) => lfoValue('saw', i / 20, 1));

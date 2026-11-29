@@ -12,12 +12,17 @@ var RECIPE_DEFAULT_TOL = 0.06;
 // 判定幅そのものを広げないよう、正規化空間で十分小さい値に固定する。
 var RECIPE_TOL_EPSILON = 1e-12;
 
+// 深さのノブはどちらも mod ブロックの部品だが、ヒントと答え合わせは動かした元ごとに知らせる。
+function recipeParamBlock(id) {
+  return MOD_SOURCE[id.split('.')[0]] === 'env2' ? 'env2Mod' : paramById(id)?.block;
+}
+
 // targetのparamIdから、関係するブロック名の一覧を重複なく返す
 function recipeTargetBlocks(target) {
   const blocks = new Set();
   for (const id of Object.keys(target)) {
     const def = paramById(id);
-    if (def) blocks.add(def.block);
+    if (def) blocks.add(recipeParamBlock(id));
   }
   return [...blocks];
 }
@@ -116,8 +121,9 @@ function recipeEquivalentPatch(patch, target, tol) {
       for (const id of Object.keys(target)) if (id.startsWith(src + '.')) set(id, target[id]);
     }
   }
-  if ('ampEnv.decay' in target && target['ampEnv.sustain'] >= 0.99 && out['ampEnv.sustain'] >= 0.99) {
-    set('ampEnv.decay', target['ampEnv.decay']);
+  for (const block of ['ampEnv', 'env2']) {
+    const decay = block + '.decay', sustain = block + '.sustain';
+    if (decay in target && target[sustain] >= 0.99 && out[sustain] >= 0.99) set(decay, target[decay]);
   }
   if ('lfo1.shape' in target) {
     const smooth = (shape) => shape === 'sine' || shape === 'tri';
@@ -184,7 +190,7 @@ function recipeJudgeAll(rawPatch, target, tol) {
   const t = tol === undefined ? RECIPE_DEFAULT_TOL : tol;
   const offBlocks = new Set();
   for (const [id, distance] of Object.entries(recipeDistances(rawPatch, target, tol))) {
-    if (distance > t + RECIPE_TOL_EPSILON) offBlocks.add(paramById(id).block);
+    if (distance > t + RECIPE_TOL_EPSILON) offBlocks.add(recipeParamBlock(id));
   }
   return [...offBlocks];
 }
@@ -210,7 +216,7 @@ function recipeTotalDistance(rawPatch, target, tol, fullTarget) {
 // tol = 課題の許容誤差（渡さないと、高さの合計が既定の幅で「同じ」とみなされ、不合格なのに近さ1になることがある）
 function recipeBlockCloseness(rawPatch, target, block, tol) {
   const distances = recipeDistances(rawPatch, target, tol);
-  const ids = Object.keys(distances).filter((id) => paramById(id).block === block);
+  const ids = Object.keys(distances).filter((id) => recipeParamBlock(id) === block);
   if (ids.length === 0) return 1;
   return Math.max(0, 1 - Math.max(...ids.map((id) => distances[id])));
 }
@@ -225,7 +231,7 @@ function recipeBlockHintKind(rawPatch, recipe, block) {
   const distances = recipeDistances(rawPatch, recipeFullTarget(recipe), recipe.tol);
   const taskOff = Object.keys(recipe.target).some((id) => {
     const def = paramById(id);
-    return def && def.block === block && distances[id] > t + RECIPE_TOL_EPSILON;
+    return def && recipeParamBlock(id) === block && distances[id] > t + RECIPE_TOL_EPSILON;
   });
   return taskOff ? 'target' : 'extra';
 }

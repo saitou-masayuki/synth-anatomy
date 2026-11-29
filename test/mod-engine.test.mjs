@@ -367,3 +367,22 @@ test('ENV2のリングは基準位置から片側へ、LFO1は両側へ動く', 
     assert.equal(ctx.modRingPosition(route, patch, -1), 0.5 - amt * 0.5);
   }
 });
+
+test('各元につき空いている行は1つだけ。1本外したら残ったつなぎを先に見せる', () => {
+  for (const [src, slots] of Object.entries(ctx.MOD_SLOTS)) {
+    const [first, second] = slots;
+    const patch = defaultPatch();
+    const visible = () => Array.from(ctx.modVisibleSlots(patch, slots));
+    assert.deepEqual(visible(), [first]);
+    Object.assign(patch, ctx.modAssignChanges(patch, 'oscA.pitch', src));
+    assert.deepEqual(visible(), [first, second]);
+    Object.assign(patch, ctx.modAssignChanges(patch, 'oscA.level', src));
+    patch[first + '.amt'] = 0;
+    assert.deepEqual(visible(), [first, second]);
+    Object.assign(patch, ctx.modUnassignChanges(first));
+    assert.deepEqual(visible(), [second, first]);
+    Object.assign(patch, ctx.modUnassignChanges(second));
+    assert.deepEqual(visible(), [first]);
+    assert.deepEqual(Array.from(ctx.modVisibleSlots(patch, [second])), [second]);
+  }
+});

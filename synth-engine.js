@@ -445,6 +445,7 @@ var SynthEngine = (() => {
     }
     if (MOD_SOURCE[block]) {
       const m = field === 'amt' && modNodes.find((x) => x.route.slot === block);
+      // 既存の線はゲインだけを滑らかに変える。深さ0との行き来では、音声ノード自体を外す・作る必要がある。
       if (m && value !== 0) {
         m.route.amt = value;
         smoothSet(m.dg.gain, modContribution(m.route, 1), def.smoothing);

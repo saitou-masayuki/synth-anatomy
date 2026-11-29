@@ -76,7 +76,7 @@ function envValue(adsr, tOn, tOff) {
   return heldAtRelease * Math.exp(-3 * tOff / adsr.release);
 }
 
-// 深さを0にしても、選んだつなぎ先は覚えておく。
+// 深さ0は一時的に動きを止める操作。つなぎ先を残せば、同じ深さのノブを戻すだけで聴き比べられる。
 function modWiredDest(patch, slot = 'mod1') {
   if (patch[slot + '.src'] !== MOD_SOURCE[slot]) return null;
   const dst = patch[slot + '.dst'];
@@ -95,6 +95,14 @@ function modConnections(patch) {
   return routes;
 }
 
+// つないだ順に枠を移し替えると、操作中のノブまで移ってしまう。表示の順だけを決める。
+function modVisibleSlots(patch, slots) {
+  const wired = slots.filter((slot) => modWiredDest(patch, slot));
+  const free = slots.find((slot) => !wired.includes(slot));
+  return free ? [...wired, free] : wired;
+}
+
+// 音源は寄与がない線に音声ノードを作らない。画面は深さを戻せるよう modConnections を使う。
 function resolveModRoutes(patch) {
   return modConnections(patch).filter((r) => r.amt !== 0);
 }
@@ -122,6 +130,7 @@ function modRingPosition(route, patch, value) {
   }
 }
 
+// つないだ瞬間に動きが聴こえるよう、深さが0の枠には50%を入れる。調整済みの値はつなぎ直しても引き継ぐ。
 var MOD_ASSIGN_DEFAULT_AMT = 0.5;
 function modAssignChanges(patch, dest, src = 'lfo1', allowed = MOD_SLOTS[src]) {
   const slots = MOD_SLOTS[src].filter((slot) => allowed.includes(slot));
@@ -132,6 +141,7 @@ function modAssignChanges(patch, dest, src = 'lfo1', allowed = MOD_SLOTS[src]) {
     [slot + '.amt']: patch[slot + '.amt'] || MOD_ASSIGN_DEFAULT_AMT };
 }
 
+// 行を外しても深さは残す。次につなぐとき、直前に聴いた深さから続けられる。
 function modUnassignChanges(slot = 'mod1') {
   return { [slot + '.src']: 'none', [slot + '.dst']: 'none' };
 }

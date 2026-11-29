@@ -23,15 +23,15 @@ const KIND_ORDER = { learn: 0, guide: 1, challenge: 2 };
 // 道のりの順に進めたとき、ランクが上がる位置（設計書の表と同じ内容。実物から計算した値を写す）
 const EXPECTED_RANK_UPS = [
   'E→D 1本目 1-1 osc-hello 1点',
-  'D→C 12本目 2-4 filter-bass 18点',
-  'C→B 22本目 3-8 popcorn 40点',
-  'B→A 34本目 4-12 pwm-pulse 70点',
-  'A→S 45本目 5-10 soft-keys 102点',
+  'D→C 14本目 2-6 radio 24点',
+  'C→B 30本目 4-8 tremolo 54点',
+  'B→A 45本目 5-10 acid-pluck 89点',
+  'A→S 60本目 6-10 soft-keys 138点',
 ];
 const STEP_QUESTS = () => QUESTS.filter((q) => q.kind === 'learn' || q.kind === 'guide');
 const where = (q, i) => `${q.id} ステップ${i + 1}`;
 // 画面に直接のつまみが無いパラメーター（「LFO1をノブにつなぐ」ボタンで操作する）
-const ASSIGN_ONLY = ['mod1.src', 'mod1.dst'];
+const ASSIGN_ONLY = Object.keys(ctx.MOD_SOURCE).flatMap((s) => [s + '.src', s + '.dst']);
 // 配線の行き先 → 配線するときにクリックするノブ（画面と同じく、content-params.js の MOD_DESTS から取る）
 const DEST_KNOB = Object.fromEntries(ctx.MOD_DESTS.map((d) => [d.id, d.knob]));
 
@@ -237,9 +237,10 @@ test('光らせる部品（focus）は、そのステップで実際に操作す
         assert.ok(def && def.phase === 1 && !ASSIGN_ONLY.includes(f), `${where(q, i)}: focus ${f} は画面に部品が無い`);
       }
       for (const c of paramConds(step)) {
+        if (c.keep) continue; // 前の手順でつないだ先。外したときにだけ、つなぎ直す行を光らせる。
         if (ASSIGN_ONLY.includes(c.id)) {
           assert.ok(focus.includes('@assign'), `${where(q, i)}: 配線の条件があるのに「つなぐ」ボタンを光らせていない`);
-          if (c.id === 'mod1.dst' && c.value !== 'none') {
+          if (c.id.endsWith('.dst') && c.value !== 'none') {
             assert.ok(focus.includes(DEST_KNOB[c.value]), `${where(q, i)}: 配線先のノブ ${DEST_KNOB[c.value]} を光らせていない`);
           }
         } else {
@@ -259,7 +260,7 @@ test('どのステップも、出した時点ではまだ達成されておら�
     questWalk(q).forEach(({ before, after }, i) => {
       assert.equal(questStepMet(q.steps[i], before, {}), false, `${where(q, i)}: 出した時点で達成済みになっている`);
       for (const c of paramConds(q.steps[i])) {
-        assert.equal(questCondMet(c, after), true, `${where(q, i)}: 手本どおりに操作しても ${c.id} の条件を満たせない`);
+        assert.equal(questCondMet(c, after, null, q.steps[i]), true, `${where(q, i)}: 手本どおりに操作しても ${c.id} の条件を満たせない`);
       }
       // つまみを操作するステップは、手本どおりの操作で実際に何かが変わる
       if (paramConds(q.steps[i]).length > 0) {
@@ -326,7 +327,9 @@ function audibilityProblems(step, after, before) {
   const touches = (...list) => list.some((id) => ids.includes(id));
   const problems = [];
   const routes = resolveModRoutes(after);
-  const route = routes[0] || null;
+  const lfoRoutes = routes.filter((r) => r.src === 'lfo1');
+  const lfoControls = touches('lfo1.shape', 'lfo1.rateHz');
+  const lfoSlots = ctx.MOD_SLOTS.lfo1.filter((slot) => touches(slot + '.amt', slot + '.dst'));
   const type = after['filter.type'];
   const cutoff = after['filter.cutoff'];
   const noHarmonics = ctx.wtHarmonicRatio(after['oscA.wave'], after['oscA.wtPos']) < ctx.wtHarmonicRatio('wt.basic', THIN_BASIC_POS);
@@ -349,21 +352,29 @@ function audibilityProblems(step, after, before) {
     problems.push('波形やWT位置を変えても、音色がほとんど変わらない');
   }
   if (touches('ampEnv.decay') && after['ampEnv.sustain'] > 0.7) problems.push('サステインが高すぎて、ディケイの変化が聴こえない');
-  if (touches('lfo1.shape', 'lfo1.rateHz', 'mod1.amt', 'mod1.dst')) {
-    const unwiring = step.done.some((c) => c.id === 'mod1.dst' && c.value === 'none');
-    // 揺れていた音を、深さ0にして止めるステップ。止まること自体が聴こえる変化なので、問題にしない
-    // （速さや波形を同時に変えるステップは、揺れが無くなれば確かめようがないので、見逃さない）
-    const stopping = !!before && resolveModRoutes(before).length > 0 && !route
-      && touches('mod1.amt') && !touches('lfo1.shape', 'lfo1.rateHz');
-    if (!route && !unwiring && !stopping) problems.push('LFOがどこにもつながっていない（または深さ0）ので、変えても音が揺れない');
-    if (after['ampEnv.sustain'] < 0.5) problems.push('サステインが低すぎて、揺れを聴く前に音が消える');
-  }
-  if (route && touches('lfo1.shape', 'lfo1.rateHz', 'mod1.amt', 'mod1.dst', 'filter.cutoff')) {
-    if (route.dst === 'filter.cutoff' && type === 'lp12' && cutoff > 5000) {
-      problems.push('カットオフが高すぎて、LFOで揺らしても明るさの変化がほとんど聴こえない');
+  const envControl = ids.some((id) => id.startsWith('env2.'));
+  const envSlots = ctx.MOD_SLOTS.env2.filter((slot) => touches(slot + '.amt', slot + '.dst'));
+  const envRoutes = routes.filter((r) => r.src === 'env2');
+  if (envControl && !envRoutes.length) problems.push('ENV2が音を動かしていない');
+  for (const slot of envSlots) {
+    if (!envRoutes.some((r) => r.slot === slot) && !(before && resolveModRoutes(before).some((r) => r.slot === slot))) {
+      problems.push(slot + 'が音を動かしていない');
     }
-    if (route.dst === 'filter.cutoff' && noHarmonics) problems.push('倍音の無い波形なので、カットオフを揺らしても音色が変わらない');
-    if (route.dst === 'oscA.wtPos' && !ctx.wtIsTable(after['oscA.wave'])) problems.push('波形がウェーブテーブルでないので、WT位置を揺らしても音が変わらない');
+  }
+  if (before && envControl && !envRoutes.some((r) => motionDifference(before, after, r.dst) > 1e-6)) {
+    problems.push('ENV2を回しても、最初の1秒の音が変わらない');
+  }
+  if (lfoControls && !lfoRoutes.length) problems.push('LFO1が音を動かしていない');
+  if ((lfoControls || lfoSlots.length) && after['ampEnv.sustain'] < 0.5) problems.push('音量が下がり、揺れを聴きにくい');
+  for (const slot of lfoSlots) {
+    const previous = before && resolveModRoutes(before).find((r) => r.slot === slot);
+    if (!previous && !routes.some((r) => r.slot === slot)) problems.push(slot + 'が音を動かしていない');
+  }
+  for (const route of routes) {
+    if (!(lfoControls && route.src === 'lfo1') && !touches(route.slot + '.dst', route.slot + '.amt', route.dst)) continue;
+    if (route.dst === 'filter.cutoff' && type === 'lp12' && cutoff > 5000) problems.push('カットオフが高すぎる');
+    if (route.dst === 'filter.cutoff' && noHarmonics) problems.push('倍音が少なく、明るさが変わらない');
+    if (route.dst === 'oscA.wtPos' && !ctx.wtIsTable(after['oscA.wave'])) problems.push('基本波形ではWT位置が効かない');
   }
   return problems;
 }
@@ -449,6 +460,15 @@ test('聴こえる状態の点検は、音に効かない組み合わせを実�
   assert.deepEqual(audibilityProblems(cut, Object.assign({}, base, { 'oscA.wave': 'wt.pulse', 'oscA.wtPos': 0, 'filter.cutoff': 800 })), []);
   const rate = { done: [{ id: 'lfo1.rateHz', op: 'gte', value: 8 }] };
   assert.ok(audibilityProblems(rate, Object.assign({}, base, { 'lfo1.rateHz': 8 })).length > 0, '配線なしのLFOの速さを見逃した');
+  // ほかの元や別の枠が鳴っていても、操作する枠の音が動くとは限らない。
+  const lfoOnly = Object.assign({}, base, ctx.modAssignChanges(base, 'oscA.pitch'));
+  const envDecay = { done: [{ id: 'env2.decay', op: 'near', value: 1.2 }] };
+  assert.ok(audibilityProblems(envDecay, lfoOnly, base).length);
+  for (const slot of ['mod2', 'mod4']) {
+    assert.ok(audibilityProblems({ done: [{ id: slot + '.amt', op: 'near', value: 0.8 }] }, lfoOnly, lfoOnly).length);
+  }
+  const held = { ...lfoOnly, ...ctx.modAssignChanges(lfoOnly, 'oscA.pitch', 'env2'), 'env2.sustain': 1 };
+  assert.ok(audibilityProblems(envDecay, { ...held, 'env2.decay': 1.2 }, held).length);
   const hp = { done: [{ id: 'filter.type', op: 'is', value: 'hp12' }] };
   assert.ok(audibilityProblems(hp, Object.assign({}, base, { 'filter.type': 'hp12' })).length > 0, '18kHzのハイパス（無音）を見逃した');
   // 深さを0にするステップ: 揺れていた音を止めるなら聴こえる変化。もともと揺れていないなら、何も変わらない
@@ -561,7 +581,7 @@ test('画面と教材の表記を漢字にそろえる', () => {
 
 test('画面に常設する本文の文字数を抑える', () => {
   const count = visibleHtmlText().replace(/\s/g, '').length;
-  assert.ok(count > 0 && count <= 334, String(count));
+  assert.ok(count > 0 && count <= 354, String(count));
 });
 
 // ---- ウェーブテーブルを増やした段階のクエスト（2026-11-29・段階1） ----
@@ -602,8 +622,8 @@ test('ランクが上がる位置は、設計書（docs/design.md「データと
       prev = r.rank;
     }
   });
-  assert.equal(order.length, 47);
-  assert.equal(ctx.questPlayerRank(QUESTS, RECIPES, done).total, 112);
+  assert.equal(order.length, 62);
+  assert.equal(ctx.questPlayerRank(QUESTS, RECIPES, done).total, 148);
   assert.deepEqual(ups, EXPECTED_RANK_UPS);
 });
 
@@ -658,10 +678,10 @@ test('実在の音の札は、短い札・事実の文・出どころ2つ以上�
   }
 });
 
-test('実在の音の札は、どの章にもあり、3つの種類（実験・レシピ・再現）のどれにも付いている', () => {
+test('実在の音の札は、従来の各章にあり、3つの種類（実験・レシピ・再現）のどれにも付いている', () => {
   const tagged = usedSources().filter(({ src }) => src.usedIn);
   assert.ok(tagged.length >= 12, `札の付いたクエストが ${tagged.length} 本しかない`);
-  for (const c of QUEST_CHAPTERS) {
+  for (const c of QUEST_CHAPTERS.filter((chapter) => chapter.id !== 'motion')) {
     assert.ok(tagged.some(({ q }) => q.chapter === c.id), `${c.id}: 実在の音と結びついたクエストが無い`);
   }
   for (const kind of Object.keys(KIND_ORDER)) {
@@ -675,7 +695,7 @@ test('実在の音の札は、どの章にもあり、3つの種類（実験・�
 test('指示文の「」で囲んだ名前は、画面のノブ・設定の名前か、帯やラックのボタンの名前と同じ', () => {
   // 指示文（say）は帯に出る。前の名前（「繰り返す」など）が残っていると、画面のどれのことか分からない
   const names = new Set(ctx.PARAMS.map((p) => p.name));
-  for (const button of ['見本', '手本', '今の音', '聴き比べ', 'ループ', '答え合わせ', 'ヒント', '次へ', '道のり', '説明', 'LFO1をノブにつなぐ']) names.add(button);
+  for (const button of ['見本', '手本', '今の音', '聴き比べ', 'ループ', '答え合わせ', 'ヒント', '次へ', '道のり', '説明', 'LFO1をノブにつなぐ', 'ENV2をノブにつなぐ', 'もう1か所つなぐ']) names.add(button);
   for (const q of STEP_QUESTS()) {
     q.steps.forEach((step, i) => {
       for (const m of step.say.matchAll(/「([^」]*)」/g)) {
@@ -835,7 +855,7 @@ test('道のりの順に進めたとき、見せる手順と耳で合わせる�
   const count = { learn: { play: 0, show: 0, ear: 0 }, guide: { play: 0, show: 0, ear: 0 } };
   for (const m of modesInPathOrder()) count[m.q.kind][m.mode] += 1;
   // 内容を足したら、ここと docs/design.md の「耳で合わせる手順」の数字を、実物から数え直して写す
-  assert.deepEqual(count, { learn: { play: 4, show: 45, ear: 26 }, guide: { play: 9, show: 7, ear: 33 } });
+  assert.deepEqual(count, { learn: { play: 5, show: 50, ear: 33 }, guide: { play: 9, show: 9, ear: 47 } });
 });
 
 test('clues を show にしているのは、決めた5本だけ（最初の1本・波形の比べ・原因を探す3本）', () => {
@@ -882,8 +902,8 @@ test('耳で合わせる手順の手本は、ほかのノブをどう動かし�
     const fixed = questStepFixed(m.step, walk[m.i].before);
     // 入った時点の音・最初の状態・完成形の、どれに重ねても合格する
     for (const live of [walk[m.i].before, defaultPatch(), questFinalPatch(m.q)]) {
-      const sample = questStepSample(fixed, live);
-      assert.ok(paramConds(m.step).every((c) => questCondMet(c, sample)), `${where(m.q, m.i)}: 手本の設定が、手順の条件を満たさない`);
+      const sample = questStepSample(fixed, live, m.step);
+      assert.ok(paramConds(m.step).every((c) => questCondMet(c, sample, null, m.step)), `${where(m.q, m.i)}: 手本の設定が、手順の条件を満たさない`);
     }
   }
 });
@@ -894,8 +914,8 @@ test('耳で合わせる手順の答えが、その間に画面へ出る言葉�
     const walk = questWalk(m.q)[m.i];
     const moving = questStepDemoIds(m.step, walk.before);
     const answers = ctx.questStepChips(m.step, walk.after, {})
-      .filter((c) => c.type !== 'play' && moving.includes(c.type === 'wire' ? 'mod1.dst' : c.id))
-      .map((c) => c.text.replace(/^[↑↓] /, '').replace(/^LFO1 → /, ''));
+      .filter((c) => c.type !== 'play' && moving.includes(c.id || 'mod1.dst'))
+      .map((c) => c.text.replace(/^[↑↓] /, '').replace(/^(LFO1|ENV2) → /, ''));
     const shown = [m.q.title, m.q.usedIn, m.q.usedFact, m.q.intro, m.i > 0 ? m.q.steps[m.i - 1].learned : ''].filter(Boolean);
     for (const a of answers) {
       const numeric = /^[0-9.+\-−]/.test(a);
@@ -921,4 +941,127 @@ test('高さのノブを2つ以上使う手順は、クリア済みのやり直�
     });
   }
   assert.ok(found >= 2, '高さのノブを2つ使う手順が見つからない（内容が変わった）');
+});
+
+test('動かす章は指定の順の15本。出どころを確かめていない札は付けない', () => {
+  const ids = 'env2-connect env2-decay env2-amount env2-pitch lfo-two motion-mix motion-pluck motion-kick motion-growl acid-pluck env-zap tom open-pad growl-bass moving-pad'.split(' ');
+  const chapter = QUEST_CHAPTERS.at(-2);
+  assert.deepEqual(plain(chapter), { id: 'motion', title: '動かす', tag: 'MOTION' });
+  const quests = QUESTS.filter((q) => q.chapter === chapter.id);
+  assert.deepEqual(plain(quests.map((q) => q.id)), ids);
+  assert.equal(quests.map((q) => questRank(q, RECIPES)).join(''), 'DDDDDDCCCBBAASS');
+  for (const q of quests) {
+    const r = RECIPES.find((r) => r.id === q.id) || q;
+    for (const key of ['usedIn', 'usedFact', 'refs']) assert.equal(r[key], undefined);
+  }
+});
+
+test('つなぐ順番を逆にしても、動かす章の判定・近さ・目印は同じ音を指す', () => {
+  for (const q of QUESTS.filter((q) => q.chapter === 'motion')) {
+    const r = RECIPES.find((r) => r.id === q.id);
+    const solved = r ? ctx.recipeFullTarget(r) : questFinalPatch(q);
+    const flipped = { ...solved };
+    for (const [a, b] of Object.values(ctx.MOD_SLOTS)) {
+      for (const field of ['src', 'dst', 'amt']) {
+        flipped[a + '.' + field] = solved[b + '.' + field];
+        flipped[b + '.' + field] = solved[a + '.' + field];
+      }
+    }
+    if (r) {
+      assert.deepEqual(plain(ctx.recipeJudgeAll(flipped, solved, r.tol)), [], q.id);
+      for (const block of ctx.recipeTargetBlocks(r.target)) assert.equal(ctx.recipeBlockCloseness(flipped, solved, block, r.tol), 1);
+    } else if (q.kind === 'guide') {
+      assert.equal(questFirstUnmetStep(q, flipped), -1, q.id);
+      assert.deepEqual(plain(ctx.questStrayParams(q, flipped)), [], q.id);
+      for (const step of q.steps) {
+        for (const c of paramConds(step).filter((c) => c.id.endsWith('.amt'))) {
+          const targets = ctx.questKnobTargets(step, flipped);
+          assert.ok(Object.keys(targets).some((id) => id.endsWith('.amt') && flipped[id] === c.value), q.id);
+        }
+      }
+    }
+  }
+});
+
+// 音源と同じ式で、鍵盤を押し続けた最初の1秒を1msずつ比べる。
+// ENV2は終わりの値が同じでも、頭の数十msで高さや明るさが大きく違う。
+function motionDifference(before, after, dst) {
+  function trajectory(patch) {
+    const routes = resolveModRoutes(patch).filter((r) => r.dst === dst);
+    const env = ctx.envelopeAdsr(patch, 'env2');
+    return (t) => {
+      const values = {
+        env2: ctx.envHeldValue(env, t),
+        lfo1: ctx.lfoValue(patch['lfo1.shape'], t * patch['lfo1.rateHz'], 1),
+      };
+      const sum = routes.reduce((n, r) => n + ctx.modContribution(r, values[r.src]), 0);
+      if (dst === 'filter.cutoff') return 1200 * Math.log2(ctx.clampParam(dst, patch[dst] * 2 ** (sum / 1200)));
+      if (dst === 'oscA.pitch') return sum;
+      if (dst === 'oscA.level') return 20 * Math.log10(Math.max(0.0001, patch[dst] * Math.min(2, Math.max(0, 1 + sum))));
+      return ctx.wtIsTable(patch['oscA.wave']) ? ctx.clampParam(dst, patch[dst] + sum) : 0;
+    };
+  }
+  const a = trajectory(before), b = trajectory(after);
+  let peak = 0;
+  for (let ms = 1; ms <= 1000; ms++) peak = Math.max(peak, Math.abs(a(ms / 1000) - b(ms / 1000)));
+  return peak;
+}
+
+test('動かす章の各操作は合格の境目でも、最初の1秒で聴き分けられる変化を作る', () => {
+  const minimum = { 'filter.cutoff': 600, 'oscA.pitch': 100, 'oscA.level': 3, 'oscA.wtPos': 0.08 };
+  for (const q of STEP_QUESTS().filter((q) => q.chapter === 'motion')) {
+    questWalk(q).forEach(({ before, after }, i) => {
+      const step = q.steps[i];
+      const routes = resolveModRoutes(after);
+      for (const c of paramConds(step)) {
+        const [block, field] = c.id.split('.');
+        if (field === 'src' || c.keep) continue;
+        const slot = ctx.questActualId(c.id, after, step).split('.')[0];
+        const related = routes.filter((r) => r.slot === slot || r.src === block);
+        if (ctx.MOD_SOURCE[block] || block === 'env2' || block === 'lfo1') {
+          assert.ok(related.length, where(q, i) + ': つなぎが無効');
+        }
+        const values = c.op === 'near' ? [-1, 0, 1].map((sign) => ctx.denormParam(c.id, ctx.normParam(c.id, c.value) + sign * c.tol)) : [c.value];
+        for (const value of values) {
+          const edge = { ...after, [ctx.questActualId(c.id, after, step)]: value };
+          if (['attack', 'decay', 'release', 'rateHz'].includes(field)) {
+            assert.ok(Math.max(value / before[c.id], before[c.id] / value) >= 1.5, where(q, i) + ': 時間の差が小さい');
+          }
+          const dests = related.map((r) => r.dst);
+          if (c.id === 'filter.cutoff') dests.push(c.id);
+          for (const dst of dests) {
+            assert.ok(motionDifference(before, edge, dst) >= minimum[dst], where(q, i) + ': ' + dst);
+          }
+          if (c.id === 'ampEnv.sustain' || c.id === 'ampEnv.decay') {
+            const [a, b] = [before, edge].map((p) => ctx.envelopeAdsr(p, 'ampEnv'));
+            const audible = Array.from({ length: 100 }, (_, j) => (j + 1) / 100).some((t) => {
+              const x = ctx.envHeldValue(a, t), y = ctx.envHeldValue(b, t);
+              return Math.max(x, y) > 0.1 && Math.abs(20 * Math.log10(x / y)) >= 3;
+            });
+            assert.ok(audible, where(q, i) + ': 音量の差が小さい');
+          }
+          if (c.id === 'filter.reso') {
+            assert.ok(Math.abs(value - before[c.id]) >= 0.2 && edge['filter.cutoff'] <= 3000, where(q, i));
+          }
+        }
+      }
+    });
+  }
+});
+
+test('動かす章では、つなぎを外したり深さを0にしたまま、その動きを聴いたことにはならない', () => {
+  const q = (id) => QUESTS.find((quest) => quest.id === id);
+  for (const [id, i, slot] of [
+    ['env2-connect', 0, 'mod3'], ['env2-connect', 1, 'mod3'], ['env2-decay', 1, 'mod3'],
+    ['lfo-two', 1, 'mod1'], ['lfo-two', 1, 'mod2'], ['motion-mix', 1, 'mod3'],
+    ['motion-growl', 2, 'mod2'],
+  ]) {
+    const after = questWalk(q(id))[i].after;
+    for (const change of [ctx.modUnassignChanges(slot), { [slot + '.amt']: 0 }]) {
+      const silent = { ...after, ...change };
+      assert.ok(!questStepMet(q(id).steps[i], silent, { play: true }), id + ' ' + slot);
+      const repaired = { ...silent, ...ctx.questStepChanges(q(id).steps[i], silent) };
+      assert.ok(questStepMet(q(id).steps[i], repaired, { play: true }), id + 'の見本がつなぎを直せない');
+    }
+  }
 });

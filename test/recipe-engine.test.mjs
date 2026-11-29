@@ -489,3 +489,11 @@ test('具体的なヒントの出し分け: 課題のノブが合っていて、
   const bass = { init: {}, target: { 'oscA.wave': 'square', 'oscA.octave': -1 } };
   assert.equal(ctx.recipeBlockHintKind(Object.assign(defaultPatch(), bass.target, { 'oscA.semi': 1 }), bass, 'oscA'), 'target');
 });
+
+test('ENV2のサステインが100%なら、押している間に効かないディケイの違いを数えない', () => {
+  const full = { ...defaultPatch(), 'env2.sustain': 1, 'env2.attack': 1.2,
+    'mod3.src': 'env2', 'mod3.dst': 'filter.cutoff', 'mod3.amt': 0.6 };
+  assert.deepEqual(plain(recipeJudgeAll({ ...full, 'env2.decay': 3 }, full)), []);
+  const falling = { ...full, 'env2.sustain': 0.4 };
+  assert.ok(recipeJudgeAll({ ...falling, 'env2.decay': 3 }, falling).includes('env2'));
+});

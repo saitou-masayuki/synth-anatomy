@@ -527,11 +527,13 @@ test('知らせる文は、画面の言葉の決まりに合っている', () =>
 
 import { createHash } from 'node:crypto';
 
+const legacyQuests = QUESTS.filter((q) => q.chapter !== 'motion');
+
 // 段階1で採った結果。手順を動かす前後、再現の開始音と完成音を全件比較する。
 test('既存47本の判定・レシピの比較・Claudeに渡す文を保つ', () => {
-  assert.equal(QUESTS.length, 47);
+  assert.equal(legacyQuests.length, 47);
   const results = { quest: [], recipe: [], context: [] };
-  for (const q of QUESTS) {
+  for (const q of legacyQuests) {
     const r = RECIPES.find((item) => item.id === q.recipe);
     const state = { quest: q, recipe: r, title: (r || q).title };
     if (r) {
@@ -571,8 +573,8 @@ test('ENV2と2本目のつなぎ先・深さを、使った枠だけClaudeに渡
   assert.ok(askByteLen(lines.join('\n')) < 2400);
 });
 
-test('現在の47本はすべて、ENV2を隠してLFO1の1本目を使う', () => {
-  for (const q of QUESTS) {
+test('従来の47本はすべて、ENV2を隠してLFO1の1本目を使う', () => {
+  for (const q of legacyQuests) {
     const recipe = RECIPES.find((r) => r.id === q.recipe);
     assert.deepEqual(plain(ctx.modPanelLayout(ctx.questUsedParamIds(q, recipe))),
       { slots: ['mod1'], env2: false }, q.id);
@@ -583,4 +585,11 @@ test('ENV2だけをつないだときはLFO1の空き枠をClaudeに渡さない
   const p = patchWith({ 'mod4.src': 'env2', 'mod4.dst': 'oscA.level', 'mod4.amt': 0.2 });
   const line = askPatchLines(p).find((s) => s.startsWith('LFO1:'));
   assert.doesNotMatch(line, /深さ|つなぎ先/);
+});
+
+test('画面にENV2があれば、未接続の状態も伝え、つなぐ手順の質問例はENV2になる', () => {
+  const q = quest('env2-connect');
+  const state = { quest: q, session: { stepIdx: 0 }, env2Visible: true, patch: defaultPatch() };
+  assert.match(askContextText(state), /ENV2: [^\n]*つなぎ先 なし/);
+  assert.match(askPlaceholder(state), /ENV2とは/);
 });

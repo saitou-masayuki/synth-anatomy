@@ -58,7 +58,7 @@ function askCleanQuestion(text) {
 
 // ノブと設定の今の値を、ブロックごとの行にする。名前と値の書き方は画面と同じ（PARAMS と fmtValue）。
 // つなぐ元・つなぎ先は画面に部品が無いので、LFO1 の行に「つなぎ先」として書く
-function askPatchLines(patch) {
+function askPatchLines(patch, env2Visible) {
   const p = patch || {};
   const routes = modConnections(p);
   const legacy = routes.every((r) => r.slot === 'mod1');
@@ -74,7 +74,10 @@ function askPatchLines(patch) {
     }
     if (MOD_SLOTS[block]) {
       const connections = routes.filter((r) => r.src === block);
-      if (block === 'env2' && !connections.length) continue;
+      if (block === 'env2' && !connections.length) {
+        if (!env2Visible) continue;
+        parts.push('つなぎ先 なし');
+      }
       for (const r of connections) {
         if (r.slot === 'mod1') continue;
         parts.push('つなぎ先 ' + describeDestName(r.dst), '深さ ' + fmtValue(r.slot + '.amt', r.amt));
@@ -139,7 +142,7 @@ function askContextText(state) {
   }
   if (used && used.fact && questShowsFact(q, !!state.done)) tail.push('その音が使われている所: ' + used.fact);
   for (const hint of state.hints || []) tail.push('開いたヒント: ' + hint.label + ' ' + hint.text);
-  return askClip(head.concat(askPatchLines(state.patch), tail).join('\n'), ASK_CTX_BYTES);
+  return askClip(head.concat(askPatchLines(state.patch, state.env2Visible), tail).join('\n'), ASK_CTX_BYTES);
 }
 
 // 入力欄の例。Claude へ送られることが分かるようにし、今の手順で触るノブの名前を例に使う
@@ -148,8 +151,10 @@ function askPlaceholder(state) {
   const q = state && state.quest;
   const step = q && !state.recipe && !state.done && state.session && q.steps && q.steps[state.session.stepIdx];
   if (step) {
-    const chip = questStepChips(step, state.patch || {}, {}).find((c) => c.type === 'param');
-    if (chip) name = paramById(chip.id).name;
+    const chips = questStepChips(step, state.patch || {}, {});
+    const knob = chips.find((c) => c.type === 'param');
+    if (knob) name = paramById(knob.id).name;
+    else if (chips.some((c) => c.type === 'wire' && c.text.startsWith('ENV2') && !c.kept)) name = 'ENV2';
   }
   return 'Claude に質問（例: ' + name + 'とは？）';
 }

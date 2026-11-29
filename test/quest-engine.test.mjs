@@ -1129,7 +1129,7 @@ test('同じ元の枠を入れ替えても判定でき、深さの目印は実�
   assert.deepEqual(plain(ctx.recipeJudgeAll(p, target)), []);
   assert.deepEqual(plain(ctx.recipeJudgeAll(target, p)), []);
   p['mod4.amt'] = -0.35;
-  assert.deepEqual(plain(ctx.recipeJudgeAll(p, target)), ['mod']);
+  assert.deepEqual(plain(ctx.recipeJudgeAll(p, target)), ['env2Mod']);
 });
 
 test('手順・初期値・目標から使う枠を決める', () => {
@@ -1146,4 +1146,45 @@ test('手順の条件の枠も逆順で書ける', () => {
   assert.ok(questStepMet(step, p));
   assert.deepEqual(Object.keys(ctx.questKnobTargets(step, p)), ['mod2.amt']);
   assert.deepEqual(plain(ctx.questStepDemoIds(step, p)), []);
+});
+
+test('満点が増えても最高ランクを保ち、次のランクまでの点を新しい満点で数える', () => {
+  const quests = Array.from({ length: 100 }, (_, i) => ({ id: String(i), kind: 'learn' }));
+  const done = Object.fromEntries(quests.slice(0, 30).map((q) => [q.id, true]));
+  assert.deepEqual(plain(questPlayerRank(quests, [], done, 'B')), { rank: 'B', points: 30, total: 100, next: 'A', toNext: 30 });
+  assert.equal(questPlayerRank(quests, [], done, '壊れた値').rank, 'C');
+  assert.equal(questPlayerRank(quests, [], done, 'S').next, null);
+});
+
+test('耳で合わせる手本は枠が入れ替わっても、同じ先の深さだけを変える', () => {
+  const entry = patchWith({ 'mod3.src': 'env2', 'mod3.dst': 'filter.cutoff', 'mod3.amt': 0.5 });
+  const step = { done: [{ id: 'mod3.amt', op: 'near', value: 0.8 }] };
+  const fixed = ctx.questStepFixed(step, entry);
+  const live = patchWith({ 'mod3.src': 'env2', 'mod3.dst': 'oscA.level', 'mod3.amt': -0.4,
+    'mod4.src': 'env2', 'mod4.dst': 'filter.cutoff', 'mod4.amt': 0.2 });
+  const sample = ctx.questStepSample(fixed, live, step);
+  assert.equal(sample['mod4.amt'], 0.8);
+  assert.equal(sample['mod3.amt'], -0.4);
+  assert.equal(live['mod4.amt'], 0.2);
+});
+
+test('2本目を先につないでいても、つなぐ見本は空いた枠を使って元の線を残す', () => {
+  const q = { steps: [{ keepDest: 'oscA.level', done: [
+    { id: 'mod1.src', op: 'is', value: 'lfo1' }, { id: 'mod1.dst', op: 'is', value: 'filter.cutoff' }, { ev: 'play' },
+  ] }] };
+  const step = q.steps[0];
+  const fixed = ctx.questStepFixed(step, defaultPatch());
+  const live = patchWith({ 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.level', 'mod1.amt': -0.4 });
+  for (const sample of [
+    ctx.questStepSample(fixed, live, step), { ...live, ...questStepChanges(step, live) },
+  ]) {
+    assert.equal(sample['mod1.amt'], -0.4);
+    assert.equal(sample['mod1.dst'], 'oscA.level');
+    assert.equal(sample['mod2.dst'], 'filter.cutoff');
+    assert.equal(questStepMet(step, sample, { play: true }), true);
+  }
+});
+
+test('課題がまだ無い場合も記録済みのランクを表示できる', () => {
+  assert.deepEqual(plain(questPlayerRank([], [], {}, 'A')), { rank: 'A', points: 0, total: 0, next: null, toNext: 0 });
 });

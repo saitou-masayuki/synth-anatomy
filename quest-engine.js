@@ -12,13 +12,19 @@
 //        near 目標値の近く（つまみの回転量で±tol。既定は答え合わせと同じ RECIPE_DEFAULT_TOL）
 //        show （lte / gte のみ・省略可）見本と手本が止まる位置。合格の境目（value）は広めに取るので、
 //             指示文に書いた数字（「最小の10msに」「0%に」）と違うときに書く。範囲（以上と以下の組）は片方に書く
+//   audible（つなぎ先のみ）は深さ0の線を未達とする。keep は前の手順から効かせておく線で、新しく学ぶ操作には数えない。
 //   { ev: 'play' }           そのステップ中に音を鳴らしたか（鍵盤・「いまの音を聴く」）
 
 function questCondMet(cond, patch, events, step) {
   if (!cond) return false;
   if (cond.ev) return !!(events && events[cond.ev]);
   if (!paramById(cond.id)) return false;
-  const v = patch[questActualId(cond.id, patch, step)];
+  const actual = questActualId(cond.id, patch, step);
+  const v = patch[actual];
+  if (cond.audible) {
+    const slot = actual.split('.')[0];
+    if (!modWiredDest(patch, slot) || !patch[slot + '.amt']) return false;
+  }
   switch (cond.op) {
     case 'is':
       return v === cond.value;
@@ -47,8 +53,16 @@ function questActualId(id, patch, step) {
   for (const c of questParamConds(step)) {
     if (slots.includes(c.id.split('.')[0])) expected[c.id] = c.value;
   }
-  // 両方の先が分かる場合は、課題側も同じ順に並べる。
+  // 片方しかつないでいないときも、合っている線を動かさずに残りを空き枠へ案内する。
   if (slots.every((s) => s + '.dst' in expected)) {
+    const other = slots.find((s) => s !== slot);
+    const dst = expected[slot + '.dst'], otherDst = expected[other + '.dst'];
+    if (dst !== otherDst) {
+      const match = slots.find((s) => modWiredDest(patch, s) === dst);
+      if (match) return match + '.' + field;
+      const kept = slots.find((s) => modWiredDest(patch, s) === otherDst);
+      return (kept ? slots.find((s) => s !== kept) : slot) + '.' + field;
+    }
     const targetOrder = modSlotOrder(expected);
     const canonical = slots.find((s) => targetOrder[s] === slot);
     return order[canonical] + '.' + field;
@@ -58,6 +72,9 @@ function questActualId(id, patch, step) {
   if (wanted && wanted !== 'none') {
     const match = slots.find((s) => modWiredDest(patch, s) === wanted);
     if (match) return match + '.' + field;
+    // 2本使う手順では、もう一方を先につないだ人の線を上書きしない。
+    const other = step.keepDest && slots.find((s) => modWiredDest(patch, s) === step.keepDest);
+    if (other) return slots.find((s) => s !== other) + '.' + field;
     if (!modWiredDest(patch, slot)) return id;
   }
   return modActualId(id, order);
@@ -119,7 +136,7 @@ function questStepChips(step, patch, events) {
       const text = dest ? label + ' → ' + paramById(dest.knob).name : label + ' を外す';
       const met = conds.filter((other) => other.id === c.id || other.id === slot + '.src')
         .every((other) => questCondMet(other, patch, null, step));
-      chips.push({ type: 'wire', text, met, ...(slot === 'mod1' ? {} : { id: c.id }) });
+      chips.push({ type: 'wire', text, met, ...(c.keep ? { kept: met } : {}), ...(slot === 'mod1' ? {} : { id: c.id }) });
       continue;
     }
     const group = conds.filter((other) => other.id === c.id);
@@ -165,7 +182,7 @@ function questStepChanges(step, patch) {
       changes[c.id] = c.id in shown ? shown[c.id] : c.value;
     }
   }
-  // 配線は画面の「LFO1をノブにつなぐ」で行うので、その副作用（変調元・既定の深さ）も再現する。
+  // 見本と自分の操作で同じ音を鳴らすため、つなぐだけで入る変調元と深さも再現する。
   // 同じステップに深さなどの条件があれば、そちらを優先する
   const actual = {};
   for (const [id, v] of Object.entries(changes)) {
@@ -298,7 +315,7 @@ function questSessionPlayed(quest, session, patch) {
 // アタック・ディケイは鳴り始めてからの形、リリースは離したあとの形なので、新しく鳴らした音でしか聴けない。
 // サステインやフィルターなどは、押さえたままでも変化が聴こえる
 function questStepNeedsFreshNote(step) {
-  return questParamConds(step).some((c) => /^(ampEnv|env2)\.(attack|decay|release)$/.test(c.id));
+  return questParamConds(step).some((c) => /^(ampEnv|env2)\.(attack|decay|release)$/.test(c.id) || MOD_SOURCE[c.id.split('.')[0]] === 'env2');
 }
 
 // いまのパッチで進めるところまで進める。
@@ -414,9 +431,14 @@ function questRank(quest, recipes) {
   return difficulty === 2 ? 'A' : 'B';
 }
 
+// E（初期値）より前のランクは無い。古い設定や壊れた文字列も初期値として読む。
+function questHighestRank(a, b) {
+  return QUEST_RANKS[Math.max(QUEST_RANKS.indexOf(a), QUEST_RANKS.indexOf(b))] || 'E';
+}
+
 // プレイヤーのランク。まだ1つもクリアしていない間は E。
 // 戻り値: { rank, points: いまの点, total: 満点, next: 次のランク（最高なら null）, toNext: 次のランクまでの残りの点 }
-function questPlayerRank(quests, recipes, done) {
+function questPlayerRank(quests, recipes, done, highest) {
   const doneMap = done || {};
   let points = 0;
   let total = 0;
@@ -425,16 +447,17 @@ function questPlayerRank(quests, recipes, done) {
     total += p;
     if (doneMap[quest.id]) points += p;
   }
-  if (total === 0) return { rank: 'E', points: 0, total: 0, next: null, toNext: 0 };
+  if (total === 0) return { rank: questHighestRank(highest, 'E'), points: 0, total: 0, next: null, toNext: 0 };
   const need = { D: 1 };
   for (const r of Object.keys(QUEST_RANK_PERCENT)) {
     // 整数どうしを掛けてから割る（0.15 などの小数を先に掛けると、丸め誤差で必要な点が1つ増えることがある）
     need[r] = Math.max(1, Math.ceil(total * QUEST_RANK_PERCENT[r] / 100));
   }
-  let rank = 'E';
+  let earned = 'E';
   for (const r of QUEST_RANKS) {
-    if (points >= need[r]) rank = r;
+    if (points >= need[r]) earned = r;
   }
+  const rank = questHighestRank(earned, highest);
   const next = rank === 'S' ? null : QUEST_RANKS[QUEST_RANKS.indexOf(rank) + 1];
   return { rank, points, total, next, toNext: next ? need[next] - points : 0 };
 }
@@ -578,7 +601,7 @@ function questCondKey(cond) {
 
 // 手順で触るものの鍵（重複なし）。つなぐ元（mod1.src）は、画面に部品が無いので数えない
 function questStepKeys(step) {
-  const conds = questParamConds(step).filter((c) => paramById(c.id) && !c.id.endsWith('.src'));
+  const conds = questParamConds(step).filter((c) => paramById(c.id) && !c.keep && !c.id.endsWith('.src'));
   return [...new Set(conds.map(questCondKey))];
 }
 
@@ -682,7 +705,7 @@ function questStepClues(step, patch, events, level, dirs) {
   if (questClueShown(step, level || 0)) return chips;
   return chips.map((chip) => {
     if (chip.type === 'play') return { type: 'play', text: chip.text, met: false }; // 「弾く」は伏せるものが無い。印だけ出さない
-    if (chip.type === 'wire') return { type: 'wire', text: chip.text.split(' ')[0] + ' → ?', met: false, hidden: true };
+    if (chip.type === 'wire') return { ...chip, text: chip.text.split(' ')[0] + ' → ?', met: false, hidden: true };
     const dir = dirs ? dirs[chip.id] : undefined;
     return { type: 'param', id: chip.id, name: chip.name, text: QUEST_DIR_TEXT[dir] || '?', met: false, hidden: true };
   });
@@ -696,13 +719,30 @@ function questStepFixed(step, patch) {
   for (const c of questParamConds(step)) {
     if (paramById(c.id)) fixed[questActualId(c.id, patch, step)] = patch[questActualId(c.id, patch, step)];
   }
-  return Object.assign(fixed, questStepChanges(step, patch));
+  Object.assign(fixed, questStepChanges(step, patch));
+  // 深さの手本には、入った時点で動かしていた先も覚える。外してから手本を聴き直しても音が動く。
+  for (const slot of Object.keys(MOD_SOURCE)) {
+    if (slot + '.amt' in fixed && !(slot + '.dst' in fixed) && modWiredDest(patch, slot)) {
+      fixed[slot + '.dst'] = patch[slot + '.dst'];
+      fixed[slot + '.src'] = MOD_SOURCE[slot];
+    }
+  }
+  return fixed;
 }
 
 // 耳で合わせる手順の、手本の音。今の音に、その手順で固定する設定（questStepFixed）を重ねる。
 // 手順に出てこないノブは今の音に従うので、前の手順で寄り道していても、手本と今の音の違いはその手順の分だけになる
-function questStepSample(fixed, livePatch) {
-  return Object.assign({}, livePatch, fixed);
+function questStepSample(fixed, livePatch, step) {
+  const sample = { ...livePatch };
+  const done = Object.entries(fixed).filter(([id]) => id.endsWith('.dst'))
+    .map(([id, value]) => ({ id, value }));
+  const wiring = { done, keepDest: step?.keepDest };
+  for (const [id, value] of Object.entries(fixed)) {
+    // 手本を聴くまでにつなぎ直していたら、現在のつなぎ先に合わせて値を重ねる。
+    const routed = (id.split('.')[0] + '.dst') in fixed;
+    sample[routed ? questActualId(id, livePatch, wiring) : id] = value;
+  }
+  return sample;
 }
 
 // 耳で合わせる手順に入ったとき、その手順の手本の音を自動で鳴らすか。実験だけ

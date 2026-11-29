@@ -29,6 +29,11 @@ if (!['play', 'make'].includes(settings.view)) settings.view = 'play';
 if (!settings.recipesDone || typeof settings.recipesDone !== 'object' || Array.isArray(settings.recipesDone)) settings.recipesDone = {};
 if (!settings.onboard || typeof settings.onboard !== 'object' || Array.isArray(settings.onboard)) settings.onboard = {};
 settings.coachDetails = settings.coachDetails === true;
+// 初めて最高ランクを保存する端末では、追加前の完了記録が示すランクも引き継ぐ。
+if (!['E', ...QUEST_RANKS].includes(settings.highestRank)) {
+  const previous = QUESTS.filter((q) => q.chapter !== 'motion');
+  settings.highestRank = questPlayerRank(previous, RECIPES, settings.recipesDone).rank;
+}
 
 let saveTimer = null;
 function persistNow() {
@@ -40,6 +45,11 @@ function persistNow() {
   if (!SynthEngine.auditioning && !demo.running) {
     settings.patch = Object.assign(SynthEngine.getPatch(), hiddenPlayParams);
   }
+  try {
+    // 別のタブで上がった直後に、このタブが古い設定を保存しても最高ランクを下げない。
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+    settings.highestRank = questHighestRank(settings.highestRank, saved?.highestRank);
+  } catch {}
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch {}
 }
 function saveSettings() {
@@ -547,7 +557,7 @@ function enterAssignMode(slot) {
   }
   Viz.refreshLayout();
   $('roAction').textContent = 'つなぎ先を選ぶ: 光っているノブをクリック';
-  $('roDetail').textContent = name + 'で動かすノブを選びます。やめるときは、Escキーか、もう一度「' + name + 'をノブにつなぐ」を押します。';
+  $('roDetail').textContent = name + 'で動かすノブを選びます。やめるときは、Escキーか、もう一度「' + routeRows.get(slot).button.textContent + '」を押します。';
   announceReadout();
 }
 
@@ -564,9 +574,12 @@ function assignTo(knobParamId) {
   const dest = ASSIGN_KNOB_TO_DEST[knobParamId];
   if (!dest) return;
   if (!assignSlot) return;
-  const src = MOD_SOURCE[assignSlot], name = src.toUpperCase();
+  const selected = assignSlot;
+  const src = MOD_SOURCE[selected], name = src.toUpperCase();
   exitAssignMode();
-  const changes = modAssignChanges(SynthEngine.getPatch(), dest, src, panelLayout.slots);
+  const patch = SynthEngine.getPatch();
+  const existing = MOD_SLOTS[src].find((s) => panelLayout.slots.includes(s) && modWiredDest(patch, s) === dest);
+  const changes = modAssignChanges(patch, dest, src, [existing || selected]);
   const slot = Object.keys(changes)[0].split('.')[0];
   SynthEngine.applyParam(slot + '.src', src);
   SynthEngine.applyParam(slot + '.amt', changes[slot + '.amt']);
@@ -601,7 +614,7 @@ function unassign(slot) {
   if (d) $('roDetail').innerHTML = readoutDetailHtml(d);
   flashReadout();
   announceReadout();
-  if (hadFocus) button.focus({ preventScroll: true });
+  if (hadFocus) (button.closest('[hidden]') ? $('rows-' + MOD_SOURCE[slot]).querySelector('.route-row:not([hidden]) button') : button)?.focus({ preventScroll: true });
 }
 
 function renderAssigned() {
@@ -611,10 +624,13 @@ function renderAssigned() {
     const dst = modWiredDest(patch, slot);
     const name = dst && describeDestName(dst);
     const legacy = lesson.view === 'make' && slot === 'mod1' && !panelLayout.env2 && panelLayout.slots.length === 1;
-    row.hidden = !panelLayout.slots.includes(slot);
-    const first = MOD_SLOTS[src][0] === slot;
-    button.textContent = name && !legacy ? name : first ? label : 'つなぐ';
-    button.setAttribute('aria-label', name && !legacy && slot !== 'mod1' ? label + '（' + name + '）' : label);
+    const available = MOD_SLOTS[src].filter((s) => panelLayout.slots.includes(s));
+    const visible = modVisibleSlots(patch, available);
+    row.hidden = !visible.includes(slot);
+    row.style.order = String(visible.indexOf(slot));
+    const knobName = dst && paramById(DEST_TO_ASSIGN_KNOB[dst]).name;
+    button.textContent = legacy ? label : knobName || (visible[0] === slot ? label : 'もう1か所つなぐ');
+    button.setAttribute('aria-label', name && !legacy ? src.toUpperCase() + 'の' + name + 'をつなぎ直す' : button.textContent);
     const knob = knobEls.get(slot + '.amt');
     const parent = legacy ? $('controls-lfo1') : depth;
     if (knob && knob.wrap.parentNode !== parent) parent.appendChild(knob.wrap);
@@ -624,6 +640,7 @@ function renderAssigned() {
     legacyText.textContent = !legacy ? '' : dst
       ? 'LFO1 → ' + name + (patch[slot + '.amt'] ? '' : '　深さ0%（揺れていません）') : 'つないでいません';
     remove.hidden = !dst;
+    remove.textContent = legacy ? '外す' : '×';
     remove.setAttribute('aria-label', src.toUpperCase() + 'と' + name + 'のつなぎを外す');
     if (knob) knob.knob.setAttribute('aria-label', src.toUpperCase() + (name ? ' ' + name : '') + 'の深さ');
   }
@@ -985,23 +1002,25 @@ const lesson = {
 };
 
 // 答え合わせで「どのあたりがズレているか」を伝える呼び名。画面のブロックの見出しに合わせる。
-// mod（つなぎ先と深さ）には専用の区画が無く、LFO1 のブロックの中で操作するので、そう書く
-const BLOCK_LABELS = Object.assign({}, QUEST_BLOCK_NAMES, { mod: 'LFO1のつなぎ先と深さ' });
+// つなぎ先と深さは、同じ箱にある波形や時間のノブとは分けて知らせる。
+const BLOCK_LABELS = Object.assign({}, QUEST_BLOCK_NAMES, { mod: 'LFO1のつなぎ先と深さ', env2Mod: 'ENV2のつなぎ先と深さ' });
 const KIND_LABELS = { learn: '実験', guide: 'レシピ', challenge: '再現' };
 // ヒントラダー・近さ枠の対象となる「答え合わせ」ブロック名 → 実ラックのDOM要素id。
-// modには専用のラック区画が無く、配線・深さの操作はLFO1ブロック内で行うため同じ要素にまとめる
-const BLOCK_DOM_ID = { oscA: 'block-oscA', filter: 'block-filter', env2: 'block-env2', ampEnv: 'block-amp', lfo1: 'block-lfo1', mod: 'block-lfo1', master: 'block-out' };
+// つなぎの近さは、その深さのノブが実際にある箱の縁に出す。
+const BLOCK_DOM_ID = { oscA: 'block-oscA', filter: 'block-filter', env2: 'block-env2', ampEnv: 'block-amp', lfo1: 'block-lfo1', mod: 'block-lfo1', env2Mod: 'block-env2', master: 'block-out' };
 const PROXIMITY_RACK_IDS = ['block-oscA', 'block-filter', 'block-amp', 'block-env2', 'block-lfo1', 'block-out'];
 // 答え合わせの結果の印（合っている・ズレ）を出すブロック。印は、直すノブがある箱の見出しに付ける
 // （ENV1 のノブは「ENV1 → AMP」の箱にある）
-const JUDGE_DOM_ID = { oscA: 'block-oscA', filter: 'block-filter', env2: 'block-env2', ampEnv: 'block-ampEnv', lfo1: 'block-lfo1', mod: 'block-lfo1', master: 'block-out' };
+const JUDGE_DOM_ID = { oscA: 'block-oscA', filter: 'block-filter', env2: 'block-env2', ampEnv: 'block-ampEnv', lfo1: 'block-lfo1', mod: 'block-lfo1', env2Mod: 'block-env2', master: 'block-out' };
 const HINT_LABELS = ['聴きどころ', '注目ブロック', '具体的な操作'];
 // 道のり（数・つぎの一歩・地図）とランク。どちらも完了記録だけから毎回計算する
 function pathView() {
   return questPathView(QUEST_CHAPTERS, QUESTS, settings.recipesDone);
 }
 function playerRank() {
-  return questPlayerRank(QUESTS, RECIPES, settings.recipesDone);
+  const rank = questPlayerRank(QUESTS, RECIPES, settings.recipesDone, settings.highestRank);
+  settings.highestRank = rank.rank;
+  return rank;
 }
 // クエストID → 地図のマス（{ quest, num, label: '2-3', state }）
 function questCell(questId, view) {
@@ -1092,7 +1111,14 @@ function applyQuestFocus() {
     }
     // 値を伏せている手順（耳で合わせる）では、止める位置の目印を出さない
     const targets = lesson.stray.length || stepHidden() ? {} : questKnobTargets(step, SynthEngine.ownPatch);
-    const wireCond = questParamConds(step).find((c) => c.id.endsWith('.dst'));
+    const conditions = questParamConds(step);
+    const wireCond = conditions.find((c) => c.id.endsWith('.dst') && !c.keep);
+    if (!lesson.stray.length) {
+      for (const c of conditions.filter((c) => c.keep && !questCondMet(c, SynthEngine.ownPatch, null, step))) {
+        focus = focus.concat(c.id);
+        if (!stepHidden()) focus.push(DEST_TO_ASSIGN_KNOB[c.value]);
+      }
+    }
     const wireId = wireCond ? questActualId(wireCond.id, SynthEngine.ownPatch, step) : 'mod1.dst';
     for (const key of focus) {
       const f = lesson.stray.length ? key : questActualId(key, SynthEngine.ownPatch, step);
@@ -1447,7 +1473,7 @@ function stopDemo() {
 
 // 時間の形（ENV1）のつまみは、鳴らしっぱなしでは違いが聴こえない。操作の前と後で1音ずつ鳴らして聴き比べる
 function demoUsesEnvelope(ids) {
-  return ids.some((id) => (id.startsWith('ampEnv.') || id.startsWith('env2.')));
+  return ids.some((id) => (id.startsWith('ampEnv.') || id.startsWith('env2.') || MOD_SOURCE[id.split('.')[0]] === 'env2'));
 }
 
 // auto = アプリが自動で出す見本（ステップの頭で先に見せる）。「見本」を押したときは false
@@ -1610,7 +1636,7 @@ function runStepDemo(auto) {
     steps.push(wait(300));
     steps.push((next) => {
       const now = SynthEngine.getPatch();
-      const block = ids.some((id) => id.startsWith('env2.')) ? 'env2' : 'ampEnv';
+      const block = ids.some((id) => id.startsWith('env2.') || MOD_SOURCE[id.split('.')[0]] === 'env2') ? 'env2' : 'ampEnv';
       const hold = Math.min(3000, Math.max(1200, (now[block + '.attack'] + now[block + '.decay']) * 1000 + 400));
       noteOnDemo();
       at(hold, () => { noteOffDemo(); at(tail(now), next); });
@@ -1743,8 +1769,8 @@ function taskSpeech() {
   const q = lesson.quest;
   const line = questTaskLine(q, RECIPES, lesson.session, stepHidden());
   if (!stepHidden()) return line;
-  const names = stepChipsNow(q.steps[lesson.session.stepIdx]).filter((c) => c.type !== 'play')
-    .map((c) => c.name || 'LFO1のつなぎ先');
+  const names = stepChipsNow(q.steps[lesson.session.stepIdx]).filter((c) => c.type !== 'play' && !c.kept)
+    .map((c) => c.name || c.text.split(' ')[0] + 'のつなぎ先');
   return `${line}（${names.join('、')}）`;
 }
 
@@ -1784,7 +1810,7 @@ function currentAudition() {
   }
   if (q.kind === 'guide') return { audition: q.audition, target: questFinalPatch(q) };
   // 実験にお手本は無い。耳で合わせる手順の間だけ、その手順の手本の音（今の音 + 手順の変更）がある
-  return { audition: q.audition, target: stepEar() ? questStepSample(lesson.clue.changes, SynthEngine.ownPatch) : null };
+  return { audition: q.audition, target: stepEar() ? questStepSample(lesson.clue.changes, SynthEngine.ownPatch, q.steps[lesson.clue.idx]) : null };
 }
 
 // ---- タブの切り替えと、画面の出し分け ----
@@ -1806,6 +1832,7 @@ function syncTrainLayout() {
   markLessonRequiredParams(used);
   panelLayout = modPanelLayout(train ? questUsedParamIds(lesson.quest, lesson.recipe) : null);
   $('block-env2').hidden = !panelLayout.env2;
+  $('modRack').classList.toggle('motion-layout', !train || lesson.quest?.chapter === 'motion');
   renderAssigned();
   updateModRing();
   // 道のりの画面ではシンセ本体を隠している。表示に戻した直後は、大きさ0のまま止まっていた
@@ -2155,6 +2182,7 @@ function syncStepChips(step, chips) {
     const node = nodes[i];
     if (!node) return;
     node.classList.toggle('met', chip.met);
+    node.hidden = !!chip.kept;
     node.classList.toggle('play-next', chip.type === 'play' && waiting);
     const status = node.querySelector('.sr-only');
     const label = chip.met ? '（達成）' : '（まだ）';
@@ -2595,7 +2623,7 @@ function staleJudgeMark(id) {
   if (!def) {
     lesson.judged = null;
   } else {
-    const dom = JUDGE_DOM_ID[def.block];
+    const dom = JUDGE_DOM_ID[recipeParamBlock(def.id)];
     // 動かしたノブが、ほかのブロックの判定を変えることがある（波形を基本波形に替えると、WT位置へのつなぎは音に
     // 効かなくなり、LFO1のズレが消える、など）。今の判定と食い違う印も、古いので消す。
     // 消すだけで、新しい印は付けない（新しい判定は、「答え合わせ」を押したときに出す）
@@ -2808,6 +2836,8 @@ function lessonOnParamChange(id) {
   }
   if (lesson.view !== 'make') return;
   skipAutoDemoForStep(); // 自分で触り始めた人には、自動の見本を出さない
+  // つなぎ直すと深さの目印を付ける行も変わる。値だけを動かしたときは描き直さない。
+  if (id?.endsWith('.dst') || id?.endsWith('.src')) applyQuestFocus();
   refreshStepChips();
   scheduleQuestEval(350);
 }
@@ -2894,6 +2924,7 @@ function buildAskPanel() {
 
 // 帯の札1つぶんの文字（名前・中身・読み上げ用の「達成／まだ」）を、画面に出ているとおりに読む
 function askChipText(node) {
+  if (node.hidden) return '';
   if (!node.children.length) return node.textContent.trim();
   let text = '';
   for (const part of node.children) {
@@ -2920,6 +2951,7 @@ function askState() {
     label: cell ? cell.label : '',
     title: questInfo(q, RECIPES).title,
     kindLabel: KIND_LABELS[q.kind],
+    env2Visible: $('block-env2')?.hidden === false,
     quest: q,
     recipe: lesson.recipe,
     session: lesson.session,
@@ -3209,9 +3241,7 @@ buildKeyboard();
 setupKeyboardInput();
 setupPresets();
 
-const linkedPatch = patchFromUrl(new URL(location.href));
-SynthEngine.applyPatch(linkedPatch || completePatch(settings.patch));
-if (linkedPatch) settings.view = 'play';
+SynthEngine.applyPatch(completePatch(settings.patch));
 refreshAllVisuals();
 renderAssigned();
 
