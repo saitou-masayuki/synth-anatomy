@@ -406,3 +406,20 @@ test('高さの言い換えは、お手本のファインが端に近くても�
   assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': 15 }), ['oscA']);
   assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': -5 }), []);
 });
+
+test('高さが大きくずれているときも、合計のずれが小さくなれば「近づいた」と分かる（答え合わせの勢いの表示）', () => {
+  // ずれを全部ファインに寄せるだけだと、半音1つ以上のずれはどれも同じ距離になり、2オクターブ違いから1オクターブ違いへ
+  // 近づいても「ほぼ同じ」と出てしまう。ファインに入りきらないぶんは、半音・オクターブの距離として残す
+  const full = recipeFullTarget({ init: {}, target: { 'oscA.wave': 'square' } });
+  const dist = (overrides) => recipeTotalDistance(Object.assign(defaultPatch(), { 'oscA.wave': 'square' }, overrides), full);
+  assert.ok(dist({ 'oscA.octave': 2 }) > dist({ 'oscA.octave': 1 }), '2オクターブ違いと1オクターブ違いが、同じ距離になっている');
+  assert.ok(dist({ 'oscA.octave': 1 }) > dist({ 'oscA.semi': 5 }));
+  assert.ok(dist({ 'oscA.semi': 5 }) > dist({ 'oscA.semi': 1 }));
+  assert.ok(dist({ 'oscA.semi': 1 }) > dist({ 'oscA.fine': 40 }));
+  assert.ok(dist({ 'oscA.fine': 40 }) > dist({}));
+  // 同じ高さなら、どのノブで作っても同じ距離
+  assert.equal(dist({ 'oscA.octave': 1 }), dist({ 'oscA.semi': 12 }));
+  assert.equal(dist({ 'oscA.octave': -1, 'oscA.semi': 5 }), dist({ 'oscA.semi': -7 }));
+  // 低いほうへのずれも同じ
+  assert.ok(dist({ 'oscA.octave': -2 }) > dist({ 'oscA.octave': -1 }));
+});

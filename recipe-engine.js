@@ -79,7 +79,7 @@ function recipeRouteActive(patch) {
 //   6. 深さの向き（プラス・マイナス）は、ノコギリ以外では揺れの始まりの位置がずれるだけ。LFOは鍵盤を
 //      押しても最初から揺れ直さないので、音の違いにならない（ノコギリだけは、上がる・下がるが入れ替わる）
 //   7. 音の高さは、オクターブ・半音・ファインの合計で決まる（オクターブ -1 と 半音 -12 は同じ高さ）。
-//      合否も近さも合計で決める（合計がずれているときは、ずれの大きさをファインに寄せて表す）
+//      合否も近さも合計で決める（合計がずれているときは、ずれの大きさを、ファイン → 半音 → オクターブの順に寄せて表す）
 // tol は、高さの合計を比べるときの許容幅（つまみの回転量。ファインなら 0.04 で±8セント）
 function recipeEquivalentPatch(patch, target, tol) {
   let out = patch;
@@ -123,12 +123,13 @@ function recipeEquivalentPatch(patch, target, tol) {
     const fine = paramById('oscA.fine');
     const allowed = (tol === undefined ? RECIPE_DEFAULT_TOL : tol) * (fine.max - fine.min);
     const diff = cents(out) - cents(target);
-    // 高さは合計で比べる。オクターブと半音はお手本と同じ書き方に直し、合計のずれをファイン1つに寄せて表す。
-    // こうすると、同じだけずれた音は、どのノブで作っても同じ合否・同じ近さになる
-    // （ノブごとに比べると、半音1つのずれは許容幅の内側、ファイン100セントのずれは外側になり、合否が分かれる）
-    set('oscA.octave', target['oscA.octave']);
-    set('oscA.semi', target['oscA.semi']);
+    // 高さは合計で比べる。合計のずれを、お手本からの決まった書き方に直す: まずファインに入るだけ入れ（最大100セント）、
+    // 入りきらないぶんを半音、さらにオクターブへ回す。こうすると、同じだけずれた音は、どのノブで作っても
+    // 同じ合否・同じ近さになる（ノブごとに比べると、半音1つのずれは許容幅の内側、ファイン100セントのずれは外側になり、
+    // 合否が分かれる）。ファインを先に埋めるので、許容幅を超えるずれは必ずファインの違いとして現れる
     if (Math.abs(diff) <= allowed + 1e-9) {
+      set('oscA.octave', target['oscA.octave']);
+      set('oscA.semi', target['oscA.semi']);
       set('oscA.fine', target['oscA.fine']);
     } else {
       // ファインの端を超えるずれは、端で止める。お手本のファインが端に近いと、止めた値が許容幅に入ってしまうので、
@@ -136,7 +137,16 @@ function recipeEquivalentPatch(patch, target, tol) {
       const toward = clampParam('oscA.fine', target['oscA.fine'] + diff);
       const away = clampParam('oscA.fine', target['oscA.fine'] - diff);
       const far = (v) => Math.abs(v - target['oscA.fine']);
-      set('oscA.fine', far(toward) >= far(away) ? toward : away);
+      const fineValue = far(toward) >= far(away) ? toward : away;
+      // 入りきらなかったぶん（100セント単位）を、半音12個までは半音に、残りをオクターブに回す。
+      // 合否はファインで決まっている。こちらは、大きくずれたときに「近づいた・遠ざかった」が分かるようにするための距離
+      const sign = diff < 0 ? -1 : 1;
+      const semis = Math.floor((Math.abs(diff) - far(fineValue)) / 100 + 1e-9);
+      const viaSemi = Math.min(12, semis);
+      const viaOctave = Math.floor((semis - viaSemi) / 12);
+      set('oscA.fine', fineValue);
+      set('oscA.semi', clampParam('oscA.semi', target['oscA.semi'] + sign * viaSemi));
+      set('oscA.octave', clampParam('oscA.octave', target['oscA.octave'] + sign * viaOctave));
     }
   }
   return out;
