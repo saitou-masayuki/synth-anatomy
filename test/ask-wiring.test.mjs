@@ -90,10 +90,10 @@ test('アプリを下の階層に置いても、画面が呼ぶ中継（同じ�
   assert.equal(await worker.dispatch('https://example.test/api/ask'), true, 'ほかの場所の /api/ は、このアプリの中継ではない');
 });
 
-test('保存の版は、v7 より後（新しいファイルを足したので、古い保存を捨てさせる。v7 は「名前とアイコン」の変更が使った）', () => {
+test('保存の版は、v8 より後（新しいファイルを足したので、古い保存を捨てさせる。v8 は「導線と実在の音」の変更が使った）', () => {
   const version = sw.match(/const CACHE = 'synth-anatomy-v(\d+)'/);
   assert.ok(version, 'sw.js に保存の版が見つからない');
-  assert.ok(Number(version[1]) >= 8, `保存の版が v${version[1]} のまま`);
+  assert.ok(Number(version[1]) >= 9, `保存の版が v${version[1]} のまま`);
 });
 
 // ---------- index.html ----------

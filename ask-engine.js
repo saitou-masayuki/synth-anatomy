@@ -91,8 +91,10 @@ function askPatchLines(patch) {
 //   patch      自分の音（お手本の試聴中・見本の最中でも、自分の設定のほう）
 //
 // ここで読むのは、上のうち「画面に出ているもの」だけ。
-// recipe.target（お手本の値）・recipe.approach / blockHints（まだ開いていないヒント）・recipe.goal・
+// recipe.target（お手本の値）・recipe.approach / blockHints（まだ開いていないヒント）・
 // 先の手順・今の手順を終えたあとに出る説明は読まない。クリア後の一言は、クリアしたあとだけ。
+// 再現のねらい（recipe.goal）は、帯の「お手本」の行に出ているので送る。実在の音の札は、題名の横にいつも出ているので送る。
+// その音の事実は、再現ではクリアしたあとだけ（答えの手がかりになる。決まりは quest-engine.js の questShowsFact）。
 // 長い説明は最後に置き、上限を超えるときはそこから切る（ノブの状態は残す）
 function askContextText(state) {
   if (!state || !state.quest) return '';
@@ -101,12 +103,16 @@ function askContextText(state) {
   const tail = [];
   head.push('クエスト: ' + [state.label, state.title].filter(Boolean).join(' ')
     + (state.kindLabel ? '（' + state.kindLabel + '）' : ''));
+  // どこで使われている音か（実験・レシピはクエスト自身、再現は元の課題に書いてある）
+  const used = questUsedIn(q, state.recipe ? [state.recipe] : []);
+  if (used) head.push('実在の音: ' + used.tag);
   if (state.done) {
     head.push('状態: クリア');
     const insight = (state.recipe || q).insight;
     if (insight) tail.push('クリア後の一言: ' + insight);
   } else if (state.recipe || q.kind === 'challenge') {
     head.push('やること: お手本を耳で聴いて、同じ音を作る');
+    if (state.recipe && state.recipe.goal) head.push('お手本: ' + state.recipe.goal);
     if (state.mismatch && state.mismatch.length) {
       head.push('答え合わせ: ズレ ' + state.mismatch.length + '（' + state.mismatch.join('・') + '）');
     }
@@ -128,6 +134,7 @@ function askContextText(state) {
       else if (q.intro) tail.push('導入: ' + q.intro);
     }
   }
+  if (used && used.fact && questShowsFact(q, !!state.done)) tail.push('その音が使われている所: ' + used.fact);
   for (const hint of state.hints || []) tail.push('開いたヒント: ' + hint.label + ' ' + hint.text);
   return askClip(head.concat(askPatchLines(state.patch), tail).join('\n'), ASK_CTX_BYTES);
 }

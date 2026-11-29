@@ -161,7 +161,8 @@ test('手順に無い設定がずれているとき（レシピ）は、その�
 // ---------- 画面の状態を文章にする（再現: 答えを送らない） ----------
 
 const SECRET_RECIPE = {
-  id: 'secret', title: '秘密の音', goal: 'SENTINEL_GOAL ねらいの文',
+  id: 'secret', title: '秘密の音', goal: 'GOAL お手本がどんな音かの1行',
+  usedIn: 'TAG 実在の音の札', usedFact: 'SENTINEL_FACT 2つの音を0.65秒ずつ',
   difficulty: 2, audition: { notes: [60], dur: 0.4 },
   init: { 'oscA.wave': 'square' },
   target: { 'filter.cutoff': 777, 'filter.reso': 0.63, 'ampEnv.release': 1.23, 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.wtPos', 'mod1.amt': 0.41 },
@@ -181,11 +182,15 @@ function challengeState(overrides = {}) {
   }, overrides);
 }
 
-test('再現の途中: お手本の値・まだ開いていないヒント・ねらい・クリア後の一言は送らない', () => {
+test('再現の途中: お手本の値・まだ開いていないヒント・その音の事実・クリア後の一言は送らない', () => {
   const text = askContextText(challengeState());
   assert.ok(text.startsWith('クエスト: 2-5 秘密の音（再現）'));
   assert.ok(text.includes('やること: お手本を耳で聴いて、同じ音を作る'));
-  assert.ok(!text.includes('SENTINEL'), 'お手本に関わる文が入っている: ' + text);
+  // 帯に出ている「お手本」の1行と、題名の横の札は、画面に出ているので送る
+  assert.ok(text.includes('お手本: GOAL お手本がどんな音かの1行'), text);
+  assert.ok(text.includes('実在の音: TAG 実在の音の札'), text);
+  // 事実の1文は、答えの手がかりになるので、クリアするまで画面に出ない。送らない
+  assert.ok(!text.includes('SENTINEL'), 'まだ画面に出ていない文が入っている: ' + text);
   for (const leaked of ['777', '63%', '1.23', '41%']) {
     assert.ok(!text.includes(leaked), `お手本の値（${leaked}）が入っている`);
   }
@@ -202,16 +207,34 @@ test('再現の途中: 画面に出ているもの（答え合わせの結果・
   assert.ok(text.includes('答え合わせ: ズレ 2（FILTER・LFO1のつなぎ先と深さ）'));
   assert.ok(text.includes('開いたヒント: 聴きどころ SENTINEL_APPROACH'), '開いたヒントは画面に出ているので送る');
   assert.ok(!text.includes('SENTINEL_BLOCK') && !text.includes('SENTINEL_MOD'), 'まだ開いていないヒントは送らない');
-  assert.ok(!text.includes('SENTINEL_INSIGHT') && !text.includes('SENTINEL_GOAL'));
+  assert.ok(!text.includes('SENTINEL_INSIGHT') && !text.includes('SENTINEL_FACT'));
   const matched = askContextText(challengeState({ mismatch: [] }));
   assert.ok(!matched.includes('答え合わせ: ズレ'), 'ズレが無いときは書かない');
 });
 
-test('再現をクリアしたあとは、クリア後の一言を送ってよい', () => {
+test('再現をクリアしたあとは、クリア後の一言と、その音の事実を送ってよい', () => {
   const text = askContextText(challengeState({ done: true }));
   assert.ok(text.includes('状態: クリア'));
   assert.ok(text.includes('SENTINEL_INSIGHT'));
-  assert.ok(!text.includes('SENTINEL_BLOCK') && !text.includes('SENTINEL_GOAL'));
+  assert.ok(text.includes('その音が使われている所: SENTINEL_FACT'), 'クリアしたあとは、事実が画面に出ている');
+  assert.ok(text.includes('実在の音: TAG'));
+  assert.ok(!text.includes('SENTINEL_BLOCK') && !text.includes('SENTINEL_APPROACH'));
+  assert.ok(!text.includes('お手本: GOAL'), 'クリアしたあとの帯には、課題の1行は出ていない');
+});
+
+test('実験・レシピでは、実在の音の札と事実を、クリアする前から送る（「説明」を開けば出ている）', () => {
+  const q = quest('osc-chiptune');
+  assert.ok(q && q.usedIn && q.usedFact, 'このテストは、実在の音の札が付いたレシピを使う');
+  const state = {
+    label: '1-9', title: q.title, kindLabel: 'レシピ', quest: q, recipe: null,
+    session: { stepIdx: 0, reached: 0, finished: false, events: {} },
+    lastStep: null, hints: [], mismatch: null, stray: [], done: false, patch: patchWith({}),
+  };
+  const text = askContextText(state);
+  assert.ok(text.includes('実在の音: ' + q.usedIn), text);
+  assert.ok(text.includes('その音が使われている所: ' + q.usedFact), text);
+  // 札の無いクエストでは、その行を書かない
+  assert.ok(!askContextText(learnState()).includes('実在の音'));
 });
 
 test('本物の再現クエストでも、お手本だけが持つ文は入らない', () => {
@@ -224,8 +247,11 @@ test('本物の再現クエストでも、お手本だけが持つ文は入ら�
     });
     assert.ok(!text.includes(recipe.approach), `${q.id}: 聴きどころ`);
     assert.ok(!text.includes(recipe.insight), `${q.id}: クリア後の一言`);
-    assert.ok(!text.includes(recipe.goal), `${q.id}: ねらい`);
+    if (recipe.usedFact) assert.ok(!text.includes(recipe.usedFact), `${q.id}: その音の事実（クリアするまで出ない）`);
     for (const hint of Object.values(recipe.blockHints)) assert.ok(!text.includes(hint), `${q.id}: ブロックのヒント`);
+    // 画面に出ているもの（帯の「お手本」の1行・題名の横の札）は入る
+    assert.ok(text.includes('お手本: ' + recipe.goal), `${q.id}: お手本の1行`);
+    if (recipe.usedIn) assert.ok(text.includes('実在の音: ' + recipe.usedIn), `${q.id}: 札`);
   }
 });
 
@@ -247,7 +273,15 @@ test('どのクエストのどの手順でも、画面の状態は上限の大�
       });
       assert.ok(askByteLen(text) <= ASK_CTX_BYTES, `${q.id} 手順${i + 1}: ${askByteLen(text)} バイト`);
       assert.ok(text.includes('OUT: 音量'), `${q.id} 手順${i + 1}: ノブの状態が切れている`);
+      assert.ok(!text.endsWith('…'), `${q.id} 手順${i + 1}: 上限を超えて、後ろが切れている`);
     });
+    // クリアしたあと（クリア後の一言と、その音の事実が入る）
+    const cleared = askContextText({
+      label: '5-10', title: (recipe || q).title, kindLabel: 'レシピ', quest: q, recipe,
+      session: recipe ? null : { stepIdx: steps.length, reached: steps.length, finished: true, events: {} },
+      lastStep: null, hints: [], mismatch: null, stray: [], done: true, patch: patchWith({}),
+    });
+    assert.ok(askByteLen(cleared) <= ASK_CTX_BYTES && !cleared.endsWith('…'), `${q.id} クリア後: ${askByteLen(cleared)} バイト`);
   }
 });
 
