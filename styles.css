@@ -646,7 +646,12 @@ body.assign-mode .param.quest-focus .knob:not(.assignable) { animation: none; }
   #questCoach .coach-say { font-size: 14.5px; }
   #questCoach .coach-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #questCoach .coach-note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-  #questCoach .coach-side { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 10px; }
-  .coach-actions { order: 3; margin-left: auto; }
-  .coach-actions .btn-quiet { min-height: 40px; }
+  #questCoach .coach-side { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+  .coach-actions { order: 3; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+  .coach-actions .btn-quiet { min-height: 40px; padding: 6px 9px; font-size: 12px; }
+  /* 進み具合は点で見せる。「ステップ 2 / 4」の文字は、読み上げには残して画面からは外す（ボタンを1行に収めるため） */
+  .coach-count {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
 }

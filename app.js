@@ -143,6 +143,12 @@ function buildSelect(def) {
     sel.appendChild(opt);
   }
   sel.addEventListener('change', () => {
+    // お手本・見本の再生中はロックしている。マウスの操作はCSSで止まるが、キーボードでは選択肢を
+    // 変えられてしまうので、ここでも止めて表示を元の値へ戻す（ノブのキー操作と同じ決まり）
+    if (document.body.classList.contains('audition-lock')) {
+      refreshParamVisual(def.id);
+      return;
+    }
     const prev = SynthEngine.getPatch()[def.id];
     setParam(def.id, sel.value);
     updateReadout(def.id, prev, sel.value);
@@ -847,6 +853,9 @@ function renderPresetSelect() {
 }
 
 function applyPreset(patch) {
+  // お手本・見本の再生中は、エンジンのパッチが一時的に差し替わっている。そのまま読み込むと、再生が
+  // 終わったときに「再生前の音」へ戻されて、読み込んだプリセットが消える。先に再生を止めて元へ戻す
+  stopAudition();
   SynthEngine.applyPatch(Object.assign(defaultPatch(), patch));
   refreshAllVisuals();
   renderAssigned();
