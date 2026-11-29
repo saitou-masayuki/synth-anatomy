@@ -37,22 +37,68 @@ function recipeParamDistance(id, value, targetValue) {
   return Math.abs(normParam(id, value) - normParam(id, targetValue));
 }
 
-// 同じ音になる別の作り方を、お手本と同じ書き方に直したパッチを返す（元のパッチは書き換えない）。
-// 「WTベーシック」は wavetables.js の並び（サイン→三角→ノコギリ→矩形）の表なので、WT位置が
-// 各波形のちょうど上（0%・33%・67%・100%）にあれば、クラシック波形を選んだのと同じ音になる。
-// お手本がクラシック波形のときは、この作り方で答えてもズレにしない（同じ音なのに不正解、を作らない）。
-// WT位置をLFOで揺らしている間は音色が動くので、同じ音とはみなさない
+// お手本の音を決める全部のつまみ（既定パッチ + init + target）。
+// target は「課題で動かすつまみ」だけなので、それだけと突き合わせると、課題に出てこないつまみを
+// 動かした別の音（たとえばOSCのレベル0%＝無音）まで合格にしてしまう。答え合わせはこの全体と突き合わせる。
+// 全体の音量は音色ではなく聴きやすさの設定なので、含めない
+function recipeFullTarget(recipe) {
+  const full = Object.assign(defaultPatch(), recipe.init, recipe.target);
+  delete full['master.gain'];
+  return full;
+}
+
+// 同じ音とみなす、WT位置のずれの上限（つまみの回転量）。隣の波形が混ざる量から決めている:
+// 2%のずれなら、隣の波形は元の1割以下の大きさ（等パワーの混合で sin(0.06×π/2) ≒ 0.09）。
+// ほかのつまみの許容幅（6%）をそのまま使うと、隣の波形が3割近く混ざった別の音まで通してしまう
+var RECIPE_WT_SAME_TOL = 0.02;
+
+// LFOの揺れが実際に音へ届いているか（つながっていて、深さが0でない）
+function recipeRouteActive(patch) {
+  return patch['mod1.src'] === 'lfo1' && !!patch['mod1.dst'] && patch['mod1.dst'] !== 'none' && !!patch['mod1.amt'];
+}
+
+// 音に出ない違いを、お手本と同じ書き方に直したパッチを返す（元のパッチは書き換えない）。
+// 「同じ音なのに不正解」を作らないための決まりで、どれも音源の実装（synth-engine.js）に基づく:
+//   1. 「WTベーシック」は wavetables.js の並び（サイン→三角→ノコギリ→矩形）の表なので、WT位置が各波形の
+//      ちょうど上にあれば、クラシック波形を選んだのと同じ音になる（WT位置をLFOで揺らしている間は別の音）
+//   2. クラシック波形のとき、WT位置は音に出ない
+//   3. LFOがどこにもつながっていない（または深さ0）とき、LFOの波形・速さ・深さは音に出ない
+//   4. サステインが100%のとき、ディケイは音に出ない（下がっていく先が無い）
 function recipeEquivalentPatch(patch, target) {
+  let out = patch;
+  const set = (id, v) => {
+    if (out === patch) out = Object.assign({}, patch);
+    out[id] = v;
+  };
   const want = target['oscA.wave'];
-  if (!want || want === 'wt.basic' || patch['oscA.wave'] !== 'wt.basic') return patch;
-  const moving = patch['mod1.src'] === 'lfo1' && patch['mod1.dst'] === 'oscA.wtPos' && !!patch['mod1.amt'];
-  if (moving) return patch;
-  const frameNames = WAVETABLES['wt.basic'].frameNames;
-  const x = patch['oscA.wtPos'] * (frameNames.length - 1);
-  const idx = Math.round(x);
-  // 波形のちょうど上からのずれを、WT位置のつまみの回転量で測る（ほかのつまみと同じ許容幅）
-  if (Math.abs(x - idx) / (frameNames.length - 1) > RECIPE_DEFAULT_TOL + RECIPE_TOL_EPSILON) return patch;
-  return Object.assign({}, patch, { 'oscA.wave': frameNames[idx] });
+  const classicTarget = !!want && want !== 'wt.basic';
+
+  if (classicTarget && patch['oscA.wave'] === 'wt.basic') {
+    const moving = patch['mod1.src'] === 'lfo1' && patch['mod1.dst'] === 'oscA.wtPos' && !!patch['mod1.amt'];
+    if (!moving) {
+      const frameNames = WAVETABLES['wt.basic'].frameNames;
+      const x = patch['oscA.wtPos'] * (frameNames.length - 1);
+      const idx = Math.round(x);
+      if (Math.abs(x - idx) / (frameNames.length - 1) <= RECIPE_WT_SAME_TOL + RECIPE_TOL_EPSILON) {
+        set('oscA.wave', frameNames[idx]);
+      }
+    }
+  }
+  if (classicTarget && out['oscA.wave'] !== 'wt.basic' && 'oscA.wtPos' in target) {
+    set('oscA.wtPos', target['oscA.wtPos']);
+  }
+  // お手本が配線の全部（つなぎ元・つなぎ先・深さ）を書いているときだけ判断する。一部しか書いていない
+  // お手本では、書いていないことを「つながっていない」と読み替えない
+  const targetStatesRoute = 'mod1.src' in target && 'mod1.dst' in target && 'mod1.amt' in target;
+  if (targetStatesRoute && !recipeRouteActive(out) && !recipeRouteActive(target)) {
+    for (const id of ['lfo1.shape', 'lfo1.rateHz', 'mod1.src', 'mod1.dst', 'mod1.amt']) {
+      if (id in target) set(id, target[id]);
+    }
+  }
+  if ('ampEnv.decay' in target && target['ampEnv.sustain'] >= 0.99 && out['ampEnv.sustain'] >= 0.99) {
+    set('ampEnv.decay', target['ampEnv.decay']);
+  }
+  return out;
 }
 
 // 現在のパッチをtargetと突き合わせ、許容誤差を超えてズレているブロック名だけを返す。

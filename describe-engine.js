@@ -175,13 +175,21 @@ var DESCRIBE = {
   }),
 };
 
-// 倍音がほとんど無い素材か（サイン、またはウェーブテーブルの先頭＝サインの近く）
+// LFO1がWT位置を実際に揺らしているか（つながっていて、深さが0でない）
+function describeWtMoving(patch) {
+  return patch['mod1.src'] === 'lfo1' && patch['mod1.dst'] === 'oscA.wtPos' && !!patch['mod1.amt'];
+}
+
+// 倍音がほとんど無い素材か（サイン、またはウェーブテーブルの先頭＝サインの近く）。
+// WT位置が先頭でも、LFOが位置を揺らしていれば、揺れた先で倍音が出るので当てはまらない
 function describeNoHarmonics(patch) {
-  return patch['oscA.wave'] === 'sine' || (patch['oscA.wave'] === 'wt.basic' && patch['oscA.wtPos'] < 0.1);
+  if (patch['oscA.wave'] === 'sine') return true;
+  return patch['oscA.wave'] === 'wt.basic' && patch['oscA.wtPos'] < 0.1 && !describeWtMoving(patch);
 }
 
 var DESCRIBE_NO_HARMONICS = 'いまの波形は倍音がほとんど無いので、フィルターを動かしても音色はあまり変わりません。ノコギリや矩形にすると違いがはっきりします';
 var DESCRIBE_LFO_UNWIRED = 'LFO1 がどのノブにもつながっていないので、音は変わりません。「LFO1をノブにつなぐ」でつなぐと効きます';
+var DESCRIBE_LFO_WT_OFF = 'LFO1 は WT位置につながっていますが、波形が「WTベーシック」ではないので、音は揺れません。波形を「WTベーシック」にすると効きます';
 
 // いまの設定では、そのつまみを動かしても音がほとんど変わらないとき、その理由を返す（効くときは null）。
 // 「回したのに何も変わらない」は初心者がいちばん迷う場面なので、黙って流さず理由を伝える。
@@ -189,8 +197,9 @@ var DESCRIBE_LFO_UNWIRED = 'LFO1 がどのノブにもつながっていない�
 function describeCaveat(id, patch) {
   switch (id) {
     case 'ampEnv.decay':
-      return patch['ampEnv.sustain'] >= 0.95
-        ? 'いまはサステインがほぼ100%なので、ディケイを変えても音は変わりません（下がっていく先が無いため）。サステインを下げると効きます'
+      // 「変わらない」と言えるのは100%のときだけ（95%でも、下がり方は少し変わる）
+      return patch['ampEnv.sustain'] >= 0.99
+        ? 'いまはサステインが100%なので、ディケイを変えても音は変わりません（下がっていく先が無いため）。サステインを下げると効きます'
         : null;
     case 'filter.cutoff':
     case 'filter.type':
@@ -208,14 +217,15 @@ function describeCaveat(id, patch) {
     case 'lfo1.rateHz': {
       const wired = patch['mod1.src'] === 'lfo1' && !!patch['mod1.dst'] && patch['mod1.dst'] !== 'none';
       if (!wired) return DESCRIBE_LFO_UNWIRED;
-      return patch['mod1.amt']
-        ? null
-        : 'LFO1 はつながっていますが、深さが0%なので音は揺れません。「深さ」を上げると効きます';
+      if (!patch['mod1.amt']) return 'LFO1 はつながっていますが、深さが0%なので音は揺れません。「深さ」を上げると効きます';
+      // WT位置への揺れは、波形がWTベーシックのときだけ音に効く（synth-engine.js の audioDriveTick と同じ条件）
+      return patch['mod1.dst'] === 'oscA.wtPos' && patch['oscA.wave'] !== 'wt.basic' ? DESCRIBE_LFO_WT_OFF : null;
     }
-    case 'mod1.amt':
-      return patch['mod1.src'] === 'lfo1' && !!patch['mod1.dst'] && patch['mod1.dst'] !== 'none'
-        ? null
-        : DESCRIBE_LFO_UNWIRED;
+    case 'mod1.amt': {
+      const wired = patch['mod1.src'] === 'lfo1' && !!patch['mod1.dst'] && patch['mod1.dst'] !== 'none';
+      if (!wired) return DESCRIBE_LFO_UNWIRED;
+      return patch['mod1.dst'] === 'oscA.wtPos' && patch['oscA.wave'] !== 'wt.basic' ? DESCRIBE_LFO_WT_OFF : null;
+    }
     default:
       return null;
   }

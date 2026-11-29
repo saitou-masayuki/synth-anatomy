@@ -10,7 +10,8 @@ for (const file of ['../content-params.js', '../mod-engine.js', '../recipe-engin
 }
 const {
   questCondMet, questStepMet, questStepChanges, questWalk, questFinalPatch, questFirstUnmetStep,
-  questSessionStart, questSessionEvent, questSessionAdvance, questStrayParams, questPathView, questInfo,
+  questSessionStart, questSessionEvent, questSessionPlayed, questSessionAdvance, questStrayParams, questStepNeedsFreshNote,
+  questPathView, questInfo,
   questRank, questPlayerRank, defaultPatch,
 } = ctx;
 
@@ -289,6 +290,55 @@ test('進行: クリア後は、つまみを動かしても状態が変わらな
   const again = questSessionAdvance(quest, done, patchWith({ 'oscA.wave': 'saw' }));
   assert.equal(again.session.finished, true);
   assert.deepEqual(plain(again.completed), []);
+});
+
+// ---- 「鳴らして確かめる」は、つまみを合わせたあとの音だけを数える ----
+
+const TURN_AND_PLAY = {
+  kind: 'learn', init: {},
+  steps: [
+    { done: [{ id: 'filter.cutoff', op: 'lte', value: 500 }, { ev: 'play' }] },
+    { done: [{ ev: 'play' }] },
+  ],
+};
+
+test('鳴らす: つまみを合わせる前に鳴らした音は、確かめたことに数えない', () => {
+  const s0 = questSessionStart(TURN_AND_PLAY);
+  // まだカットオフが高いまま鳴らした → 数えない
+  const early = questSessionPlayed(TURN_AND_PLAY, s0, patchWith({ 'filter.cutoff': 2000 }));
+  const r = questSessionAdvance(TURN_AND_PLAY, early, patchWith({ 'filter.cutoff': 400 }));
+  assert.equal(r.session.stepIdx, 0, 'つまみを合わせたあとの音を聴いていないのに進んだ');
+  // カットオフを下げてから鳴らした → 数える
+  const after = questSessionPlayed(TURN_AND_PLAY, r.session, patchWith({ 'filter.cutoff': 400 }));
+  const r2 = questSessionAdvance(TURN_AND_PLAY, after, patchWith({ 'filter.cutoff': 400 }));
+  assert.equal(r2.session.stepIdx, 1);
+});
+
+test('鳴らす: 鳴らすだけのステップは、いつ鳴らしても数える', () => {
+  let s = questSessionStart(TURN_AND_PLAY);
+  s = questSessionPlayed(TURN_AND_PLAY, s, patchWith({ 'filter.cutoff': 400 }));
+  s = questSessionAdvance(TURN_AND_PLAY, s, patchWith({ 'filter.cutoff': 400 })).session;
+  assert.equal(s.stepIdx, 1);
+  s = questSessionPlayed(TURN_AND_PLAY, s, patchWith({ 'filter.cutoff': 9000 }));
+  assert.equal(questSessionAdvance(TURN_AND_PLAY, s, patchWith({ 'filter.cutoff': 9000 })).session.finished, true);
+});
+
+test('鳴らす: クリア後は記録しない', () => {
+  const quest = { kind: 'learn', steps: [{ done: [{ ev: 'play' }] }] };
+  const done = questSessionAdvance(quest, questSessionPlayed(quest, questSessionStart(quest), patchWith({})), patchWith({})).session;
+  assert.equal(done.finished, true);
+  assert.equal(questSessionPlayed(quest, done, patchWith({})), done);
+});
+
+test('鳴らす: アタック・ディケイ・リリースのステップは、押さえたままの音では確かめられない（弾き直しが要る）', () => {
+  const need = (id) => questStepNeedsFreshNote({ done: [{ id, op: 'gte', value: 0.5 }, { ev: 'play' }] });
+  assert.equal(need('ampEnv.attack'), true);
+  assert.equal(need('ampEnv.decay'), true);
+  assert.equal(need('ampEnv.release'), true);
+  // サステインとそれ以外のつまみは、押さえたままでも変化が聴こえる
+  assert.equal(need('ampEnv.sustain'), false);
+  assert.equal(need('filter.cutoff'), false);
+  assert.equal(questStepNeedsFreshNote({ done: [{ ev: 'play' }] }), false);
 });
 
 // ---- レシピ: 手順に出てこないつまみ（お手本と同じ音になっているか） ----

@@ -104,6 +104,29 @@ function noteStackRemove(stack, note) {
   return stack.filter((n) => n !== note);
 }
 
+// 同じ音を、複数の入力（鍵盤と、試聴フレーズ・くり返し再生）が同時に押さえることがある。
+// 離す合図は入力ごとに来るので、押さえている数を数え、最後の1つが離したときだけ音を止める
+// （数えないと、くり返し再生のフレーズが音を離した瞬間に、鍵盤で押さえている同じ音まで止まる）。
+// holds は { ノート番号: 押さえている数 }。どちらの関数も holds を書き換えず、新しいものを返す
+function noteHoldPress(holds, note) {
+  const next = Object.assign({}, holds);
+  next[note] = (next[note] || 0) + 1;
+  return next;
+}
+
+// 戻り値: { holds, released: 音を止めてよいか（最後の1つが離した） }。
+// 押さえていない音を離した場合も、止める合図として扱う（数は負にしない）
+function noteHoldRelease(holds, note) {
+  const next = Object.assign({}, holds);
+  const n = (next[note] || 0) - 1;
+  if (n > 0) {
+    next[note] = n;
+    return { holds: next, released: false };
+  }
+  delete next[note];
+  return { holds: next, released: true };
+}
+
 // MIDIノート番号 → 周波数（A4=69=440Hz）
 function midiToFreq(m) {
   return 440 * Math.pow(2, (m - 69) / 12);

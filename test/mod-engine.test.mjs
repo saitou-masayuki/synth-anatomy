@@ -10,7 +10,7 @@ for (const file of ['../content-params.js', '../mod-engine.js']) {
 }
 const {
   lfoValue, envValue, resolveModRoutes, modContribution, modAssignChanges, modUnassignChanges,
-  noteStackPush, noteStackRemove, midiToFreq, defaultPatch,
+  noteStackPush, noteStackRemove, noteHoldPress, noteHoldRelease, midiToFreq, defaultPatch,
 } = ctx;
 
 function plain(x) {
@@ -161,6 +161,33 @@ test('ノートスタック: 同じノートの重複は1つにまとまる', ()
   stack = noteStackPush(stack, 60);
   stack = noteStackPush(stack, 60);
   assert.equal(stack.length, 1);
+});
+
+// ---- 同じ音を、鍵盤と試聴フレーズ（くり返し再生）が同時に押さえているとき ----
+
+test('押さえている数: 同じ音を2つの入力が押さえたら、片方が離しても音は止めない', () => {
+  let holds = {};
+  holds = plain(noteHoldPress(holds, 64));      // 鍵盤が押さえた
+  holds = plain(noteHoldPress(holds, 64));      // くり返しのフレーズも同じ音を鳴らした
+  const first = plain(noteHoldRelease(holds, 64)); // フレーズが離した
+  assert.equal(first.released, false, '鍵盤がまだ押さえているのに止めてしまう');
+  const second = plain(noteHoldRelease(first.holds, 64)); // 鍵盤も離した
+  assert.equal(second.released, true);
+  assert.deepEqual(second.holds, {});
+});
+
+test('押さえている数: 音ごとに別々に数える', () => {
+  let holds = plain(noteHoldPress({}, 60));
+  holds = plain(noteHoldPress(holds, 64));
+  const r = plain(noteHoldRelease(holds, 60));
+  assert.equal(r.released, true);
+  assert.deepEqual(r.holds, { 64: 1 });
+});
+
+test('押さえている数: 押さえていない音を離しても、止める合図として扱う（数は負にならない）', () => {
+  const r = plain(noteHoldRelease({}, 72));
+  assert.equal(r.released, true);
+  assert.deepEqual(r.holds, {});
 });
 
 // ---- 配線の操作（「LFO1をノブにつなぐ」ボタンと、クエストの手本が同じ決まりを使う） ----

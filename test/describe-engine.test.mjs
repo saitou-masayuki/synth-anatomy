@@ -159,3 +159,25 @@ test('LFO1の速さ・波形: つながっていても深さが0%なら、音が
   const zero = patchWith({ 'mod1.src': 'lfo1', 'mod1.dst': 'filter.cutoff', 'mod1.amt': 0 });
   assert.match(describeChange('lfo1.rateHz', 2, 8, zero).caveat, /深さ/);
 });
+
+test('ディケイ: サステインが少しでも下がっていれば音は変わるので、理由を添えない（100%のときだけ）', () => {
+  const almost = describeChange('ampEnv.decay', 0.3, 1.5, patchWith({ 'ampEnv.sustain': 0.95, 'ampEnv.decay': 1.5 }));
+  assert.equal(almost.caveat, null);
+});
+
+test('LFO1をWT位置につないでいても、波形がWTベーシックでなければ音は揺れない理由を添える', () => {
+  const saw = patchWith({ 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.wtPos', 'mod1.amt': 0.5, 'lfo1.rateHz': 8 });
+  assert.match(describeChange('lfo1.rateHz', 2, 8, saw).caveat, /WTベーシック/);
+  assert.match(describeChange('lfo1.shape', 'sine', 'square', saw).caveat, /WTベーシック/);
+  assert.match(describeChange('mod1.amt', 0.2, 0.5, saw).caveat, /WTベーシック/);
+  const wt = patchWith({ 'oscA.wave': 'wt.basic', 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.wtPos', 'mod1.amt': 0.5, 'lfo1.rateHz': 8 });
+  assert.equal(describeChange('lfo1.rateHz', 2, 8, wt).caveat, null);
+});
+
+test('フィルター: WT位置が先頭（サイン）でも、LFOがWT位置を揺らしていれば倍音が出るので、理由を添えない', () => {
+  const moving = patchWith({
+    'oscA.wave': 'wt.basic', 'oscA.wtPos': 0, 'filter.cutoff': 800,
+    'mod1.src': 'lfo1', 'mod1.dst': 'oscA.wtPos', 'mod1.amt': 0.6,
+  });
+  assert.equal(describeChange('filter.cutoff', 8000, 800, moving).caveat, null);
+});

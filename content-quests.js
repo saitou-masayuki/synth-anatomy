@@ -256,7 +256,7 @@ var QUESTS = [
         say: '「カットオフ」をさらに200Hz以下まで下げて、弾こう',
         focus: ['filter.cutoff'],
         done: [{ id: 'filter.cutoff', op: 'lte', value: 200 }, { ev: 'play' }],
-        learned: '低い成分しか残らず、毛布をかぶせたようなぼやけた音に。FILTER出口の波形も、角が取れてなめらかになりました。',
+        learned: '低い成分しか残らず、毛布をかぶせたようなぼやけた音に。下げすぎると、もとの高さの成分まで削れて音量も小さくなります。',
         watch: 'filter',
       },
       {
@@ -267,10 +267,17 @@ var QUESTS = [
         watch: 'filter',
       },
       {
-        say: 'OSC Aの「波形」をサインにして、「カットオフ」を1kHzくらいに',
-        focus: ['oscA.wave', 'filter.cutoff'],
-        done: [{ id: 'oscA.wave', op: 'is', value: 'sine' }, { id: 'filter.cutoff', op: 'near', value: 1000 }, { ev: 'play' }],
-        learned: '今度はほとんど変わりません。サインには削る倍音がないからです。フィルターは、ノコギリや矩形のように倍音の多い素材でこそ効きます。',
+        say: 'OSC Aの「波形」をサインにして、弾こう',
+        focus: ['oscA.wave'],
+        done: [{ id: 'oscA.wave', op: 'is', value: 'sine' }, { ev: 'play' }],
+        learned: '倍音の無い、丸い音になりました。OSC出口もFILTER出口も、スペクトルの山は1本だけです。次は、この音でカットオフを動かします。',
+        watch: 'oscA',
+      },
+      {
+        say: 'サインのまま、「カットオフ」を1kHzくらいまで下げて、弾こう',
+        focus: ['filter.cutoff'],
+        done: [{ id: 'filter.cutoff', op: 'near', value: 1000 }, { ev: 'play' }],
+        learned: '今度はほとんど変わりません。サインには削る倍音が無いからです（山より下まで下げれば、音量は小さくなります）。フィルターは、倍音の多い素材でこそ効きます。',
         watch: 'filter',
         noEffect: true,
       },
@@ -359,7 +366,7 @@ var QUESTS = [
     id: 'filter-bass', chapter: 'filter', kind: 'guide',
     title: 'クセのある太いベース',
     goal: '低くて太く、鼻にかかったようなクセのあるベースを作る',
-    intro: 'OSC Aで素材を低くして、FILTERで削りながらクセをつけます。音の流れどおり、左のブロックから順に作りましょう。',
+    intro: 'OSC Aで素材を低くして、FILTERで削りながらクセをつけます。低い音はスマートフォンのスピーカーでは聴こえにくいので、イヤホンかヘッドホンがおすすめです。',
     audition: { notes: [48, 48, 55, 51], dur: 0.4 },
     init: {},
     steps: [
@@ -491,9 +498,9 @@ var QUESTS = [
         watch: 'ampEnv',
       },
       {
-        say: '「サステイン」を100%にしてから、「ディケイ」を1.00s以上に回そう',
+        say: '「サステイン」を右いっぱい（100%）にしてから、「ディケイ」を1.00s以上に回そう',
         focus: ['ampEnv.sustain', 'ampEnv.decay'],
-        done: [{ id: 'ampEnv.sustain', op: 'gte', value: 0.95 }, { id: 'ampEnv.decay', op: 'gte', value: 1 }, { ev: 'play' }],
+        done: [{ id: 'ampEnv.sustain', op: 'gte', value: 0.99 }, { id: 'ampEnv.decay', op: 'gte', value: 1 }, { ev: 'play' }],
         learned: 'ディケイを回しても、音は変わりません。サステイン100%だと、下がる先が最大の音量と同じだからです。ディケイは、サステインが低いほどよく聴こえます。',
         watch: 'ampEnv',
         noEffect: true,
@@ -554,9 +561,9 @@ var QUESTS = [
     id: 'lfo-connect', chapter: 'lfo', kind: 'learn',
     title: 'LFOをつなぐ：音量を揺らす',
     goal: 'LFO1をノブにつないで、「深さ」と「速さ」で揺れがどう変わるかを知る',
-    intro: 'LFOは、人の代わりにノブを周期的に回し続ける仕掛けです。まずは音量のノブ（OSC Aのレベル）につないでみましょう。揺れが聴きやすいように、サステインを100%にしてあります。',
+    intro: 'LFOは、人の代わりにノブを周期的に回し続ける仕掛けです。まずは音量のノブ（OSC Aのレベル）につないでみましょう。揺れが聴きやすいように、サステインを100%、レベルを60%にしてあります。',
     audition: { notes: [60], dur: 4 },
-    init: { 'ampEnv.sustain': 1 },
+    init: { 'ampEnv.sustain': 1, 'oscA.level': 0.6 },
     steps: [
       {
         say: '「LFO1をノブにつなぐ」→光ったOSC Aの「レベル」をクリックして、弾こう',
@@ -569,7 +576,7 @@ var QUESTS = [
         say: 'LFO1の「深さ」を100%まで上げて、弾こう',
         focus: ['mod1.amt'],
         done: [{ id: 'mod1.amt', op: 'gte', value: 0.95 }, { ev: 'play' }],
-        learned: '揺れ幅が最大になり、音が一瞬消えるところまで沈みます。深さは「どれだけ大きく動かすか」。レベルのノブのリングも、いちばん広がりました。',
+        learned: '揺れ幅が最大になり、音がほとんど消えるところまで沈みます。深さは「どれだけ大きく動かすか」。レベルのノブのリングも、端から端まで広がりました。',
         watch: 'oscA',
       },
       {

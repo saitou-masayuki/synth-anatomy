@@ -94,6 +94,15 @@ test('再現クエストは、存在する課題を指し、IDが課題のIDと�
   }
 });
 
+test('公開済みの課題IDは変えない（変えると、利用者の端末にある完了記録が消える）', () => {
+  // 2026-11-29 より前から公開している11課題。完了記録（settings.recipesDone）の鍵なので、ここに固定する
+  const published = ['pluck', 'round-bass', 'thin-hp', 'radio', 'tremolo', 'wobble', 'random-wah', 'vibrato-lead', 'tune-up', 'siren', 'wt-pad'];
+  const challengeIds = QUESTS.filter((q) => q.kind === 'challenge').map((q) => q.id);
+  for (const id of published) {
+    assert.ok(challengeIds.includes(id), `${id}: 公開済みの課題が再現クエストから消えている（IDを変えた？）`);
+  }
+});
+
 test('すべての課題（レシピ）が、どこかの章にちょうど1回ずつ置かれている', () => {
   const placed = QUESTS.filter((q) => q.kind === 'challenge').map((q) => q.recipe).sort();
   assert.deepEqual(placed, RECIPES.map((r) => r.id).sort());
@@ -282,11 +291,23 @@ test('手本どおりに進めたとき、どのステップの結果も「こ�
 });
 
 test('わざと「効かない」ことを確かめるステップ（noEffect）は、本当に効かない状態になっている', () => {
-  // noEffect を付ければ点検を素通りできてしまうので、付けたステップが実際に「効かない」例であることを確かめる
+  // noEffect を付ければ点検を素通りできてしまうので、付けたステップが実際に「効かない」例であることを確かめる。
+  // 「ほとんど聴こえない」ではなく、説明どおり「変わらない」と言える状態だけを認める
   for (const q of STEP_QUESTS()) {
-    questWalk(q).forEach(({ after }, i) => {
-      if (!q.steps[i].noEffect) return;
-      assert.ok(audibilityProblems(q.steps[i], after).length > 0, `${where(q, i)}: 効く状態なのに noEffect が付いている`);
+    questWalk(q).forEach(({ before, after }, i) => {
+      const step = q.steps[i];
+      if (!step.noEffect) return;
+      const ids = paramConds(step).map((c) => c.id);
+      assert.ok(audibilityProblems(step, after).length > 0, `${where(q, i)}: 効く状態なのに noEffect が付いている`);
+      if (ids.includes('ampEnv.decay')) {
+        // サステインが95%でも、ディケイを変えると音量の下がり方は少し変わる。変わらないと言えるのは100%だけ
+        assert.ok(after['ampEnv.sustain'] >= 0.99, `${where(q, i)}: サステインが100%でないのに「ディケイは変わらない」と教えている`);
+      }
+      if (ids.some((id) => id.startsWith('filter.'))) {
+        assert.equal(after['oscA.wave'], 'sine', `${where(q, i)}: サイン以外の波形で「フィルターは効かない」と教えている`);
+        // 効かないことを確かめるつまみだけを動かす（波形の変更と同時だと、何と比べた結果なのか分からない）
+        assert.equal(before['oscA.wave'], 'sine', `${where(q, i)}: 波形の変更と同じステップで「効かない」を確かめている`);
+      }
     });
   }
 });

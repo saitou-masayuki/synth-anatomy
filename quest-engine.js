@@ -136,6 +136,22 @@ function questSessionEvent(session, name) {
   return Object.assign({}, session, { events });
 }
 
+// 音を鳴らした（鍵盤・「いまの音」・くり返し）。いまのステップのつまみの条件が満たされているときだけ、
+// 「鳴らして確かめた」に数える。つまみを合わせる前に鳴らした音では、変化を聴いたことにならないため
+function questSessionPlayed(quest, session, patch) {
+  if (session.finished) return session;
+  const step = (quest.steps || [])[session.stepIdx];
+  if (!step || !questParamConds(step).every((c) => questCondMet(c, patch))) return session;
+  return questSessionEvent(session, 'play');
+}
+
+// 押さえたままの音では違いが聴こえず、つまみを合わせたあとに弾き直して確かめる必要があるステップか。
+// アタック・ディケイは鳴り始めてからの形、リリースは離したあとの形なので、新しく鳴らした音でしか聴けない。
+// サステインやフィルターなどは、押さえたままでも変化が聴こえる
+function questStepNeedsFreshNote(step) {
+  return questParamConds(step).some((c) => c.id === 'ampEnv.attack' || c.id === 'ampEnv.decay' || c.id === 'ampEnv.release');
+}
+
 // いまのパッチで進めるところまで進める。
 // 戻り値: { session, completed: 今回完了したステップ番号の配列, regressedTo: 戻した先のステップ番号（無ければ null）,
 //           stray: レシピで、手順に無いのに完成形からずれているつまみのID（あればクリアにしない） }

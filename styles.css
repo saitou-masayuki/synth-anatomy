@@ -229,7 +229,9 @@ body.assign-mode button.assign-btn { background: var(--mod-line); color: var(--b
 #readout .ro-detail { font-size: 12px; color: var(--text-dim); line-height: 1.5; }
 #readout .ro-detail .watch { color: var(--ok); }
 /* いまの設定では効かないつまみを回したときの理由 */
-#readout .ro-detail .caveat { display: block; color: var(--ng); font-weight: 600; margin-top: 3px; }
+#readout .ro-detail .caveat { display: block; color: var(--ng); font-weight: 600; }
+/* 見本の再生が終わったあとの一言 */
+#readout .ro-detail .after-demo { display: block; color: var(--text); font-weight: 600; margin-top: 3px; }
 
 /* ---- 鍵盤 ---- */
 #kbWrap { background: var(--kb-bg); border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px 6px; }
