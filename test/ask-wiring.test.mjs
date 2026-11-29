@@ -161,6 +161,20 @@ test('帯を描き直しても、「聞く」の欄は作り直さない（入�
   assert.match(body, /'聞く'/, '帯に「聞く」のボタンが無い');
 });
 
+test('「聞く」が帯から読む部品（課題の1行・札）の名前が、帯の描き方と合っている', () => {
+  // 課題の1行と札は、帯に出ている文字を読んで Claude へ渡す（test/ask-ui.test.mjs が、偽の帯で動きを確かめる）。
+  // 帯の部品の名前を変えると、何も読めなくなる（送る内容が減るだけで、壊れはしない）。ここは、名前の食い違いに気づくための見張り
+  const start = app.indexOf('function renderCoach()');
+  const body = app.slice(start, app.indexOf('\nfunction ', start + 10));
+  for (const name of ['coach-task', 'coach-chips', 'step-chip', 'sr-only']) {
+    assert.ok(new RegExp(`'${name}[ ']`).test(body), `帯が ${name} の部品を作っていない`);
+  }
+  const section = askSection();
+  assert.match(section, /querySelector\('\.coach-task'\)/);
+  assert.match(section, /querySelectorAll\('\.coach-chips \.step-chip'\)/);
+  assert.match(section, /classList\.contains\('sr-only'\)/);
+});
+
 // 欄の動き（変換中は送らない・書きかけの次の質問を消さない・古い確認の結果を使わない・失敗の出し方・フォーカス）は、
 // 実物のコードを動かす test/ask-ui.test.mjs で確かめる。ここに「その行があること」を見るテストを置くと、
 // 処理をコメントにしても、あとで打ち消しても通ってしまう（Codex の再監査の指摘）

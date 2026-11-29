@@ -82,17 +82,20 @@ function askPatchLines(patch) {
 //   quest      挑戦中のクエスト（content-quests.js の1件）
 //   recipe     再現クエストの課題（content-recipes.js の1件。実験・レシピでは null）
 //   session    実験・レシピの進行（{ stepIdx, events }）
+//   task       帯に出ている「課題の1行」（実験・レシピ。app.js が、画面に出ている文字を読んで渡す）
+//   chips      帯に出ている札の文字の配列（同上。「カットオフ 1kHz（まだ）」など）
 //   lastStep   直前に終えた手順（その説明が画面に出ている）
 //   hideNote   説明の文（直前に分かったこと・導入）を、画面が出していないとき true
 //   hints      開いたヒント（[{ label, text }]）
 //   mismatch   答え合わせで出たズレ（ブロックの呼び名の配列。まだなら null）
-//   stray      手順に無いのにずれている設定の呼び名（レシピ）
 //   done       クリアしたか
 //   patch      自分の音（お手本の試聴中・見本の最中でも、自分の設定のほう）
 //
 // ここで読むのは、上のうち「画面に出ているもの」だけ。
 // recipe.target（お手本の値）・recipe.approach / blockHints（まだ開いていないヒント）・
 // 先の手順・今の手順を終えたあとに出る説明は読まない。クリア後の一言は、クリアしたあとだけ。
+// 今の手順の指示文（step.say）と札も、ここでは手順のデータから作らない（数値を伏せて見せている手順では、
+// データには数値が入っている）。帯に出ている文字（task / chips）だけを使う。
 // 再現のねらい（recipe.goal）は、帯の「お手本」の行に出ているので送る。実在の音の札は、題名の横にいつも出ているので送る。
 // その音の事実は、再現ではクリアしたあとだけ（答えの手がかりになる。決まりは quest-engine.js の questShowsFact）。
 // 長い説明は最後に置き、上限を超えるときはそこから切る（ノブの状態は残す）
@@ -116,19 +119,9 @@ function askContextText(state) {
     if (state.mismatch && state.mismatch.length) {
       head.push('答え合わせ: ズレ ' + state.mismatch.length + '（' + state.mismatch.join('・') + '）');
     }
-  } else if (state.stray && state.stray.length) {
-    head.push('手順に無い設定がずれている: ' + state.stray.join('、'));
   } else {
-    const session = state.session;
-    const step = session && q.steps && q.steps[session.stepIdx];
-    if (step) {
-      head.push('今の手順: ' + step.say);
-      const chips = questStepChips(step, state.patch || {}, session.events || {});
-      if (chips.length) {
-        head.push('札: ' + chips.map((chip) => (chip.name ? chip.name + ' ' : '') + chip.text
-          + (chip.met ? '（達成）' : '（まだ）')).join('／'));
-      }
-    }
+    if (state.task) head.push('今の手順: ' + state.task);
+    if (state.chips && state.chips.length) head.push('札: ' + state.chips.join('／'));
     if (!state.hideNote) {
       if (state.lastStep && state.lastStep.learned) tail.push('直前に分かったこと: ' + state.lastStep.learned);
       else if (q.intro) tail.push('導入: ' + q.intro);

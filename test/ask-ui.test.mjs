@@ -106,6 +106,33 @@ function makeDom() {
       }
       return null;
     }
+    get classList() {
+      const names = () => this.className.split(/\s+/).filter(Boolean);
+      return { contains: (name) => names().includes(name) };
+    }
+    // クラスでの検索だけ（'.a' と、子孫をたどる '.a .b'）
+    querySelectorAll(selector) {
+      const parts = selector.trim().split(/\s+/);
+      for (const part of parts) if (!/^\.[\w-]+$/.test(part)) throw new Error('偽の画面部品が知らない選び方: ' + selector);
+      const is = (node, part) => node.classList.contains(part.slice(1));
+      const under = (node, rest) => {
+        if (rest.length === 0) return true;
+        for (let up = node.parentNode; up && up !== this.parentNode; up = up.parentNode) {
+          if (is(up, rest[rest.length - 1]) && under(up, rest.slice(0, -1))) return true;
+        }
+        return false;
+      };
+      const out = [];
+      const walk = (node) => {
+        for (const child of node.children) {
+          if (is(child, parts[parts.length - 1]) && under(child, parts.slice(0, -1))) out.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
   }
   const body = new Node('body');
   doc.body = body;
@@ -164,6 +191,26 @@ function mount() {
   const coach = doc.createElement('div');
   coach.id = 'questCoach';
   doc.body.appendChild(coach);
+  // 帯の中身（実物では renderCoach が描く）: 課題の1行・札・「聞く」のボタン
+  const make = (tag, cls, text) => {
+    const node = doc.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const main = coach.appendChild(make('div', 'coach-main'));
+  const task = main.appendChild(make('div', 'coach-task', 'FILTERの「カットオフ」を1kHzくらいまで下げて、弾こう'));
+  const chipList = main.appendChild(make('div', 'coach-chips'));
+  // 札: 名前・中身・読み上げ用の「達成／まだ」（実物と同じ並び）
+  const addChip = (name, text, status, cls) => {
+    const chip = chipList.appendChild(make('span', cls || 'step-chip'));
+    if (name) chip.appendChild(make('span', 'chip-name', name));
+    chip.appendChild(make('b', null, text));
+    chip.appendChild(make('span', 'sr-only', status));
+    return chip;
+  };
+  addChip('カットオフ', '1kHz', '（まだ）');
+  addChip(null, '弾く', '（まだ）');
   const askBtn = doc.createElement('button'); // 帯の「聞く」（実物では renderCoach が作る）
   askBtn.id = 'coachAskBtn';
   coach.appendChild(askBtn);
@@ -194,7 +241,7 @@ function mount() {
   api.askSync(); // クエストを始めたとき（実物では syncTrainLayout が呼ぶ）。このクエストの欄として覚える
 
   const ui = {
-    ctx, api, ask, doc, win, nav, net, announced, askBtn, other,
+    ctx, api, ask, doc, win, nav, net, announced, askBtn, other, task, chipList, addChip, make,
     gets: () => net.calls.filter((c) => c.method === 'GET'),
     posts: () => net.calls.filter((c) => c.method === 'POST'),
     lastPost: () => net.calls.filter((c) => c.method === 'POST').at(-1),
@@ -375,6 +422,8 @@ test('質問は、同じ場所の中継へ、質問と今の画面の状態だ�
   assert.equal(body.q, 'カットオフ って 何？', '空白と改行は1つにまとめて送る');
   assert.ok(body.ctx.includes('クエスト: 1-1'), body.ctx);
   assert.ok(body.ctx.includes('カットオフ 18kHz'), '自分の音のノブの値が入っていない');
+  assert.ok(body.ctx.includes('今の手順: FILTERの「カットオフ」を1kHzくらいまで下げて、弾こう'), '帯の課題の1行が入っていない: ' + body.ctx);
+  assert.ok(body.ctx.includes('札: カットオフ 1kHz（まだ）／弾く（まだ）'), '帯の札が入っていない: ' + body.ctx);
   assert.deepEqual(ui.shown(), { text: '', note: '…' }, '待っている印を出す');
   assert.equal(ui.ask.send.textContent, '止める');
 });
@@ -395,6 +444,51 @@ test('送る「画面の状態」は、自分の音から作る（お手本の�
   ctx = JSON.parse((await ui.send()).init.body).ctx;
   assert.ok(ctx.includes('カットオフ 3kHz'), ctx);
   assert.ok(!ctx.includes('500Hz') && !ctx.includes('9kHz'), '実演の途中の値を送っている');
+});
+
+test('課題の1行と札は、帯に出ている文字を送る。帯が数値を伏せていれば、手順のデータにある数値は送らない', async () => {
+  const ui = mount();
+  // 挑戦中のクエストの手順には、数値の入った指示文がある（「…を1kHzくらいまで下げて、弾こう」）
+  ui.api.lesson.quest = ui.ctx.QUESTS.find((q) => q.id === 'filter-cutoff');
+  ui.api.askSync();
+  const say = ui.api.lesson.quest.steps[0].say;
+  assert.ok(say.includes('1kHz'));
+  // 帯は、数値を伏せた1行と札を出している（耳で合わせる手順）
+  ui.task.textContent = '耳で合わせよう';
+  ui.chipList.textContent = '';
+  ui.addChip('カットオフ', '？', '', 'step-chip chip-hidden');
+  ui.addChip(null, '弾く', '（まだ）');
+  await ui.openReady();
+  let ctx = JSON.parse((await ui.send()).init.body).ctx;
+  assert.ok(ctx.includes('今の手順: 耳で合わせよう'), ctx);
+  assert.ok(ctx.includes('札: カットオフ ？／弾く（まだ）'), ctx);
+  assert.ok(!ctx.includes(say) && !ctx.includes('1kHzくらい'), '画面に出ていない指示文（数値入り）を送っている: ' + ctx);
+  ui.lastPost().error(503, 'busy');
+  await settle();
+
+  // 手順に無い設定がずれているとき: 札は、ずれている設定の名前だけ（文字だけの札）
+  ui.task.textContent = '手順に無い設定を元に戻す';
+  ui.chipList.textContent = '';
+  ui.chipList.appendChild(ui.make('span', 'step-chip', 'FILTERの「タイプ」'));
+  ui.api.lesson.stray = ['filter.type'];
+  ctx = JSON.parse((await ui.send()).init.body).ctx;
+  assert.ok(ctx.includes('今の手順: 手順に無い設定を元に戻す'), ctx);
+  assert.ok(ctx.includes('札: FILTERの「タイプ」'), ctx);
+  assert.ok(!ctx.includes('導入:') && !ctx.includes('直前に分かったこと'), '帯に出ていない説明の文を送っている');
+  ui.lastPost().error(503, 'busy');
+  await settle();
+
+  // 再現では、帯の「お手本」の行（ラベルつき）をそのまま読まず、お手本の1行として送る
+  const challenge = ui.ctx.QUESTS.find((q) => q.kind === 'challenge');
+  const recipe = ui.ctx.RECIPES.find((r) => r.id === challenge.recipe);
+  Object.assign(ui.api.lesson, { quest: challenge, recipe, session: null, stray: [] });
+  ui.api.askSync();
+  ui.task.textContent = 'お手本' + recipe.goal;
+  ui.chipList.textContent = '';
+  ui.clickAsk();
+  ctx = JSON.parse((await ui.send()).init.body).ctx;
+  assert.ok(ctx.includes('お手本: ' + recipe.goal), ctx);
+  assert.ok(!ctx.includes('今の手順:') && !ctx.includes('札:'), ctx);
 });
 
 test('日本語入力の変換を確定する Enter では送らない。確定したあとの Enter で、1回だけ送る', async () => {

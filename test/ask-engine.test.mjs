@@ -19,7 +19,7 @@ const {
   ASK_Q_MAX, ASK_CTX_BYTES, ASK_MESSAGES,
   askByteLen, askCleanQuestion, askClip, askPatchLines, askContextText, askPlaceholder,
   askStatusOf, askIsStream, askPostFailure, askFeed, askApply, askFailed, askFinish, askIsLasting, askMessage,
-  defaultPatch, QUESTS, RECIPES,
+  defaultPatch, QUESTS, RECIPES, questTaskLine, questStepChips,
 } = ctx;
 
 const plain = (x) => JSON.parse(JSON.stringify(x));
@@ -99,16 +99,29 @@ test('値の欠けた設定があっても止まらない', () => {
 
 // ---------- 画面の状態を文章にする（実験・レシピ） ----------
 
+// 帯に出る「課題の1行」と札。画面（app.js）は、帯に出ている文字を読んで渡す。
+// ここでは、今の帯と同じ作り方（課題の1行は questTaskLine、札は questStepChips と「達成／まだ」）で用意する
+function barOf(q, session, patch) {
+  const step = session && q.steps && q.steps[session.stepIdx];
+  return {
+    task: session ? questTaskLine(q, RECIPES, session) : '',
+    chips: step ? plain(questStepChips(step, patch, session.events || {}))
+      .map((chip) => (chip.name ? chip.name + ' ' : '') + chip.text + (chip.met ? '（達成）' : '（まだ）')) : [],
+  };
+}
+
 function learnState(overrides = {}) {
   const q = quest('filter-cutoff');
-  return Object.assign({
+  const state = Object.assign({
     label: '2-1', title: 'カットオフで削る', kindLabel: '実験',
     quest: q, recipe: null,
     session: { stepIdx: 1, reached: 1, finished: false, events: {} },
     lastStep: q.steps[0],
-    hints: [], mismatch: null, stray: [], done: false,
+    hints: [], mismatch: null, done: false,
     patch: patchWith({ 'filter.cutoff': 1000 }),
   }, overrides);
+  // task / chips を指定しなければ、帯と同じ作り方で用意する
+  return Object.assign(barOf(state.quest, state.session, state.patch), state);
 }
 
 test('実験の途中: クエスト・今の手順・札・直前に分かったこと・ノブの状態を送る', () => {
@@ -152,10 +165,31 @@ test('クリアしたあとは、クリアしたことと持ち帰る一言を�
   assert.ok(!text.includes('今の手順:'), '終わったクエストに、今の手順は無い');
 });
 
-test('手順に無い設定がずれているとき（レシピ）は、そのことを送る', () => {
-  const text = askContextText(learnState({ kindLabel: 'レシピ', stray: ['FILTERの「タイプ」'] }));
-  assert.ok(text.includes('手順に無い設定がずれている: FILTERの「タイプ」'));
-  assert.ok(!text.includes('今の手順:'), 'ずれているときは、帯に手順の札が出ていない');
+test('手順に無い設定がずれているとき（レシピ）は、帯に出ているとおりに送る', () => {
+  // 帯は、課題の1行を「手順に無い設定を元に戻す」に、札をずれている設定の名前に替え、説明の文は出さない
+  const text = askContextText(learnState({
+    kindLabel: 'レシピ', task: '手順に無い設定を元に戻す', chips: ['FILTERの「タイプ」'], hideNote: true,
+  }));
+  assert.ok(text.includes('今の手順: 手順に無い設定を元に戻す'), text);
+  assert.ok(text.includes('札: FILTERの「タイプ」'), text);
+  assert.ok(!text.includes('下げて、弾こう'), '元の手順の指示文（今は帯に出ていない）を送っている');
+  assert.ok(!text.includes('直前に分かったこと'), '帯に出ていない説明の文を送っている');
+});
+
+test('今の手順の指示文と札は、帯に出ている文字だけを送る（数値を伏せて見せている手順の数値を、データから送らない）', () => {
+  const q = quest('filter-cutoff');
+  const step = q.steps[1];
+  assert.ok(step.say.includes('200Hz'), 'このテストは、指示文に数値が入っている手順を使う');
+  // 帯が、数値を伏せた1行と札を出している場合
+  const hidden = askContextText(learnState({ task: '耳で合わせよう', chips: ['カットオフ ？', '弾く（まだ）'] }));
+  assert.ok(hidden.includes('今の手順: 耳で合わせよう'));
+  assert.ok(hidden.includes('札: カットオフ ？／弾く（まだ）'));
+  assert.ok(!hidden.includes(step.say), '画面に出ていない指示文を送っている');
+  assert.ok(!hidden.includes('200Hz'), '伏せてある数値を送っている: ' + hidden);
+  // 帯に何も出ていなければ、その行を書かない（データから作り直さない）
+  const none = askContextText(learnState({ task: '', chips: [] }));
+  assert.ok(!none.includes('今の手順:') && !none.includes('札:'), none);
+  assert.ok(!none.includes('200Hz'));
 });
 
 // ---------- 画面の状態を文章にする（再現: 答えを送らない） ----------
@@ -225,10 +259,11 @@ test('再現をクリアしたあとは、クリア後の一言と、その音�
 test('実験・レシピでは、実在の音の札と事実を、クリアする前から送る（「説明」を開けば出ている）', () => {
   const q = quest('osc-chiptune');
   assert.ok(q && q.usedIn && q.usedFact, 'このテストは、実在の音の札が付いたレシピを使う');
+  const session = { stepIdx: 0, reached: 0, finished: false, events: {} };
   const state = {
     label: '1-9', title: q.title, kindLabel: 'レシピ', quest: q, recipe: null,
-    session: { stepIdx: 0, reached: 0, finished: false, events: {} },
-    lastStep: null, hints: [], mismatch: null, stray: [], done: false, patch: patchWith({}),
+    session, ...barOf(q, session, patchWith({})),
+    lastStep: null, hints: [], mismatch: null, done: false, patch: patchWith({}),
   };
   const text = askContextText(state);
   assert.ok(text.includes('実在の音: ' + q.usedIn), text);
@@ -262,15 +297,18 @@ test('どのクエストのどの手順でも、画面の状態は上限の大�
     const recipe = q.kind === 'challenge' ? RECIPES.find((r) => r.id === q.recipe) : null;
     const steps = q.steps || [null];
     steps.forEach((_, i) => {
+      const session = recipe ? null : { stepIdx: i, reached: i, finished: false, events: {} };
+      const patch = patchWith({ 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.pitch', 'mod1.amt': -1 });
       const text = askContextText({
         label: '5-10', title: (recipe || q).title, kindLabel: 'レシピ', quest: q, recipe,
-        session: recipe ? null : { stepIdx: i, reached: i, finished: false, events: {} },
+        session, ...barOf(q, session, patch),
         lastStep: recipe || i === 0 ? null : q.steps[i - 1],
         hints: recipe ? [{ label: '聴きどころ', text: recipe.approach }, { label: '注目ブロック', text: 'FILTER・ENV1' }] : [],
         mismatch: recipe ? ['OSC A', 'FILTER', 'ENV1', 'LFO1', 'LFO1のつなぎ先と深さ'] : null,
-        stray: [], done: false,
-        patch: patchWith({ 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.pitch', 'mod1.amt': -1 }),
+        done: false,
+        patch,
       });
+      if (!recipe) assert.ok(text.includes('今の手順: ' + q.steps[i].say), `${q.id} 手順${i + 1}: 課題の1行が入っていない`);
       assert.ok(askByteLen(text) <= ASK_CTX_BYTES, `${q.id} 手順${i + 1}: ${askByteLen(text)} バイト`);
       assert.ok(text.includes('OUT: 音量'), `${q.id} 手順${i + 1}: ノブの状態が切れている`);
       assert.ok(!text.endsWith('…'), `${q.id} 手順${i + 1}: 上限を超えて、後ろが切れている`);
@@ -279,7 +317,8 @@ test('どのクエストのどの手順でも、画面の状態は上限の大�
     const cleared = askContextText({
       label: '5-10', title: (recipe || q).title, kindLabel: 'レシピ', quest: q, recipe,
       session: recipe ? null : { stepIdx: steps.length, reached: steps.length, finished: true, events: {} },
-      lastStep: null, hints: [], mismatch: null, stray: [], done: true, patch: patchWith({}),
+      task: '', chips: [],
+      lastStep: null, hints: [], mismatch: null, done: true, patch: patchWith({}),
     });
     assert.ok(askByteLen(cleared) <= ASK_CTX_BYTES && !cleared.endsWith('…'), `${q.id} クリア後: ${askByteLen(cleared)} バイト`);
   }

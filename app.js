@@ -2707,14 +2707,30 @@ function buildAskPanel() {
   });
 }
 
+// 帯の札1つぶんの文字（名前・中身・読み上げ用の「達成／まだ」）を、画面に出ているとおりに読む
+function askChipText(node) {
+  if (!node.children.length) return node.textContent.trim();
+  let text = '';
+  for (const part of node.children) {
+    const piece = part.textContent.trim();
+    if (!piece) continue;
+    text += part.classList.contains('sr-only') || !text ? piece : ' ' + piece;
+  }
+  return text;
+}
+
 // 今の画面の状態（ask-engine.js の askContextText / askPlaceholder へ渡す）。
 // ノブの値は自分の音から取る。お手本の試聴中は音源の値がお手本に、見本の最中は実演の値に差し替わっているので、
 // 自分の音（SynthEngine.ownPatch。見本の最中は、始める前に控えた demo.restore）を使う。
-// お手本の値・まだ開いていないヒントは、ここでは渡すが、askContextText が読まない（test/ask-engine.test.mjs）
+// お手本の値・まだ開いていないヒントは、ここでは渡すが、askContextText が読まない（test/ask-engine.test.mjs）。
+// 実験・レシピの「課題の1行」と札は、手順のデータから作り直さず、帯に出ている文字をそのまま読む。
+// 帯の出し方が変わっても（たとえば、数値を伏せて耳で合わせる手順）、画面に出ていない数値を Claude へ送らない
 function askState() {
   const q = lesson.quest;
   if (lesson.view !== 'make' || !q) return null;
   const cell = questCell(q.id);
+  const bar = $('questCoach');
+  const taskLine = bar.querySelector('.coach-task');
   return {
     label: cell ? cell.label : '',
     title: questInfo(q, RECIPES).title,
@@ -2722,11 +2738,12 @@ function askState() {
     quest: q,
     recipe: lesson.recipe,
     session: lesson.session,
+    task: taskLine && !lesson.recipe ? taskLine.textContent.trim() : '',
+    chips: [...bar.querySelectorAll('.coach-chips .step-chip')].map(askChipText).filter(Boolean),
     lastStep: lesson.lastStep,
-    hideNote: lesson.regressedTo !== null,
+    hideNote: lesson.regressedTo !== null || lesson.stray.length > 0,
     hints: lesson.hints,
     mismatch: lesson.mismatch ? lesson.mismatch.map((block) => BLOCK_LABELS[block]) : null,
-    stray: lesson.stray.length ? strayNames() : [],
     done: lesson.done,
     patch: demo.restore || SynthEngine.ownPatch,
   };
