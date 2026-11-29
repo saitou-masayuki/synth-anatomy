@@ -176,3 +176,11 @@ test('配線の行き先は、つなぐときにクリックするノブ（画�
   }
   assert.equal(MOD_DESTS.find((d) => d.id === 'oscA.pitch').knob, 'oscA.fine');
 });
+
+test('以前に保存した音は新しいノブを既定値で補う', () => {
+  const patch = ctx.completePatch({ 'oscA.wave': 'square', 'mod1.amt': 0.2, 'env2.attack': 'x', 'mod4.src': 'lfo1' });
+  assert.equal(patch['oscA.wave'], 'square');
+  assert.equal(patch['mod1.amt'], 0.2);
+  assert.equal(patch['env2.attack'], 0.005);
+  assert.equal(patch['mod4.src'], 'none');
+});

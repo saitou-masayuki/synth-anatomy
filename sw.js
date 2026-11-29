@@ -1,7 +1,7 @@
 // Synth Anatomy の Service Worker。
 // ネットワーク優先（常に最新を取得し、成功したらキャッシュを更新）で、
 // オフライン時だけキャッシュから返す。古いバージョンが残り続ける罠を避ける方針。
-const CACHE = 'synth-anatomy-v11';
+const CACHE = 'synth-anatomy-v12';
 // アイコンの「?v=…」は、ファイルの中身から作る目印（tools/make-icons.mjs が表示する）。manifest.webmanifest・index.html と
 // 一字一句同じに書く。下の caches.match は、画面の読み込み以外では「?」より後ろも比べるので、違うとオフラインで出ない
 const PRECACHE = [

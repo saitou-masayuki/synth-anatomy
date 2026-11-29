@@ -269,18 +269,15 @@ var Viz = (() => {
 
   // ---- ENV1カーブ（ADSRの形＋現在位置ドット） ----
 
-  function drawEnvCurve(mirror) {
-    const c = canvases.env;
-    if (!c) return;
+  function drawEnvCurve(block, mirror) {
+    const c = canvases[block];
+    if (!c || !c.el.offsetWidth) return;
     // お手本の試聴中は、自分の設定で描く。エンジンの値で描くと、お手本のENV1の形（＝アタック・ディケイ・サステイン・
     // リリースの答え）が見えてしまう。現在位置の点も、お手本の音の時刻で動くので、試聴の間は出さない
     // （テーブルの表示と同じ決まり。見本＝アプリの実演では、エンジンの値がそのまま自分の音なので、形も点も動く）
     const auditioning = SynthEngine.auditioning;
     const patch = SynthEngine.ownPatch;
-    const adsr = {
-      attack: patch['ampEnv.attack'], decay: patch['ampEnv.decay'],
-      sustain: patch['ampEnv.sustain'], release: patch['ampEnv.release'],
-    };
+    const adsr = envelopeAdsr(patch, block);
     // 時間軸: A / D×1.5 / サステイン固定幅 / R×1.5 を比例配分（見やすさ優先の擬似スケール）
     const segA = Math.max(0.05, adsr.attack);
     const segD = Math.max(0.08, adsr.decay * 1.5);
@@ -337,7 +334,7 @@ var Viz = (() => {
 
   // ---- SVGオーバーレイ: モジュレーション線（ベジェを事前サンプリングして粒子を走らせる） ----
 
-  const overlay = { svg: null, env: null, mod: null, particle: null, modPoints: null };
+  const overlay = { svg: null, env: null, routes: [] };
 
   function mk(tag, attrs) {
     const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -373,7 +370,7 @@ var Viz = (() => {
     if (!svg) return;
     overlay.svg = svg;
     while (svg.firstChild) svg.removeChild(svg.firstChild);
-    overlay.env = null; overlay.mod = null; overlay.particle = null; overlay.modPoints = null;
+    overlay.env = null; overlay.routes = [];
     // 座標の基準はラックのまとまり（#rackArea）。#main を基準にすると、ラックより上にある案内や
     // クエストの表示の高さが変わるたびに線がずれる
     const mainRect = document.getElementById('rackArea').getBoundingClientRect();
@@ -402,30 +399,27 @@ var Viz = (() => {
 
     // LFO1 → 割当先ノブの配線。自分の音のつなぎで描く（お手本の試聴中に画面の幅が変わっても、
     // お手本のつなぎ先＝答えを線で見せない）
-    const routes = resolveModRoutes(SynthEngine.ownPatch);
-    const route = routes.find((r) => r.src === 'lfo1');
-    if (route) {
-      const lfoBlock = document.getElementById('block-lfo1');
+    for (const route of modConnections(SynthEngine.ownPatch)) {
+      const row = document.querySelector('.route-row[data-slot="' + route.slot + '"]');
       const knobEl = knobElForDest(route.dst);
-      if (lfoBlock && knobEl) {
-        const a = centerOf(lfoBlock, mainRect);
+      if (row && row.offsetWidth && knobEl) {
+        const a = centerOf(row.closest('.block'), mainRect);
         const b = centerOf(knobEl, mainRect);
-        const p0 = { x: a.x, y: a.top };
+        const offset = MOD_SLOTS[route.src].indexOf(route.slot) === 0 ? -8 : 8;
+        const p0 = { x: a.x + offset, y: a.top };
         const p1 = { x: b.x, y: b.y + 26 };
         const c1 = { x: p0.x, y: p0.y - 70 };
-        const c2 = { x: p1.x, y: p1.y + 70 };
+        const c2 = { x: p1.x, y: Math.min(p0.y - 8, p1.y + 70) };
         const d = bezierPath(p0, c1, c2, p1);
-        const glow = mk('path', { d, class: 'mod-line-glow', 'stroke-width': 7, opacity: 0.2 });
-        const core = mk('path', { d, class: 'mod-line-core', 'stroke-width': 1.8, opacity: 0.7 });
+        const glow = mk('path', { d, class: 'mod-line-glow ' + route.src, 'stroke-width': 7, opacity: 0.2 });
+        const core = mk('path', { d, class: 'mod-line-core ' + route.src, 'stroke-width': 1.8, opacity: 0.7 });
         // 音声の準備ができるまで（最初の操作の前）は位置が決まらない。原点（ラックの左上）に
         // 点だけが出てしまうので、最初に位置を決めるまで隠しておく
-        const particle = mk('circle', { r: 3, class: 'particle', visibility: 'hidden' });
+        const particle = mk('circle', { r: 3, class: 'particle ' + route.src, visibility: 'hidden' });
         svg.appendChild(glow);
         svg.appendChild(core);
         svg.appendChild(particle);
-        overlay.mod = { glow, core, route };
-        overlay.particle = particle;
-        overlay.modPoints = sampleBezier(p0, c1, c2, p1);
+        overlay.routes.push({ glow, core, route, particle, points: sampleBezier(p0, c1, c2, p1) });
       }
     }
   }
@@ -446,21 +440,18 @@ var Viz = (() => {
       overlay.env.core.setAttribute('stroke-width', 1.2 + v * 1.8);
       overlay.env.glow.setAttribute('opacity', 0.08 + v * 0.3);
     }
-    if (overlay.mod && mirror) {
-      const strength = Math.abs(mirror.lfoVal) * Math.min(1, Math.abs(overlay.mod.route.amt));
-      overlay.mod.core.setAttribute('opacity', 0.35 + strength * 0.65);
-      overlay.mod.core.setAttribute('stroke-width', 1.4 + strength * 2);
-      overlay.mod.glow.setAttribute('opacity', 0.1 + strength * 0.35);
-      if (overlay.particle && overlay.modPoints) {
-        // 粒子はLFO1周期で線を1往行する。位相はエンジンの位相アキュムレーター
-        // （レート変更時に連続性を保って切り直される）と同じ値を使う
-        const phase = ((mirror.lfoPhase % 1) + 1) % 1;
-        const idx = Math.min(overlay.modPoints.length - 1, Math.round(phase * (overlay.modPoints.length - 1)));
-        const p = overlay.modPoints[idx];
-        overlay.particle.setAttribute('cx', p.x);
-        overlay.particle.setAttribute('cy', p.y);
-        overlay.particle.setAttribute('visibility', 'visible');
-      }
+    if (!mirror) return;
+    for (const { glow, core, route, particle, points } of overlay.routes) {
+      const value = mirror.values[route.src];
+      const strength = Math.abs(value * route.amt);
+      core.setAttribute('opacity', 0.35 + strength * 0.65);
+      core.setAttribute('stroke-width', 1.4 + strength * 2);
+      glow.setAttribute('opacity', 0.1 + strength * 0.35);
+      const phase = route.src === 'env2' ? value : ((mirror.lfoPhase % 1) + 1) % 1;
+      const p = points[Math.round(phase * (points.length - 1))];
+      particle.setAttribute('cx', p.x);
+      particle.setAttribute('cy', p.y);
+      particle.setAttribute('visibility', route.amt && !SynthEngine.auditioning ? 'visible' : 'hidden');
     }
   }
 
@@ -528,7 +519,7 @@ var Viz = (() => {
     filter: ['scope-filter-wave', 'scope-filter-spec'],
     // ENV1 のノブは、AMP出口の波形と、ENV1 のグラフ（エンベロープの形）の両方に現れる。
     // クエストの説明は「グラフ」を見るよう書いているので、グラフも光らせる
-    ampEnv: ['scope-amp-wave', 'env-curve'],
+    ampEnv: ['scope-amp-wave', 'env-curve'], env2: ['env2-curve'],
     master: ['scope-out-meter'],
   };
 
@@ -575,7 +566,10 @@ var Viz = (() => {
       }
       drawMeter(taps.out);
     }
-    if (frameCount % 2 === 1) drawEnvCurve(mirror);
+    if (frameCount % 2 === 1) {
+      drawEnvCurve('ampEnv', mirror);
+      drawEnvCurve('env2', mirror && mirror.env2);
+    }
     drawWavetable(mirror); // 音を出す前（音声の準備前）でも、選んだテーブルの形は見せる
     updateModPulse(mirror);
     if (onMirror) onMirror(mirror);
@@ -608,7 +602,8 @@ var Viz = (() => {
     setupCanvas('filter-spec', 'scope-filter-spec');
     setupCanvas('amp-wave', 'scope-amp-wave');
     setupCanvas('meter', 'scope-out-meter');
-    setupCanvas('env', 'env-curve');
+    setupCanvas('ampEnv', 'env-curve');
+    setupCanvas('env2', 'env2-curve');
     updateGeometry();
     window.addEventListener('resize', refreshLayout);
     start();

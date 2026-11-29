@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 // レシピコンテンツとエンジン定義の整合性を機械検証する。
 // 「コンテンツの数値の矛盾はテストが検出する」のがこのプロジェクトの運用方針
 const ctx = createContext({});
-for (const file of ['../content-params.js', '../wavetables.js', '../recipe-engine.js', '../content-recipes.js']) {
+for (const file of ['../content-params.js', '../wavetables.js', '../mod-engine.js', '../recipe-engine.js', '../content-recipes.js']) {
   runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
 }
 const {

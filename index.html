@@ -113,15 +113,23 @@
             <canvas id="env-curve"></canvas>
           </div>
         </section>
+        <section class="block" id="block-env2">
+          <div>
+            <h3 class="block-title">ENV2 <span class="tip">弾くたびに動かす</span></h3>
+            <div class="controls" id="controls-env2"></div>
+          </div>
+          <div class="env-canvas-wrap">
+            <div class="scope-label"><span>エンベロープ</span></div>
+            <canvas id="env2-curve"></canvas>
+          </div>
+          <div class="mod-assign" id="rows-env2"></div>
+        </section>
         <section class="block" id="block-lfo1">
           <div>
             <h3 class="block-title">LFO1 <span class="tip">周期的に揺らす</span></h3>
             <div class="controls" id="controls-lfo1"></div>
           </div>
-          <div class="mod-assign">
-            <button class="assign-btn" id="assignBtn" type="button">LFO1をノブにつなぐ</button>
-            <div class="assigned" id="assignedList"></div>
-          </div>
+          <div class="mod-assign" id="rows-lfo1"></div>
         </section>
       </div>
       </div>
@@ -144,6 +152,7 @@
     <footer>
       <span class="lg-audio">音声の流れ</span>
       <span class="lg-mod">揺れ</span>
+      <span class="lg-env2">ENV2</span>
     </footer>
   </div>
 

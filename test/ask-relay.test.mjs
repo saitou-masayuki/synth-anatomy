@@ -175,6 +175,7 @@ test('最悪の費用の計算には、システムの指示・質問・画面�
 
 test('システムの指示は、費用の計算に使った大きさの上限に収まっている', () => {
   const bytes = askByteLength(ASK_SYSTEM_PROMPT);
+  assert.ok(ASK_LIMITS.systemBytes <= 11000);
   assert.ok(bytes <= ASK_LIMITS.systemBytes, `システムの指示が ${bytes} バイト（上限 ${ASK_LIMITS.systemBytes}）`);
   assert.ok(bytes > 1500, 'システムの指示が短すぎる（アプリの決まりが入っていない）');
 });
@@ -194,7 +195,7 @@ runInContext(readFileSync(new URL('../content-params.js', import.meta.url), 'utf
 test('システムの指示は、このアプリにあるノブと設定の名前を全部知っている', () => {
   const { PARAMS, MOD_DESTS } = params;
   for (const p of PARAMS) {
-    if (p.id === 'mod1.src' || p.id === 'mod1.dst') continue; // 画面に部品が無い（「LFO1をノブにつなぐ」で操作する）
+    if (p.block === 'mod' && p.ui === 'select') continue; // 画面に部品が無い（「LFO1をノブにつなぐ」で操作する）
     assert.ok(ASK_SYSTEM_PROMPT.includes(p.name), `${p.id}（${p.name}）がシステムの指示に無い`);
     for (const value of p.values || []) {
       assert.ok(ASK_SYSTEM_PROMPT.includes(value.name), `${p.id} の選択肢「${value.name}」がシステムの指示に無い`);
@@ -210,7 +211,9 @@ test('システムの指示は、このアプリにあるノブと設定の名�
 test('システムの指示は、この音源に無い機能を「無い」と書いている', () => {
   const missing = ASK_SYSTEM_PROMPT.split('\n').find((line) => line.includes('無いもの'));
   assert.ok(missing, '「無いもの」の行が無い');
-  for (const word of ['ノイズ', 'ユニゾン', 'OSC B', 'サブ', 'エンベロープ', 'エフェクト', 'ディストーション', 'コーラス', 'ディレイ', 'リバーブ', '和音']) {
+  assert.ok(!missing.includes('エンベロープ'));
+  assert.ok(ASK_SYSTEM_PROMPT.includes('ENV2をノブにつなぐ'));
+  for (const word of ['ノイズ', 'ユニゾン', 'OSC B', 'サブ', 'エフェクト', 'ディストーション', 'コーラス', 'ディレイ', 'リバーブ', '和音']) {
     assert.ok(missing.includes(word), `無いものの行に「${word}」が無い`);
   }
 });
@@ -235,6 +238,27 @@ test('システムの指示に書いた「向き」は、この音源で本当�
   const says = (text) => assert.ok(ASK_SYSTEM_PROMPT.includes(text), `システムの指示に「${text}」が無い`);
   const { PARAMS, lfoValue, envHeldValue } = engine;
   const param = (id) => PARAMS.find((p) => p.id === id);
+  says('プラスなら上がって戻り、マイナスなら下がって戻る');
+  says('サステインが高いと押している間は動いたまま');
+  says('戻る速さはディケイ、ゆっくり動き始めるにはアタック');
+  says('つないでいないときや深さ0%では音は変わらない');
+  says('同じノブへの動きは足し算');
+  const p = engine.defaultPatch();
+  const adsr = engine.envelopeAdsr(p, 'env2');
+  for (const sign of [1, -1]) {
+    const route = { range: 1200, amt: sign };
+    const at = (t) => engine.modContribution(route, envHeldValue(adsr, t));
+    assert.equal(at(adsr.attack), sign * 1200);
+    assert.ok(Math.abs(at(1)) < 1);
+  }
+  assert.ok(envHeldValue({ ...adsr, attack: 1 }, 0.1) < 0.11);
+  assert.ok(envHeldValue({ ...adsr, decay: 1.2 }, 0.2) > envHeldValue(adsr, 0.2));
+  assert.equal(envHeldValue({ ...adsr, sustain: 1 }, 1), 1);
+  assert.equal(engine.resolveModRoutes(p).length, 0);
+  Object.assign(p, engine.modAssignChanges(p, 'oscA.wtPos', 'env2'), { 'mod3.amt': 0 });
+  assert.equal(engine.resolveModRoutes(p).length, 0);
+  Object.assign(p, engine.modAssignChanges(p, 'oscA.wtPos'), { 'mod3.amt': 0.5, 'oscA.wtPos': 0.2 });
+  assert.equal(engine.modulatedWtPos(p, engine.resolveModRoutes(p), { lfo1: 1, env2: 1 }), 0.7);
   // LFO1 のノコギリは、上がってから一気に戻る形だけ。下がる音は、深さをマイナスにして作る
   says('ノコギリは、プラスなら上がってすぐ戻る、マイナスなら下がってすぐ戻る');
   const saw = Array.from({ length: 20 }, (_, i) => lfoValue('saw', i / 20, 1));
@@ -541,6 +565,41 @@ test('終わり方ごとに、別々の結果を返す', async () => {
   assert.deepEqual(await run([START, stopWith('end_turn'), { type: 'message_stop' }]), [{ error: 'empty' }]);
   // 空の文字だけの差分は、答えに数えない
   assert.deepEqual(await run([START, textDelta(''), stopWith('end_turn'), { type: 'message_stop' }]), [{ error: 'empty' }]);
+});
+
+test('答えの前に混ざった英語の下書きは、画面へ流さない（日本語の答えだけを流す）', async () => {
+  const run = async (texts, stop = 'end_turn', size = 1 << 20) => {
+    const lines = await readLines(askSseToNdjson(streamOf(sseText([START, ...texts.map((t) => textDelta(t)), stopWith(stop), { type: 'message_stop' }]), size)));
+    return [lines.filter((l) => l.t).map((l) => l.t).join(''), lines.at(-1)];
+  };
+  const draft = 'Pitch drop speed is ENV2 decay. Don\'t give numbers ("つなぎ先を疑わせず"). Answer.\n\n';
+  const answer = 'ENV2のディケイを短くしてください。\n\nつなぎ先はそのままで大丈夫です。';
+  assert.deepEqual(await run([draft + answer]), [answer, { done: true }]);
+  // どこで切れて届いても同じ（1文字ずつ・改行の途中・下書きの途中）
+  assert.deepEqual(await run([...(draft + answer)]), [answer, { done: true }]);
+  for (const at of [3, 24, 25, 26, draft.length - 1, draft.length, draft.length + 1]) {
+    assert.deepEqual(await run([(draft + answer).slice(0, at), (draft + answer).slice(at)]), [answer, { done: true }], `${at} 文字目で切れて届く`);
+  }
+  assert.deepEqual(await run([draft + answer], 'end_turn', 5), [answer, { done: true }], 'バイトの途中で切れて届く');
+  assert.deepEqual(await run([draft + draft + answer]), [answer, { done: true }], '下書きが2段落');
+  // 下書きの中の改行（段落の切れ目ではない）のあとに日本語の行があっても、そこから流し始めない
+  assert.deepEqual(await run(['Check the direction of ENV2 first.\n「つなぎ先」は合っている。\n\n' + answer]), [answer, { done: true }]);
+  // 下書きだけで終わったら、空の答えとして知らせる（送り直せる）
+  assert.deepEqual(await run([draft]), ['', { error: 'empty' }]);
+  assert.deepEqual(await run(['Let me think about the cutoff direction here.'], 'max_tokens'), ['', { error: 'empty' }]);
+});
+
+test('名前で始まるふつうの答えは、待たせず・削らずに流す', async () => {
+  for (const text of ['ENV2は、弾くたびに動かす仕組みです。', 'LFO1 の深さが0%です。', 'OSC A のレベルを上げてください。', 'FILTER のタイプを見直しましょう。', 'S&Hは、でたらめに切り替わる波形です。', 'WT位置は効きません。\n\n波形を替えてください。', '上げます。', 'OK']) {
+    const lines = await readLines(askSseToNdjson(streamOf(sseText([START, ...[...text].map((t) => textDelta(t)), stopWith('end_turn'), { type: 'message_stop' }]))));
+    assert.equal(lines.filter((l) => l.t).map((l) => l.t).join(''), text);
+    assert.deepEqual(lines.at(-1), { done: true });
+  }
+  // 日本語が1文字でも届いたら、その場で流し始める（終わりまで待たない）
+  const reader = askSseToNdjson(new ReadableStream({ start(c) { c.enqueue(encoder.encode(sseText([START, textDelta('ENV2'), textDelta('は')]))); } })).getReader();
+  const first = await reader.read();
+  assert.equal(new TextDecoder().decode(first.value), JSON.stringify({ t: 'ENV2は' }) + '\n');
+  await reader.cancel();
 });
 
 test('断られたと分かった時点で終える。直後に接続が切れても「途中で切れた」と取り違えない', { timeout: 3000 }, async () => {

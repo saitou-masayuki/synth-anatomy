@@ -232,20 +232,48 @@ body.audition-target .scopes canvas { border-color: var(--scope-target); }
 .env-canvas-wrap { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .env-canvas-wrap canvas { width: 100%; height: clamp(74px, 7vw, 196px); background: linear-gradient(165deg, var(--env-bg-2), var(--env-bg)); border: 1px solid var(--border); border-radius: 6px; }
 .mod-assign { display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--text-dim); flex: 1; min-width: 0; }
-.mod-assign .assigned { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.mod-assign .chip {
-  background: var(--panel-2); border: 1px solid var(--mod-line); color: var(--text);
-  border-radius: 12px; padding: 2px 9px; font-size: 11px; display: inline-flex; align-items: center; gap: 6px;
-}
-.mod-assign .chip .off { color: var(--text-dim); font-size: 10.5px; margin-left: 2px; }
-.mod-assign .chip button { background: none; border: none; color: var(--text-dim); cursor: pointer; font-size: 12px; padding: 0; }
-.mod-assign .chip button:hover { color: var(--ng); }
 button.assign-btn {
   background: var(--panel-2); border: 1px solid var(--mod-line); color: var(--text);
   border-radius: 7px; font-size: 12px; padding: 6px 12px; cursor: pointer; font-family: inherit;
 }
 button.assign-btn:hover { box-shadow: 0 0 8px var(--mod-line); }
-body.assign-mode button.assign-btn { background: var(--mod-line); color: var(--bg); }
+button.assign-btn[aria-pressed="true"] { background: var(--mod-line); color: var(--bg); }
+
+#modRack:has(#block-env2:not([hidden])) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#modRack:has(#block-env2:not([hidden])) .block {
+  flex-direction: column; align-items: stretch;
+}
+#modRack .env-canvas-wrap { flex: 1 1 auto; }
+.route-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.route-row:not(.legacy-route) { flex-wrap: nowrap; gap: 4px; }
+.route-row:not(.legacy-route) button { min-width: 44px; min-height: 44px; padding: 4px 6px; }
+.route-row:not(.legacy-route) .param, .route-row:not(.legacy-route) .knob { width: 44px; }
+.route-row:not(.legacy-route) .knob { height: 44px; }
+.legacy-route button { min-width: 44px; min-height: 44px; }
+.legacy-route .assign-btn { flex-basis: 100%; }
+.legacy-route-name { color: var(--text-dim); }
+.route-row button { position: relative; overflow: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  .route-row button:active { transform: translateY(1px); }
+  .route-row button.ripple::after {
+    content: ''; position: absolute; pointer-events: none; border-radius: 50%;
+    left: var(--press-x); top: var(--press-y); width: 2px; height: 2px;
+    background: var(--mod-line); animation: route-ripple .32s ease-out forwards;
+  }
+  @keyframes route-ripple {
+    from { transform: translate(-50%, -50%) scale(1); opacity: .35; }
+    to { transform: translate(-50%, -50%) scale(160); opacity: 0; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.assign-mode .knob.assignable { animation: none; outline: 2px solid var(--mod-line); }
+}
+.remove-route { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; }
+#block-env2, #overlay .env2, .knob .env2, body.assign-env2 .assignable { --mod-line: var(--env-line); }
+.knob .k-modring { fill: none; stroke-width: 2.5; }
+body.simple.assign-mode .param[data-adv="1"]:has(.assignable) { display: flex; }
 
 /* ---- 説明パネル（chord-lab .lab-readout 踏襲の全幅帯） ---- */
 #readout {
@@ -321,11 +349,47 @@ footer .lg-mod::before { border-top-style: dashed; }
 footer .lg-audio { color: var(--audio-line); }
 footer .lg-mod { color: var(--mod-line); }
 
+footer .lg-env2 { color: var(--env-line); }
+body:has(#block-env2[hidden]) .lg-env2 { display: none; }
+
+/* ノブの下でグラフとつなぎを並べ、4本つないでも鍵盤の高さを確保する。 */
+@media (min-width: 1000px) {
+  #modRack.motion-layout .block {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    align-content: start; align-items: start; gap: 6px;
+  }
+  #modRack.motion-layout .block > div:first-child { display: contents; }
+  #modRack .block-title, #controls-env2, #controls-ampEnv { grid-column: 1 / -1; }
+  #modRack .env-canvas-wrap canvas { height: 68px; }
+  #modRack .mod-assign { gap: 2px; }
+  #modRack.motion-layout .controls { gap: 4px; padding: 4px; }
+  .route-row:not(.legacy-route) .param {
+    width: auto; display: grid; grid-template-columns: 44px auto; gap: 0 2px;
+    align-items: end; justify-items: center;
+  }
+  .route-row:not(.legacy-route) .knob { grid-column: 1; grid-row: 1 / 3; }
+  .route-row:not(.legacy-route) .p-value { align-self: start; }
+}
+
+/* 横幅に余裕があるときはENVの名前と値をノブの横で読む。鍵盤の前に余分な段を作らない。 */
+@media (min-width: 1280px) {
+  #modRack.motion-layout :is(#controls-ampEnv, #controls-env2) {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  #modRack.motion-layout :is(#controls-ampEnv, #controls-env2) .param {
+    width: auto; display: grid; grid-template-columns: 44px 1fr; align-items: end; justify-items: center;
+  }
+  #modRack.motion-layout :is(#controls-ampEnv, #controls-env2) .knob {
+    width: 44px; height: 44px; grid-column: 1; grid-row: 1 / 3;
+  }
+  #modRack.motion-layout :is(#controls-ampEnv, #controls-env2) .p-value { align-self: start; }
+}
+
 /* タブレット以下: ラックを縦積みに落とす */
 @media (max-width: 900px) {
   #signalRack { grid-template-columns: 1fr 1fr; }
   #signalRack .pipe { display: none; }
-  #modRack { grid-template-columns: 1fr; }
+  #modRack, #modRack:has(#block-env2:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
   /* ノブ列と説明/スコープを横並びのままにすると、幅が足りず日本語が1文字ずつ折り返される。
      縦積みにして、各要素が横幅いっぱいを使えるようにする
      （align-items: flex-start のままだと列方向では子の幅が内容分に縮むため stretch に戻す） */
@@ -371,9 +435,8 @@ footer .lg-mod { color: var(--mod-line); }
   .scopes .scope { flex: none; }
   .scope-label { font-size: 10px; }
 
+  .route-row button { min-height: 44px; }
   button.assign-btn { padding: 10px 14px; min-height: 44px; }
-  .mod-assign .chip { padding: 0 0 0 12px; min-height: 44px; }
-  .mod-assign .chip button { align-self: stretch; min-width: 44px; min-height: 44px; padding: 0; }
 
   #readout { flex-direction: column; gap: 6px; }
   #readout .ro-badge { align-self: flex-start; }

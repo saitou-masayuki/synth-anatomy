@@ -284,3 +284,105 @@ test('midiToFreq: A4=440Hz、C4≈261.63Hz', () => {
   assert.equal(midiToFreq(69), 440);
   assert.ok(Math.abs(midiToFreq(60) - 261.6256) < 0.01);
 });
+
+test('ENV2の範囲と単位をENV1にそろえ、古い音には新しい既定値を補う', () => {
+  const p = ctx.completePatch({ 'ampEnv.attack': 2, 'mod1.amt': -0.2 });
+  assert.equal(p['ampEnv.attack'], 2);
+  for (const [field, value] of Object.entries({ attack: 0.005, decay: 0.3, sustain: 0, release: 0.3 })) {
+    assert.equal(p['env2.' + field], value);
+    const def = ctx.paramById('env2.' + field);
+    assert.equal(def.block, 'env2');
+    for (const key of ['min', 'max', 'curve', 'unit', 'fmt']) {
+      assert.equal(def[key], ctx.paramById('ampEnv.' + field)[key]);
+    }
+  }
+  assert.deepEqual(plain(ctx.MOD_SLOTS), { lfo1: ['mod1', 'mod2'], env2: ['mod3', 'mod4'] });
+  for (const [source, slots] of Object.entries(ctx.MOD_SLOTS)) {
+    for (const slot of slots) {
+      assert.deepEqual(plain(ctx.paramById(slot + '.src').values.map((v) => v.v)), ['none', source]);
+      assert.deepEqual(plain(ctx.paramById(slot + '.dst').values), plain(ctx.paramById('mod1.dst').values));
+      if (slot !== 'mod1') assert.deepEqual([p[slot + '.src'], p[slot + '.dst'], p[slot + '.amt']], ['none', 'none', 0]);
+    }
+  }
+});
+
+test('同じ先、最初の空き、最後の枠の順につなぎ、外すと深さを残す', () => {
+  const p = defaultPatch();
+  const wire = (dst, slots) => Object.assign(p, modAssignChanges(p, dst, 'env2', slots));
+  wire('oscA.pitch');
+  wire('oscA.level');
+  p['mod3.amt'] = 0;
+  wire('oscA.pitch');
+  assert.equal(p['mod3.amt'], 0.5);
+  wire('filter.cutoff');
+  assert.equal(p['mod4.dst'], 'filter.cutoff');
+  wire('oscA.level', ['mod3']);
+  assert.equal(p['mod3.dst'], 'oscA.level');
+  Object.assign(p, modUnassignChanges('mod4'));
+  assert.deepEqual([p['mod4.src'], p['mod4.dst'], p['mod4.amt']], ['none', 'none', 0.5]);
+  assert.deepEqual(plain(modAssignChanges(p, 'oscA.pitch', 'env2', [])), {});
+});
+
+test('WT位置は4本の寄与を足したあとに範囲内に収める', () => {
+  const p = defaultPatch();
+  for (const [src, slots] of Object.entries(ctx.MOD_SLOTS)) {
+    for (const slot of slots) Object.assign(p, modAssignChanges(p, 'oscA.wtPos', src, [slot]));
+  }
+  p['oscA.wtPos'] = 0.9;
+  const routes = resolveModRoutes(p);
+  assert.equal(routes.length, 4);
+  assert.equal(ctx.modulatedWtPos(p, routes, { lfo1: 1, env2: 1 }), 1);
+  p['mod3.amt'] = p['mod4.amt'] = -1;
+  const values = { lfo1: 1, env2: envValue({ attack: 0.1, decay: 1, sustain: 0, release: 1 }, 0.1, null) };
+  assert.ok(Math.abs(ctx.modulatedWtPos(p, resolveModRoutes(p), values) - 0.4) < 1e-9);
+});
+
+test('使うでは全枠、鍛えるでは必要な元と枠だけを表示する', () => {
+  assert.deepEqual(plain(ctx.modPanelLayout(null)), { env2: true, slots: ['mod1', 'mod2', 'mod3', 'mod4'] });
+  assert.deepEqual(plain(ctx.modPanelLayout(['mod1.dst'])), { env2: false, slots: ['mod1'] });
+  assert.deepEqual(plain(ctx.modPanelLayout(['mod4.amt'])), { env2: true, slots: ['mod4'] });
+  assert.deepEqual(plain(ctx.modPanelLayout(['env2.attack'])), { env2: true, slots: [] });
+});
+
+test('1本のクエストへ持ち込む音から隠れる枠だけを取り出せる', () => {
+  const patch = { ...defaultPatch(), 'env2.release': 3, 'mod3.src': 'env2', 'mod3.dst': 'oscA.level', 'mod3.amt': 1 };
+  const layout = ctx.modPanelLayout(['mod1.amt']);
+  const hidden = ctx.modHiddenParams(patch, layout);
+  assert.equal(hidden['env2.release'], 3);
+  assert.equal(hidden['mod3.amt'], 1);
+  assert.ok(!('mod1.amt' in hidden));
+  Object.assign(patch, ctx.modHiddenParams(defaultPatch(), layout));
+  assert.equal(resolveModRoutes(patch).length, 0);
+  Object.assign(patch, hidden);
+  assert.equal(resolveModRoutes(patch).length, 1);
+});
+
+test('ENV2のリングは基準位置から片側へ、LFO1は両側へ動く', () => {
+  const patch = defaultPatch();
+  patch['oscA.wtPos'] = 0.5;
+  for (const amt of [0.5, -0.5]) {
+    const route = { dst: 'oscA.wtPos', range: 0.5, amt };
+    assert.equal(ctx.modRingPosition(route, patch, 0), 0.5);
+    assert.equal(ctx.modRingPosition(route, patch, 1), 0.5 + amt * 0.5);
+    assert.equal(ctx.modRingPosition(route, patch, -1), 0.5 - amt * 0.5);
+  }
+});
+
+test('各元につき空いている行は1つだけ。1本外したら残ったつなぎを先に見せる', () => {
+  for (const [src, slots] of Object.entries(ctx.MOD_SLOTS)) {
+    const [first, second] = slots;
+    const patch = defaultPatch();
+    const visible = () => Array.from(ctx.modVisibleSlots(patch, slots));
+    assert.deepEqual(visible(), [first]);
+    Object.assign(patch, ctx.modAssignChanges(patch, 'oscA.pitch', src));
+    assert.deepEqual(visible(), [first, second]);
+    Object.assign(patch, ctx.modAssignChanges(patch, 'oscA.level', src));
+    patch[first + '.amt'] = 0;
+    assert.deepEqual(visible(), [first, second]);
+    Object.assign(patch, ctx.modUnassignChanges(first));
+    assert.deepEqual(visible(), [second, first]);
+    Object.assign(patch, ctx.modUnassignChanges(second));
+    assert.deepEqual(visible(), [first]);
+    assert.deepEqual(Array.from(ctx.modVisibleSlots(patch, [second])), [second]);
+  }
+});
