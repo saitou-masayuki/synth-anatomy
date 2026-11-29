@@ -262,7 +262,13 @@ body.audition-lock #signalRack, body.audition-lock #modRack, body.audition-lock 
   pointer-events: none; opacity: 0.55;
 }
 
-/* ---- レッスンパネル（つくる: 診断チャレンジ） ---- */
+/* 見本の再生中は、操作だけ止めて表示は薄くしない（つまみが動くところを見せるため） */
+body.demo-running.audition-lock #signalRack, body.demo-running.audition-lock #modRack { opacity: 1; }
+/* 見本で動いているつまみ・押しているボタン */
+.param.demo-moving .knob { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--mod-line), 0 0 16px 4px var(--mod-line); border-radius: 50%; }
+.select-wrap.demo-moving select, button.assign-btn.demo-moving { box-shadow: 0 0 0 3px var(--mod-line); }
+
+/* ---- 挑戦中の手順・答え合わせの欄（鍛える） ---- */
 .nav-tabs button { font-weight: 600; padding: 6px 16px; }
 #lessonPanel { padding: 14px 16px; }
 .lesson-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
@@ -553,6 +559,7 @@ body.train-home #rackArea, body.train-home #readout, body.train-home #kbWrap, bo
 #questCoach .coach-side { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
 .coach-actions { display: flex; gap: 6px; }
 .coach-actions .btn-quiet { padding: 6px 11px; font-size: 12.5px; white-space: nowrap; }
+.coach-actions .btn-quiet:disabled { opacity: .45; cursor: default; }
 .coach-dots { display: flex; gap: 5px; }
 .coach-dots i { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--border); display: block; }
 .coach-dots i.done { background: var(--accent); border-color: var(--accent); }
@@ -633,8 +640,13 @@ body.assign-mode .param.quest-focus .knob:not(.assignable) { animation: none; }
   .th-cell { width: 44px; height: 44px; font-size: 15px; }
   .th-cells { gap: 6px; }
   .th-row { padding: 10px 12px; }
-  #questCoach { padding: 9px 12px; gap: 3px 10px; }
+  /* 狭い画面では、帯がシンセ本体を隠しすぎないようにする。試聴ボタンと進み具合は下の1行にまとめ、
+     説明は3行までにする（全文は、シンセ本体の下の手順の一覧で読める） */
+  #questCoach { padding: 9px 12px; gap: 6px 10px; grid-template-columns: auto minmax(0, 1fr); }
   #questCoach .coach-say { font-size: 14.5px; }
-  #questCoach .coach-side { align-items: flex-end; }
+  #questCoach .coach-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #questCoach .coach-note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  #questCoach .coach-side { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 10px; }
+  .coach-actions { order: 3; margin-left: auto; }
   .coach-actions .btn-quiet { min-height: 40px; }
 }

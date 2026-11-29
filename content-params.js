@@ -51,7 +51,7 @@ var PARAMS = [
     id: 'oscA.fine', block: 'oscA', name: 'ファイン', nameEn: 'Fine',
     type: 'float', ui: 'knob', min: -100, max: 100, default: 0, curve: 'lin',
     unit: 'cent', fmt: 'cent', smoothing: 0.01, phase: 1,
-    short: '半音の1/100単位の微調整。2つの音をわずかにズラすと厚みが出る',
+    short: '半音の1/100単位の微調整。ほかの楽器と高さをぴったり合わせるのに使う',
   },
   {
     id: 'oscA.level', block: 'oscA', name: 'レベル', nameEn: 'Level',

@@ -36,7 +36,8 @@ function persistNow() {
   saveTimer = null;
   // 試聴（お手本）中の一時パッチは「自分の音」ではないため保存しない。
   // 保存すると、リロード時に作りかけの音がお手本パッチで上書きされてしまう
-  if (!SynthEngine.auditioning) {
+  // 見本（アプリによる実演）の再生中も、同じ理由で保存しない
+  if (!SynthEngine.auditioning && !demo.running) {
     settings.patch = SynthEngine.getPatch();
   }
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch {}
@@ -1047,14 +1048,17 @@ function playAuditionPhrase(audition, opts) {
   return SynthEngine.playPhrase(audition, opts);
 }
 
-// 試聴（お手本/いまの音）を中断し、UIロックも解除する
+// 試聴（お手本/いまの音）・くり返し・見本を中断し、UIロックも解除する
 function stopAudition() {
   clearTimeout(compareTimer);
   compareTimer = null;
   cancelTargetGhostCapture();
   setAuditionTargetView(false);
+  loopOn = false;
   SynthEngine.stopPhrase();
+  stopDemo(); // 見本が書き換えたパッチも、ここで元へ戻す
   document.body.classList.remove('audition-lock');
+  syncLoopButton();
 }
 
 // お手本フレーズの最終ノートの持続部（アタックの過渡が落ち着いた頃）で
@@ -1130,6 +1134,243 @@ function auditionCompare(audition, targetPatch) {
       }, 400);
     },
   });
+}
+
+// ---- くり返し: いまの音のフレーズを鳴らし続ける ----
+// ノブを回している間ずっと音が鳴っていると、「触ったらこうなる」をその場で聴ける。
+// 画面の鍵盤を押さえたままマウスでノブは回せないので、片手でも音を聴きながら触れるようにする
+
+let loopOn = false;
+
+function setLoop(on) {
+  const aud = currentAudition();
+  stopAudition(); // くり返し・試聴・見本を、いったんすべて止める
+  if (on && aud) {
+    loopOn = true;
+    releaseHeldPerformanceNotes();
+    const again = () => {
+      if (!loopOn) return;
+      SynthEngine.playPhrase(aud.audition, { onDone: again });
+      questOnPlay(); // くり返しの音も、自分の音を鳴らして確かめたことに数える
+    };
+    again();
+  }
+  syncLoopButton();
+}
+
+function syncLoopButton() {
+  const b = $('coachLoop');
+  if (b) b.setAttribute('aria-pressed', String(loopOn));
+}
+
+// ---- 見本: いまのステップの操作を、アプリが実演する ----
+// チュートリアル動画の実演のように、「こう動かすと、こう変わる」を先に見てから自分の手でやり直せる。
+// 実演の間はパッチを一時的に書き換えるが、終わったら（途中で止められても）必ず元へ戻す。
+// 進行（ステップの完了）には数えない
+
+const demo = {
+  running: false,
+  restore: null, // 実演の前のパッチ
+  timers: [],
+  raf: null,
+  notes: [],     // 実演が鳴らしているノート
+  marked: [],    // 強調表示している部品
+  ghostHeld: false, // 変更前の波形（破線）を出したままにしているか
+};
+
+function paramWrap(id) {
+  return document.querySelector(`.param[data-param="${CSS.escape(id)}"]`);
+}
+
+function demoMark(node) {
+  if (!node) return;
+  node.classList.add('demo-moving');
+  demo.marked.push(node);
+}
+
+function demoUnmark(node) {
+  if (!node) return;
+  node.classList.remove('demo-moving');
+  demo.marked = demo.marked.filter((x) => x !== node);
+}
+
+// 実演を止めて、パッチ・表示・ロックを元へ戻す（最後まで再生したときも、途中で止めたときもここを通る）
+function stopDemo() {
+  if (!demo.running) return;
+  demo.running = false;
+  for (const t of demo.timers) clearTimeout(t);
+  demo.timers = [];
+  if (demo.raf !== null) cancelAnimationFrame(demo.raf);
+  demo.raf = null;
+  for (const n of demo.notes) SynthEngine.noteOff(n);
+  demo.notes = [];
+  for (const node of demo.marked) node.classList.remove('demo-moving');
+  demo.marked = [];
+  // 途中で止められたとき、出したままの破線を片づける（出していないのに呼ぶと、前回の破線が2秒よみがえる）
+  if (demo.ghostHeld) Viz.releaseGhosts();
+  demo.ghostHeld = false;
+  SynthEngine.applyPatch(demo.restore);
+  demo.restore = null;
+  document.body.classList.remove('demo-running', 'audition-lock', 'playing');
+  refreshAfterPatchApply();
+  renderCoach();
+}
+
+// 時間の形（ENV1）のつまみは、鳴らしっぱなしでは違いが聴こえない。操作の前と後で1音ずつ鳴らして聴き比べる
+function demoUsesEnvelope(ids) {
+  return ids.some((id) => id.startsWith('ampEnv.'));
+}
+
+function runStepDemo() {
+  const q = lesson.quest;
+  if (lesson.view !== 'make' || !q || !lesson.session || lesson.session.finished) return;
+  const step = q.steps[lesson.session.stepIdx];
+  stopAudition();
+  persistNow(); // 実演でパッチを書き換える前に、直前まで作っていた音を保存しておく
+  const start = SynthEngine.getPatch();
+  const changes = questStepChanges(step, start);
+  const ids = Object.keys(changes).filter((id) => changes[id] !== start[id]);
+  if (ids.length === 0 || !SynthEngine.ensureAudio()) return;
+
+  releaseHeldPerformanceNotes();
+  demo.running = true;
+  demo.restore = start;
+  document.body.classList.add('demo-running', 'audition-lock');
+  renderCoach();
+  announceStatus('見本を再生します。つまみの動きと、音の変化を確かめてください。');
+
+  const note = currentAudition().audition.notes[0];
+  const at = (ms, fn) => {
+    demo.timers.push(setTimeout(() => { if (demo.running) fn(); }, ms));
+  };
+  const noteOnDemo = () => {
+    SynthEngine.noteOn(note);
+    demo.notes.push(note);
+    document.body.classList.add('playing');
+  };
+  const noteOffDemo = () => {
+    SynthEngine.noteOff(note);
+    demo.notes = demo.notes.filter((n) => n !== note);
+    document.body.classList.remove('playing');
+  };
+  const wait = (ms) => (next) => at(ms, next);
+
+  // つまみを、いまの値から手本の値までなめらかに回す
+  const turn = (id, ms, withGhost) => (next) => {
+    const wrap = paramWrap(id);
+    demoMark(wrap);
+    if (withGhost) {
+      Viz.snapshotGhosts(); // 変更前の波形・スペクトルを破線で残し、変化を見比べられるようにする
+      demo.ghostHeld = true;
+    }
+    const n0 = normParam(id, SynthEngine.getPatch()[id]);
+    const n1 = normParam(id, changes[id]);
+    const t0 = performance.now();
+    const tick = () => {
+      if (!demo.running) return;
+      const k = Math.min(1, (performance.now() - t0) / ms);
+      const eased = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      SynthEngine.applyParam(id, k < 1 ? denormParam(id, n0 + (n1 - n0) * eased) : changes[id]);
+      refreshParamVisual(id);
+      updateModRing(); // 揺れの範囲の輪は、つまみの位置や深さと一緒に動く
+      if (k < 1) {
+        demo.raf = requestAnimationFrame(tick);
+      } else {
+        demo.raf = null;
+        if (withGhost) {
+          Viz.releaseGhosts();
+          demo.ghostHeld = false;
+        }
+        demoUnmark(wrap);
+        next();
+      }
+    };
+    demo.raf = requestAnimationFrame(tick);
+  };
+
+  // 選択肢（波形・タイプ）を切り替える
+  const choose = (id) => (next) => {
+    const wrap = paramWrap(id);
+    demoMark(wrap);
+    at(600, () => {
+      SynthEngine.applyParam(id, changes[id]);
+      refreshParamVisual(id);
+      updateModRing();
+      Viz.pulseScope(paramById(id).block);
+      at(900, () => { demoUnmark(wrap); next(); });
+    });
+  };
+
+  // 配線する:「LFO1をノブにつなぐ」→ つなぎ先のノブ、の順に光らせてからつなぐ
+  const wire = () => (next) => {
+    const dst = changes['mod1.dst'];
+    const knobWrap = dst === 'none' ? null : paramWrap(DEST_TO_ASSIGN_KNOB[dst]);
+    demoMark($('assignBtn'));
+    at(800, () => {
+      demoUnmark($('assignBtn'));
+      demoMark(knobWrap);
+      at(800, () => {
+        demoUnmark(knobWrap);
+        for (const id of ['mod1.src', 'mod1.amt', 'mod1.dst']) {
+          if (id in changes) SynthEngine.applyParam(id, changes[id]);
+        }
+        refreshAfterPatchApply();
+        next();
+      });
+    });
+  };
+
+  const envelope = demoUsesEnvelope(ids);
+  const wiring = ids.includes('mod1.dst');
+  const actions = [];
+  for (const id of ids) {
+    if (wiring && id.startsWith('mod1.')) continue; // 配線は下でまとめて実演する
+    const def = paramById(id);
+    if (def.type === 'enum') actions.push(choose(id));
+    else actions.push(turn(id, envelope ? 900 : 1700, !envelope));
+  }
+  if (wiring) actions.push(wire());
+
+  const steps = [];
+  if (envelope) {
+    // 操作の前に1音 → つまみを回す → 操作の後に1音。余韻が消えるまで待ってから次へ進む
+    const tail = (patch) => Math.min(2500, patch['ampEnv.release'] * 1000) + 400;
+    steps.push((next) => { noteOnDemo(); at(900, () => { noteOffDemo(); at(tail(start), next); }); });
+    steps.push(...actions);
+    steps.push(wait(300));
+    steps.push((next) => {
+      const now = SynthEngine.getPatch();
+      const hold = Math.min(3000, Math.max(1200, (now['ampEnv.attack'] + now['ampEnv.decay']) * 1000 + 400));
+      noteOnDemo();
+      at(hold, () => { noteOffDemo(); at(tail(now), next); });
+    });
+  } else {
+    // 音を鳴らしたまま、つまみを回す。回し終えたあと、変わった音を少し聴かせる
+    steps.push((next) => { noteOnDemo(); at(600, next); });
+    steps.push(...actions);
+    steps.push(wait(wiring ? 2400 : 1400));
+    steps.push((next) => { noteOffDemo(); at(500, next); });
+  }
+
+  let i = 0;
+  const next = () => {
+    if (!demo.running) return;
+    const action = steps[i++];
+    if (action) { action(next); return; }
+    // 最後まで再生した: 起きたことを説明パネルに残してから、元の状態へ戻す
+    // 配線の見本は「どこへつないだか」を説明する（副作用で入る深さ50%ではなく）
+    const lastId = wiring ? 'mod1.dst' : ids[ids.length - 1];
+    const d = describeChange(lastId, start[lastId], changes[lastId], SynthEngine.getPatch());
+    stopAudition();
+    if (d) {
+      $('roAction').textContent = `見本: ${d.action}`;
+      $('roDetail').innerHTML = `${escapeHtml(d.effect)}　<span class="watch">見る場所: ${escapeHtml(d.watch)}</span>`
+        + '<span class="caveat">つまみは元の位置に戻しました。こんどは自分の手でやってみましょう。</span>';
+      flashReadout();
+      announceReadout();
+    }
+  };
+  next();
 }
 
 // 挑戦中のクエストの試聴フレーズと、お手本のパッチ。
@@ -1462,8 +1703,10 @@ function renderCoach() {
   } else {
     const step = q.steps[lesson.session.stepIdx];
     say = step.say;
-    if (lesson.needPlay) {
-      note = 'つまみは合っています。鍵盤か「いまの音を聴く」で、音を鳴らして確かめましょう。';
+    if (demo.running) {
+      note = '見本を再生中… つまみの動きと、音・表示の変化を確かめてください。終わると元の位置に戻ります。';
+    } else if (lesson.needPlay) {
+      note = 'つまみは合っています。鍵盤か「いまの音」で、音を鳴らして確かめましょう。';
       noteClass += ' ok';
     } else if (lesson.regressedTo !== null) {
       note = 'お手本とずれているつまみがありました。このステップを、もう一度合わせましょう。';
@@ -1490,8 +1733,25 @@ function renderCoach() {
     b.addEventListener('click', onClick);
     acts.appendChild(b);
   };
+  // 見本: いまのステップの操作を、アプリが実演する（つまみを操作するステップだけ）
+  if (lesson.session && !lesson.session.finished) {
+    const step = q.steps[lesson.session.stepIdx];
+    if (demo.running) {
+      addAct('■ 見本を止める', '見本の再生を止めて、元の状態に戻す', stopAudition);
+    } else if (questParamConds(step).length > 0) {
+      addAct('▷ 見本', 'このステップの操作を、アプリが実演します（終わると元に戻ります）', runStepDemo);
+    }
+  }
   if (aud.target) addAct('お手本', 'お手本を聴く', () => auditionTarget(aud.audition, aud.target));
-  addAct('♪ いまの音', 'いまの音を聴く', () => auditionCurrent(aud.audition));
+  addAct('♪ いまの音', 'いまの音を1回鳴らす', () => auditionCurrent(aud.audition));
+  // くり返し: 鳴らし続けながらノブを回せる
+  const loopBtn = el('button', 'btn-quiet', 'くり返す');
+  loopBtn.type = 'button';
+  loopBtn.id = 'coachLoop';
+  loopBtn.title = 'いまの音を鳴らし続ける（もう一度押すと止まります）';
+  loopBtn.setAttribute('aria-pressed', String(loopOn));
+  loopBtn.addEventListener('click', () => setLoop(!loopOn));
+  acts.appendChild(loopBtn);
   side.appendChild(acts);
   if (lesson.session) {
     const s = lesson.session;
@@ -1635,9 +1895,9 @@ function evaluateQuest() {
   questEvalTimer = null;
   const q = lesson.quest;
   if (lesson.view !== 'make' || !q || !lesson.session || lesson.session.finished) return;
-  // お手本の再生中は、エンジンのパッチが一時的にお手本へ差し替わっている。自分の音ではないので判定しない
+  // お手本や見本の再生中は、エンジンのパッチが一時的に差し替わっている。自分の音ではないので判定しない
   // （再生が終わってから、次にノブを動かしたとき・音を鳴らしたときに判定される）
-  if (SynthEngine.auditioning) return;
+  if (SynthEngine.auditioning || demo.running) return;
   // 音が鳴っている最中（鍵盤を押さえたまま・試聴フレーズの再生中）なら「鳴らして確かめた」に数える。
   // 鍵盤を押さえたまま次のステップへ進んだときに、押し直しを求めないため
   if (SynthEngine.playing) lesson.session = questSessionEvent(lesson.session, 'play');
@@ -1688,7 +1948,7 @@ function stepWaitsForSound(step, patch, events) {
 // 鍵盤や「いまの音を聴く」で、自分の音を鳴らした（「鳴らして確かめる」ステップの完了条件）
 function questOnPlay() {
   if (lesson.view !== 'make' || !lesson.quest || !lesson.session || lesson.session.finished) return;
-  if (SynthEngine.auditioning) return; // お手本の再生は、自分で鳴らしたことに数えない
+  if (SynthEngine.auditioning || demo.running) return; // お手本・見本の再生は、自分で鳴らしたことに数えない
   lesson.session = questSessionEvent(lesson.session, 'play');
   // 鳴らした瞬間に表示を切り替えず、音を聴く間を少し置いてから進める
   scheduleQuestEval(900);

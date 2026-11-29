@@ -37,10 +37,29 @@ function recipeParamDistance(id, value, targetValue) {
   return Math.abs(normParam(id, value) - normParam(id, targetValue));
 }
 
+// 同じ音になる別の作り方を、お手本と同じ書き方に直したパッチを返す（元のパッチは書き換えない）。
+// 「WTベーシック」は wavetables.js の並び（サイン→三角→ノコギリ→矩形）の表なので、WT位置が
+// 各波形のちょうど上（0%・33%・67%・100%）にあれば、クラシック波形を選んだのと同じ音になる。
+// お手本がクラシック波形のときは、この作り方で答えてもズレにしない（同じ音なのに不正解、を作らない）。
+// WT位置をLFOで揺らしている間は音色が動くので、同じ音とはみなさない
+function recipeEquivalentPatch(patch, target) {
+  const want = target['oscA.wave'];
+  if (!want || want === 'wt.basic' || patch['oscA.wave'] !== 'wt.basic') return patch;
+  const moving = patch['mod1.src'] === 'lfo1' && patch['mod1.dst'] === 'oscA.wtPos' && !!patch['mod1.amt'];
+  if (moving) return patch;
+  const frameNames = WAVETABLES['wt.basic'].frameNames;
+  const x = patch['oscA.wtPos'] * (frameNames.length - 1);
+  const idx = Math.round(x);
+  // 波形のちょうど上からのずれを、WT位置のつまみの回転量で測る（ほかのつまみと同じ許容幅）
+  if (Math.abs(x - idx) / (frameNames.length - 1) > RECIPE_DEFAULT_TOL + RECIPE_TOL_EPSILON) return patch;
+  return Object.assign({}, patch, { 'oscA.wave': frameNames[idx] });
+}
+
 // 現在のパッチをtargetと突き合わせ、許容誤差を超えてズレているブロック名だけを返す。
 // パラメーター名や具体的な値は一切含めない（「答え合わせ」はどれだけ・どこがではなく
 // 何個ズレているかしか教えない、という設計上の制約をここで担保する）
-function recipeJudgeAll(patch, target, tol) {
+function recipeJudgeAll(rawPatch, target, tol) {
+  const patch = recipeEquivalentPatch(rawPatch, target);
   const t = tol === undefined ? RECIPE_DEFAULT_TOL : tol;
   const offBlocks = new Set();
   for (const [id, targetValue] of Object.entries(target)) {
@@ -54,7 +73,8 @@ function recipeJudgeAll(patch, target, tol) {
 // target全体の平均距離（0=完全一致、1=最大の隔たり）。答え合わせの「前回より
 // 近づいたか」のトレンド表示に使う。ブロック判定（最悪1件方式）とは目的が違い、
 // こちらは全体の進み具合を連続値で追いたいので平均を使う
-function recipeTotalDistance(patch, target) {
+function recipeTotalDistance(rawPatch, target) {
+  const patch = recipeEquivalentPatch(rawPatch, target);
   const ids = Object.keys(target).filter((id) => paramById(id));
   if (ids.length === 0) return 0;
   const sum = ids.reduce((acc, id) => acc + recipeParamDistance(id, patch[id], target[id]), 0);
@@ -66,7 +86,8 @@ function recipeTotalDistance(patch, target) {
 // recipeJudgeAll（「1つでも許容誤差を超えたらそのブロックはアウト」）と基準を揃えるため、
 // 平均ではなく最大距離を使う（平均だと、大きくズレた1件が他の近い項目に薄められてしまう）。
 // 対象パラメーターが無いブロック（そもそもズレようがない）は1を返す
-function recipeBlockCloseness(patch, target, block) {
+function recipeBlockCloseness(rawPatch, target, block) {
+  const patch = recipeEquivalentPatch(rawPatch, target);
   const ids = Object.keys(target).filter((id) => {
     const def = paramById(id);
     return def && def.block === block;

@@ -3,9 +3,9 @@ import { createContext, runInContext } from 'node:vm';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-// recipe-engine.js は content-params.js を参照するため、同じ vm で評価する
+// recipe-engine.js は content-params.js と wavetables.js（ウェーブテーブルの並び）を参照するため、同じ vm で評価する
 const ctx = createContext({});
-for (const file of ['../content-params.js', '../recipe-engine.js']) {
+for (const file of ['../content-params.js', '../wavetables.js', '../recipe-engine.js']) {
   runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
 }
 const { recipeTargetBlocks, recipeJudgeAll, recipeBlockCloseness, recipeTotalDistance, defaultPatch } = ctx;
@@ -165,3 +165,53 @@ function denormNudge(id, value, n, ctx) {
   const norm = ctx.normParam(id, value);
   return ctx.denormParam(id, Math.min(1, Math.max(0, norm + n)));
 }
+
+// ---- 同じ音になる別の作り方（WTベーシックの位置で、クラシック波形と同じ音を出す） ----
+// WTベーシックは サイン→三角→ノコギリ→矩形 を並べた表。位置が各波形のちょうど上にあれば同じ音なので、
+// お手本がクラシック波形のときは、この作り方で答えてもズレにしない
+
+const SQUARE_TARGET = { 'oscA.wave': 'square', 'oscA.octave': -1 };
+function wtPatch(wtPos, extra) {
+  return Object.assign(defaultPatch(), { 'oscA.wave': 'wt.basic', 'oscA.wtPos': wtPos, 'oscA.octave': -1 }, extra);
+}
+
+test('お手本が矩形のとき、WTベーシックのWT位置100%（同じ音）で答えてもズレにしない', () => {
+  assert.deepEqual(plain(recipeJudgeAll(wtPatch(1), SQUARE_TARGET)), []);
+  assert.deepEqual(plain(recipeJudgeAll(wtPatch(0.96), SQUARE_TARGET)), []);
+  assert.equal(recipeBlockCloseness(wtPatch(1), SQUARE_TARGET, 'oscA'), 1);
+  assert.equal(recipeTotalDistance(wtPatch(1), SQUARE_TARGET), 0);
+});
+
+test('WT位置が矩形から離れていれば、同じ音ではないのでズレのまま', () => {
+  assert.deepEqual(plain(recipeJudgeAll(wtPatch(0.8), SQUARE_TARGET)), ['oscA']);
+  // ノコギリの位置（67%）は、矩形のお手本とは別の音
+  assert.deepEqual(plain(recipeJudgeAll(wtPatch(0.67), SQUARE_TARGET)), ['oscA']);
+});
+
+test('サイン（0%）・三角（33%）・ノコギリ（67%）のお手本でも、同じ位置のWTベーシックをズレにしない', () => {
+  const judge = (wave, wtPos) => plain(recipeJudgeAll(
+    Object.assign(defaultPatch(), { 'oscA.wave': 'wt.basic', 'oscA.wtPos': wtPos }), { 'oscA.wave': wave }));
+  assert.deepEqual(judge('sine', 0), []);
+  assert.deepEqual(judge('tri', 0.33), []);
+  assert.deepEqual(judge('saw', 0.67), []);
+  assert.deepEqual(judge('tri', 0.67), ['oscA']);
+});
+
+test('WT位置をLFOで揺らしている間は音色が動くので、同じ音とみなさない', () => {
+  const moving = wtPatch(1, { 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.wtPos', 'mod1.amt': 0.5 });
+  assert.deepEqual(plain(recipeJudgeAll(moving, SQUARE_TARGET)), ['oscA']);
+  // 配線していても深さ0なら揺れない（配線なしと同じ）ので、同じ音として扱う
+  const still = wtPatch(1, { 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.wtPos', 'mod1.amt': 0 });
+  assert.deepEqual(plain(recipeJudgeAll(still, SQUARE_TARGET)), []);
+});
+
+test('お手本がWTベーシックのときは言い換えない（クラシック波形で答えたらズレ）', () => {
+  const target = { 'oscA.wave': 'wt.basic', 'oscA.wtPos': 0.33 };
+  assert.deepEqual(plain(recipeJudgeAll(Object.assign(defaultPatch(), { 'oscA.wave': 'tri' }), target)), ['oscA']);
+});
+
+test('言い換えは元のパッチを書き換えない', () => {
+  const patch = wtPatch(1);
+  recipeJudgeAll(patch, SQUARE_TARGET);
+  assert.equal(patch['oscA.wave'], 'wt.basic');
+});
