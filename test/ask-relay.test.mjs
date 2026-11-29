@@ -567,6 +567,41 @@ test('終わり方ごとに、別々の結果を返す', async () => {
   assert.deepEqual(await run([START, textDelta(''), stopWith('end_turn'), { type: 'message_stop' }]), [{ error: 'empty' }]);
 });
 
+test('答えの前に混ざった英語の下書きは、画面へ流さない（日本語の答えだけを流す）', async () => {
+  const run = async (texts, stop = 'end_turn', size = 1 << 20) => {
+    const lines = await readLines(askSseToNdjson(streamOf(sseText([START, ...texts.map((t) => textDelta(t)), stopWith(stop), { type: 'message_stop' }]), size)));
+    return [lines.filter((l) => l.t).map((l) => l.t).join(''), lines.at(-1)];
+  };
+  const draft = 'Pitch drop speed is ENV2 decay. Don\'t give numbers ("つなぎ先を疑わせず"). Answer.\n\n';
+  const answer = 'ENV2のディケイを短くしてください。\n\nつなぎ先はそのままで大丈夫です。';
+  assert.deepEqual(await run([draft + answer]), [answer, { done: true }]);
+  // どこで切れて届いても同じ（1文字ずつ・改行の途中・下書きの途中）
+  assert.deepEqual(await run([...(draft + answer)]), [answer, { done: true }]);
+  for (const at of [3, 24, 25, 26, draft.length - 1, draft.length, draft.length + 1]) {
+    assert.deepEqual(await run([(draft + answer).slice(0, at), (draft + answer).slice(at)]), [answer, { done: true }], `${at} 文字目で切れて届く`);
+  }
+  assert.deepEqual(await run([draft + answer], 'end_turn', 5), [answer, { done: true }], 'バイトの途中で切れて届く');
+  assert.deepEqual(await run([draft + draft + answer]), [answer, { done: true }], '下書きが2段落');
+  // 下書きの中の改行（段落の切れ目ではない）のあとに日本語の行があっても、そこから流し始めない
+  assert.deepEqual(await run(['Check the direction of ENV2 first.\n「つなぎ先」は合っている。\n\n' + answer]), [answer, { done: true }]);
+  // 下書きだけで終わったら、空の答えとして知らせる（送り直せる）
+  assert.deepEqual(await run([draft]), ['', { error: 'empty' }]);
+  assert.deepEqual(await run(['Let me think about the cutoff direction here.'], 'max_tokens'), ['', { error: 'empty' }]);
+});
+
+test('名前で始まるふつうの答えは、待たせず・削らずに流す', async () => {
+  for (const text of ['ENV2は、弾くたびに動かす仕組みです。', 'LFO1 の深さが0%です。', 'OSC A のレベルを上げてください。', 'FILTER のタイプを見直しましょう。', 'S&Hは、でたらめに切り替わる波形です。', 'WT位置は効きません。\n\n波形を替えてください。', '上げます。', 'OK']) {
+    const lines = await readLines(askSseToNdjson(streamOf(sseText([START, ...[...text].map((t) => textDelta(t)), stopWith('end_turn'), { type: 'message_stop' }]))));
+    assert.equal(lines.filter((l) => l.t).map((l) => l.t).join(''), text);
+    assert.deepEqual(lines.at(-1), { done: true });
+  }
+  // 日本語が1文字でも届いたら、その場で流し始める（終わりまで待たない）
+  const reader = askSseToNdjson(new ReadableStream({ start(c) { c.enqueue(encoder.encode(sseText([START, textDelta('ENV2'), textDelta('は')]))); } })).getReader();
+  const first = await reader.read();
+  assert.equal(new TextDecoder().decode(first.value), JSON.stringify({ t: 'ENV2は' }) + '\n');
+  await reader.cancel();
+});
+
 test('断られたと分かった時点で終える。直後に接続が切れても「途中で切れた」と取り違えない', { timeout: 3000 }, async () => {
   const lines = await readLines(askSseToNdjson(streamOf(sseText([START, textDelta('それは'), stopWith('refusal')]))));
   assert.deepEqual(lines, [{ t: 'それは' }, { error: 'refusal' }]);

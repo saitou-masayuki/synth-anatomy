@@ -42,6 +42,7 @@ export const ASK_PRICE = Object.freeze({
 const BODY_TIMEOUT_MS = 10000;    // 質問の本文（4KB まで）を受け取り終えるまでの時間
 const HEADER_TIMEOUT_MS = 20000;  // Claude API の返事（最初の応答）を待つ時間
 const STREAM_TIMEOUT_MS = 45000;  // 答えを流し終えるまでの時間
+const DRAFT_ASCII = 25;           // 答えの頭に英数字だけがこれ以上続いたら、英語の下書きとみなす（ふつうの答えは、名前のあとすぐ日本語になる）
 const MAX_EVENT_CHARS = 65536;    // 1つのイベントとしてため込む上限（区切りの無いデータを延々と受けない）
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -279,8 +280,35 @@ export function askSseToNdjson(upstream, onEnd) {
   let sawText = false;
   let closed = false;
   let produced = 0; // 流した文字の行の数
+  let head = '';      // 答えの頭。英語の下書きかどうかが決まるまで、流さずに持っておく
+  let mode = 'head';  // head = まだ決まらない / draft = 下書きを読み飛ばし中 / pass = そのまま流す
 
   const line = (obj) => encoder.encode(JSON.stringify(obj) + '\n');
+
+  // 流してよい文字を返す（まだ決められない・読み飛ばしたときは空）。
+  // まれに、答えの前に英語の下書きが1段落混ざる（指示で禁じても無くならない）。答えは日本語なので、頭に英数字だけが続いたら
+  // 下書きとみなして、次の段落まで読み飛ばす。下書きの中に日本語の引用があっても、頭の形で見分けるので巻き込まない
+  function takeText(text) {
+    if (mode === 'pass') return text;
+    head += text;
+    for (;;) {
+      if (mode === 'head') {
+        const ascii = /^[\x00-\x7F]*/.exec(head)[0];
+        if (ascii.trim().length >= DRAFT_ASCII) mode = 'draft';
+        else if (ascii.length === head.length) return '';
+        else {
+          mode = 'pass';
+          return head;
+        }
+      }
+      const cut = head.indexOf('\n\n');
+      if (cut === -1) return '';
+      const rest = head.slice(cut).replace(/^\n+/, '');
+      if (!rest) return '';
+      head = rest;
+      mode = 'head';
+    }
+  }
 
   // 終わりの行を流して閉じる。後片付け（onEnd）は、上流の取り消しを待たずに先に済ませる
   // （取り消しの完了が遅れても、時間切れの見張りなどを残さない）
@@ -316,8 +344,10 @@ export function askSseToNdjson(upstream, onEnd) {
     if (event.type === 'content_block_delta') {
       const delta = event.delta;
       if (delta && delta.type === 'text_delta' && typeof delta.text === 'string' && delta.text !== '') {
+        const t = takeText(delta.text);
+        if (!t) return null;
         sawText = true;
-        return { t: delta.text };
+        return { t };
       }
       return null;
     }
@@ -326,7 +356,12 @@ export function askSseToNdjson(upstream, onEnd) {
       // 断られたと分かったら、終わりの合図を待たずに終える（合図の前に接続が切れると、途中まで届いた文が画面に残ってしまう）
       return stopReason === 'refusal' ? { end: lastLine() } : null;
     }
-    if (event.type === 'message_stop') return { end: lastLine() };
+    if (event.type === 'message_stop') {
+      // 日本語が1文字も無いまま終わった短い答えは、持っていた分をそのまま流す
+      const t = mode === 'head' && head.trim() ? head : '';
+      if (t) sawText = true;
+      return { t, end: lastLine() };
+    }
     if (event.type === 'error') {
       const type = event.error && event.error.type;
       return { end: { error: type === 'overloaded_error' || type === 'rate_limit_error' ? 'busy' : 'upstream' } };
@@ -341,9 +376,11 @@ export function askSseToNdjson(upstream, onEnd) {
       const result = readEvent(buffer.slice(0, cut));
       buffer = buffer.slice(cut + 2);
       if (!result) continue;
+      if (result.t) {
+        controller.enqueue(line({ t: result.t }));
+        produced += 1;
+      }
       if (result.end) return result.end;
-      controller.enqueue(line(result));
-      produced += 1;
     }
     return null;
   }

@@ -352,7 +352,6 @@ footer .lg-mod { color: var(--mod-line); }
 footer .lg-env2 { color: var(--env-line); }
 body:has(#block-env2[hidden]) .lg-env2 { display: none; }
 
-.fixed-route { display: none; }
 /* ノブの下でグラフとつなぎを並べ、4本つないでも鍵盤の高さを確保する。 */
 @media (min-width: 1000px) {
   #modRack.motion-layout .block {
@@ -364,9 +363,6 @@ body:has(#block-env2[hidden]) .lg-env2 { display: none; }
   #modRack .env-canvas-wrap canvas { height: 68px; }
   #modRack .mod-assign { gap: 2px; }
   #modRack.motion-layout .controls { gap: 4px; padding: 4px; }
-  #modRack.motion-layout #block-ampEnv .fixed-route {
-    display: block; align-self: center; color: var(--text-dim); font-size: 11px;
-  }
   .route-row:not(.legacy-route) .param {
     width: auto; display: grid; grid-template-columns: 44px auto; gap: 0 2px;
     align-items: end; justify-items: center;
