@@ -68,6 +68,15 @@ function resolveModRoutes(patch) {
   return routes;
 }
 
+// LFO1がつないである行き先（つないでいなければ null）。深さは見ない。
+// 深さ0%は音が揺れない（resolveModRoutes は捨てる）が、つなぎ先は残っている。画面の「つないである」表示は
+// こちらで決める（深さを0%にしただけで「まだつないでいません」と出ると、実際の状態と食い違う）
+function modWiredDest(patch) {
+  const dst = patch['mod1.dst'];
+  if (patch['mod1.src'] !== 'lfo1' || !dst || dst === 'none') return null;
+  return MOD_DESTS.some((d) => d.id === dst) ? dst : null;
+}
+
 // ルート1本の寄与量 = 変調元の瞬時値 × 深さ × 変調先の実振幅。
 // cutoff/pitchはセント単位（detune経由）、wtPos/levelはそのままの単位。
 function modContribution(route, srcValue) {

@@ -176,6 +176,38 @@ test('完了条件は、つまみの型に合った比べ方と、範囲内の�
   }
 });
 
+test('見本で止める位置（show）は「以下・以上」の条件だけに書き、同じつまみの条件をすべて満たす', () => {
+  for (const q of STEP_QUESTS()) {
+    q.steps.forEach((step, i) => {
+      for (const c of paramConds(step)) {
+        if (c.show === undefined) continue;
+        assert.ok(c.op === 'lte' || c.op === 'gte',
+          `${where(q, i)}: show は lte / gte にだけ書く（near / is は value がそのまま止まる位置になる）`);
+        const def = paramById(c.id);
+        assert.ok(typeof c.show === 'number' && c.show >= def.min && c.show <= def.max,
+          `${where(q, i)}: ${c.id} の show=${c.show} が範囲外`);
+        const probe = Object.assign(plain(ctx.defaultPatch()), { [c.id]: c.show });
+        for (const other of paramConds(step).filter((o) => o.id === c.id)) {
+          assert.ok(questCondMet(other, probe), `${where(q, i)}: ${c.id} の show=${c.show} が条件（${other.op} ${other.value}）を満たさない`);
+        }
+      }
+    });
+  }
+});
+
+test('範囲で判定するステップ（以上と以下の組）は、見本が端ではなく範囲の中で止まるよう show を持つ', () => {
+  for (const q of STEP_QUESTS()) {
+    q.steps.forEach((step, i) => {
+      const byId = {};
+      for (const c of paramConds(step)) (byId[c.id] = byId[c.id] || []).push(c);
+      for (const [id, conds] of Object.entries(byId)) {
+        if (!(conds.some((c) => c.op === 'lte') && conds.some((c) => c.op === 'gte'))) continue;
+        assert.ok(conds.some((c) => c.show !== undefined), `${where(q, i)}: ${id} は範囲で判定しているが show が無い`);
+      }
+    });
+  }
+});
+
 test('開始時の状態（init）の値が、定義の範囲内にある', () => {
   for (const q of STEP_QUESTS()) {
     for (const [id, v] of Object.entries(q.init)) {
@@ -255,7 +287,8 @@ test('レシピの完成形は、開始時の音からじゅうぶん離れて�
 // 一般論では正しくても、このアプリでは音が変わらない組み合わせがある（設計書「この音源で本当に起きること」）。
 // 手本どおりに進めた各ステップの完了時のパッチ（学ぶ人が結果を聴く状態）を点検する。
 
-function audibilityProblems(step, after) {
+// before = そのステップの開始時のパッチ（省略可）。「揺れていたものを止める」ステップかどうかの判断に使う
+function audibilityProblems(step, after, before) {
   const ids = paramConds(step).map((c) => c.id);
   const touches = (...list) => list.some((id) => ids.includes(id));
   const problems = [];
@@ -278,7 +311,11 @@ function audibilityProblems(step, after) {
   if (touches('ampEnv.decay') && after['ampEnv.sustain'] > 0.7) problems.push('サステインが高すぎて、ディケイの変化が聴こえない');
   if (touches('lfo1.shape', 'lfo1.rateHz', 'mod1.amt', 'mod1.dst')) {
     const unwiring = step.done.some((c) => c.id === 'mod1.dst' && c.value === 'none');
-    if (!route && !unwiring) problems.push('LFOがどこにもつながっていない（または深さ0）ので、変えても音が揺れない');
+    // 揺れていた音を、深さ0にして止めるステップ。止まること自体が聴こえる変化なので、問題にしない
+    // （速さや波形を同時に変えるステップは、揺れが無くなれば確かめようがないので、見逃さない）
+    const stopping = !!before && resolveModRoutes(before).length > 0 && !route
+      && touches('mod1.amt') && !touches('lfo1.shape', 'lfo1.rateHz');
+    if (!route && !unwiring && !stopping) problems.push('LFOがどこにもつながっていない（または深さ0）ので、変えても音が揺れない');
     if (after['ampEnv.sustain'] < 0.5) problems.push('サステインが低すぎて、揺れを聴く前に音が消える');
   }
   if (route && touches('lfo1.shape', 'lfo1.rateHz', 'mod1.amt', 'mod1.dst', 'filter.cutoff')) {
@@ -293,10 +330,10 @@ function audibilityProblems(step, after) {
 
 test('手本どおりに進めたとき、どのステップの結果も「この音源で聴こえる」状態になっている', () => {
   for (const q of STEP_QUESTS()) {
-    questWalk(q).forEach(({ after }, i) => {
+    questWalk(q).forEach(({ before, after }, i) => {
       // わざと「動かしても音が変わらない」ことを確かめるステップは、この点検から外す
       if (q.steps[i].noEffect) return;
-      assert.deepEqual(audibilityProblems(q.steps[i], after), [], `${where(q, i)}`);
+      assert.deepEqual(audibilityProblems(q.steps[i], after, before), [], `${where(q, i)}`);
     });
   }
 });
@@ -337,6 +374,15 @@ test('聴こえる状態の点検は、音に効かない組み合わせを実�
   assert.ok(audibilityProblems(rate, Object.assign({}, base, { 'lfo1.rateHz': 8 })).length > 0, '配線なしのLFOの速さを見逃した');
   const hp = { done: [{ id: 'filter.type', op: 'is', value: 'hp12' }] };
   assert.ok(audibilityProblems(hp, Object.assign({}, base, { 'filter.type': 'hp12' })).length > 0, '18kHzのハイパス（無音）を見逃した');
+  // 深さを0にするステップ: 揺れていた音を止めるなら聴こえる変化。もともと揺れていないなら、何も変わらない
+  const stop = { done: [{ id: 'mod1.amt', op: 'lte', value: 0.01, show: 0 }] };
+  const wired = Object.assign({}, base, { 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.pitch', 'mod1.amt': 0.3 });
+  const stopped = Object.assign({}, wired, { 'mod1.amt': 0 });
+  assert.deepEqual(audibilityProblems(stop, stopped, wired), [], '揺れを止めるステップを、聴こえないと誤って判定した');
+  assert.ok(audibilityProblems(stop, stopped, stopped).length > 0, 'もともと揺れていないのに深さ0にするステップを見逃した');
+  const stopAndRate = { done: [{ id: 'mod1.amt', op: 'lte', value: 0.01, show: 0 }, { id: 'lfo1.rateHz', op: 'gte', value: 8 }] };
+  assert.ok(audibilityProblems(stopAndRate, Object.assign({}, stopped, { 'lfo1.rateHz': 8 }), wired).length > 0,
+    '揺れを止めながら速さを変えるステップ（速さの変化は聴こえない）を見逃した');
 });
 
 // 値が JSON で表せるものだけか（文字列・有限の数・真偽値・配列・プレーンなオブジェクト）を、中までたどって確かめる。

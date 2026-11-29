@@ -10,6 +10,8 @@
 //        is   選択肢・整数がぴったり一致
 //        lte  その値以下 / gte  その値以上（「ここまで下げる・上げる」）
 //        near 目標値の近く（つまみの回転量で±tol。既定は答え合わせと同じ RECIPE_DEFAULT_TOL）
+//        show （lte / gte のみ・省略可）見本と手本が止まる位置。合格の境目（value）は広めに取るので、
+//             指示文に書いた数字（「最小の10msに」「0%に」）と違うときに書く。範囲（以上と以下の組）は片方に書く
 //   { ev: 'play' }           そのステップ中に音を鳴らしたか（鍵盤・「いまの音を聴く」）
 
 function questCondMet(cond, patch, events) {
@@ -51,15 +53,21 @@ function questStepMet(step, patch, events) {
 // 内容の検証（「このステップを出した時点で、まだ達成済みになっていないか」）と、
 // レシピの完成形（お手本の音）の導出に使う。
 
-// ステップを手本どおりに操作したときのパッチの変更（{paramId: 値}）
+// ステップを手本どおりに操作したときのパッチの変更（{paramId: 値}）。
+// 「以下・以上」の条件は、まだ満たしていないときだけ動かす。止める位置は show（指示文に書いた数字）、
+// 無ければ合格の境目。境目で止めると、「最小（10ms）に」の見本が30msで止まるように、指示文と食い違う
 function questStepChanges(step, patch) {
   const changes = {};
-  for (const c of questParamConds(step)) {
-    if (!paramById(c.id)) continue;
-    const cur = patch[c.id];
+  const conds = questParamConds(step).filter((c) => paramById(c.id));
+  const shown = {};
+  for (const c of conds) {
+    if (c.show !== undefined) shown[c.id] = c.show;
+  }
+  for (const c of conds) {
     if (c.op === 'is' || c.op === 'near') changes[c.id] = c.value;
-    else if (c.op === 'lte' && cur > c.value) changes[c.id] = c.value;
-    else if (c.op === 'gte' && cur < c.value) changes[c.id] = c.value;
+    else if ((c.op === 'lte' || c.op === 'gte') && !questCondMet(c, patch)) {
+      changes[c.id] = c.id in shown ? shown[c.id] : c.value;
+    }
   }
   // 配線は画面の「LFO1をノブにつなぐ」で行うので、その副作用（変調元・既定の深さ）も再現する。
   // 同じステップに深さなどの条件があれば、そちらを優先する
@@ -117,6 +125,25 @@ function questStrayParams(quest, patch) {
   }
   return Object.keys(final).filter((id) => id !== 'master.gain' && !stepIds.has(id)
     && recipeParamDistance(id, patch[id], final[id]) > RECIPE_DEFAULT_TOL + RECIPE_TOL_EPSILON);
+}
+
+// クエストで触るつまみのID（重複なし）。かんたん表示で隠れているノブを、クエストの間ずっと出しておくのに使う
+// （ステップごとに出し入れすると、回している最中や、回し終えた直後に、ノブが目の前から消える）。
+// 配線のステップは、つなぎ先としてクリックするノブ（ピッチならファイン）も含める
+function questUsedParamIds(quest) {
+  const ids = new Set();
+  for (const step of ((quest && quest.steps) || [])) {
+    for (const f of (step.focus || [])) {
+      if (paramById(f)) ids.add(f);
+    }
+    for (const c of questParamConds(step)) {
+      if (!paramById(c.id)) continue;
+      ids.add(c.id);
+      const dest = c.id === 'mod1.dst' ? MOD_DESTS.find((d) => d.id === c.value) : null;
+      if (dest) ids.add(dest.knob);
+    }
+  }
+  return [...ids];
 }
 
 // ---- 進行（いま何ステップ目か） ----
@@ -193,6 +220,17 @@ function questSessionAdvance(quest, session, patch) {
     }
   }
   return { session: { stepIdx, reached, events, finished }, completed, regressedTo, stray };
+}
+
+// ---- 判定の予約 ----
+// ステップの完了は、少し待ってから確かめる。待ち方は2とおりある。
+//   つまみを動かしたとき: 手が止まるまで待つ。動かすたびに、予約を後ろへずらす
+//   音を鳴らしたとき: 音を聴く間を置く。ただし、先に入っている予約は後ろへずらさない（keepEarlier）。
+//     ずらすと、1周が待ち時間より短い「くり返す」の再生中は、毎周ずれ続けて判定が一度も走らない
+// pendingAt = すでに入っている予約の時刻（無ければ null）。戻り値 = 新しい予約の時刻（どちらも ms）
+function questEvalDeadline(pendingAt, now, delayMs, keepEarlier) {
+  const at = now + delayMs;
+  return keepEarlier && pendingAt !== null && pendingAt !== undefined && pendingAt <= at ? pendingAt : at;
 }
 
 // ---- 道のり（数・地図・つぎの一歩を、同じ材料から作る） ----

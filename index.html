@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="theme-color" content="#12141A">
+  <meta name="theme-color" content="#111517">
   <title>シンセマスター — 信号の流れが見えるブラウザシンセ</title>
   <meta name="description" content="OSC→フィルター→アンプの信号フロー図そのものがUIのブラウザシンセ。波形・スペクトル・モジュレーションが音と同期して見え、ソフトシンセのパラメーターの繋がりを体感して学べます。">
   <link rel="manifest" href="manifest.webmanifest">
@@ -13,16 +13,18 @@
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="stylesheet" href="styles.css">
   <script>
-    // 保存済みの表示（使う／鍛える）と明るさを、最初の描画より前に反映する。
-    // app.js の読み込みを待つと、明るい画面を選んでいても一瞬だけ暗い画面が出てしまう
+    // 保存済みの明るさを、最初の描画より前に反映する。
+    // app.js の読み込みを待つと、明るい画面を選んでいても一瞬だけ暗い画面が出てしまう。
+    // 決まりは app.js の冒頭（設定の読み込み）と applyThemeForView に合わせている。どちらかを変えたら、こちらも直す:
+    //   保存データは v が 1 のものだけ使う / 使う=theme（既定 dark）/ 鍛える=themeTrain（既定 light）
     (function () {
       try {
         var s = JSON.parse(localStorage.getItem('synth-anatomy-settings-v1') || '{}');
+        if (!s || s.v !== 1) s = {};
         var train = s.view === 'make';
-        var theme = train ? (s.themeTrain || 'light') : (s.theme || 'dark');
+        var theme = train ? s.themeTrain : s.theme;
         if (theme !== 'light' && theme !== 'dark') theme = train ? 'light' : 'dark';
         document.documentElement.dataset.theme = theme;
-        document.documentElement.dataset.view = train ? 'make' : 'play';
       } catch (e) {}
     })();
   </script>
@@ -31,7 +33,7 @@
   <div class="app">
     <header class="bar">
       <div class="bar-left">
-        <div class="brand">シンセマスター</div>
+        <h1 class="brand">シンセマスター</h1>
         <span class="view-tabs nav-tabs" id="viewTabs">
           <button id="viewPlay" type="button">使う</button>
           <button id="viewMake" type="button">鍛える<span class="tab-sub" id="progressMake"></span></button>
@@ -53,7 +55,7 @@
 
     <main id="main">
       <div id="introBanner" hidden>
-        <span id="introText">はじめての方へ: 「鍛える」では、つまみを1つ動かすところから順番に、音作りを身につけられます。</span>
+        <span id="introText">はじめての方へ: 「鍛える」では、ノブを1つ動かすところから順番に、音作りを身につけられます。</span>
         <button class="text-btn" id="introGo" type="button">鍛えるを開く</button>
         <button class="text-btn" id="introClose" type="button">閉じる</button>
       </div>

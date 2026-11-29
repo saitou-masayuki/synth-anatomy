@@ -38,7 +38,7 @@ var Viz = (() => {
 
   // CSS変数はテーマが変わらない限り不変。getComputedStyleはスタイル再計算を強制するため、
   // 毎フレーム呼ぶとモバイルでフレーム落ち・発熱の要因になる。キャッシュして参照し、
-  // テーマ切替時（app.jsのapplyTheme）だけ invalidateThemeCache() で捨てる
+  // テーマ切替時（app.jsのapplyThemeForView）だけ invalidateThemeCache() で捨てる
   let cssVarCache = {};
   function cssVar(name) {
     let v = cssVarCache[name];
@@ -428,7 +428,9 @@ var Viz = (() => {
   const SCOPE_MAP = {
     oscA: ['scope-osc-wave', 'scope-osc-spec'],
     filter: ['scope-filter-wave', 'scope-filter-spec'],
-    ampEnv: ['scope-amp-wave'],
+    // ENV1 のノブは、AMP出口の波形と、ENV1 のグラフ（エンベロープの形）の両方に現れる。
+    // クエストの説明は「グラフ」を見るよう書いているので、グラフも光らせる
+    ampEnv: ['scope-amp-wave', 'env-curve'],
     master: ['scope-out-meter'],
   };
 

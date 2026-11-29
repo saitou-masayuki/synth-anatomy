@@ -134,19 +134,19 @@ var PARAMS = [
 
   // ---- モジュレーションスロット1（src×dst×amt。SerumのMATRIXの1行に相当） ----
   {
-    id: 'mod1.src', block: 'mod', name: '変調元', nameEn: 'Source',
+    id: 'mod1.src', block: 'mod', name: 'つなぐ元', nameEn: 'Source',
     type: 'enum', ui: 'select', default: 'none', phase: 1,
     values: [
-      { v: 'none', name: 'なし', short: '未接続' },
+      { v: 'none', name: 'なし', short: 'つないでいない' },
       { v: 'lfo1', name: 'LFO 1', short: '周期的な揺れで動かす' },
     ],
     short: '何で動かすか',
   },
   {
-    id: 'mod1.dst', block: 'mod', name: '変調先', nameEn: 'Dest',
+    id: 'mod1.dst', block: 'mod', name: 'つなぎ先', nameEn: 'Dest',
     type: 'enum', ui: 'select', default: 'none', phase: 1,
     values: [
-      { v: 'none', name: 'なし', short: '未接続' },
+      { v: 'none', name: 'なし', short: 'つないでいない' },
       { v: 'filter.cutoff', name: 'カットオフ', short: 'ワウ・ウォブルの定番' },
       { v: 'oscA.pitch', name: 'ピッチ', short: 'ビブラート・サイレン' },
       { v: 'oscA.wtPos', name: 'WT位置', short: '音色が勝手に動き続ける' },

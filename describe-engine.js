@@ -154,26 +154,39 @@ var DESCRIBE = {
     watch: '線の脈動テンポが音の揺れと一致しているのに注目',
   }),
 
+  // 言葉は、画面のボタン「LFO1をノブにつなぐ」に合わせて「つなぐ」で統一する（割当・配線・変調先とは書かない）
   'mod1.src': (prev, next) => (next === 'none'
-    ? { effect: '変調元を外しました。配線が消え、揺れが止まります', watch: 'モジュレーション線が消えるのを確認' }
-    : { effect: '変調元を接続しました。深さを上げると効果が現れます', watch: '変調元から伸びるモジュレーション線に注目' }),
+    ? { effect: 'LFO1 のつなぎを外しました。揺れが止まります', watch: '揺れを運ぶ線（〜▶）が消えるのを確認' }
+    : { effect: 'LFO1 をつなぎました。「深さ」を上げると、揺れが現れます', watch: 'LFO1 から伸びる線（〜▶）に注目' }),
   'mod1.dst': (prev, next) => {
     const dest = MOD_DESTS.find((d) => d.id === next);
     return (next === 'none' || !dest)
-      ? { effect: '変調先を外しました', watch: 'モジュレーション線が消えるのを確認' }
-      : { effect: dest.name + 'が自動で揺れるようになります。手で回す代わりにLFOが回してくれるイメージ', watch: '割当先ノブの外周リング（モッドリング）に注目' };
+      ? { effect: 'LFO1 のつなぎを外しました。揺れが止まります', watch: '揺れを運ぶ線（〜▶）が消えるのを確認' }
+      : { effect: dest.name + 'が自動で揺れるようになります。手で回す代わりにLFOが回してくれるイメージ', watch: 'つないだノブの外周のリング（揺れの範囲）に注目' };
   },
-  'mod1.amt': (prev, next) => ({
-    effect: (Math.abs(next) > Math.abs(prev) ? '揺れ幅が大きくなります。' : '揺れ幅が小さくなります。')
-      + (next < 0 ? 'マイナスなので逆方向に揺れます' : ''),
-    watch: '割当先ノブのモッドリングの振れ幅が変わるのに注目',
-  }),
+  'mod1.amt': (prev, next) => (next === 0
+    // 深さ0%は、つないでいないのと同じ（エンジンも配線なしとして扱う）。「小さくなる」ではなく「止まる」と伝える
+    ? { effect: '深さが0%になり、揺れが止まります。つないだままでも、深さが0%なら音は揺れません', watch: 'つないだノブの外周のリングが消えるのを確認' }
+    : {
+      effect: (Math.abs(next) > Math.abs(prev) ? '揺れ幅が大きくなります。' : '揺れ幅が小さくなります。')
+        + (next < 0 ? 'マイナスなので逆方向に揺れます' : ''),
+      watch: 'つないだノブの外周のリングの幅が変わるのに注目',
+    }),
 
   'master.gain': (prev, next) => ({
     effect: next > prev ? '全体の音量が上がります。耳に優しい音量で' : '全体の音量が下がります',
     watch: 'OUTの出力メーターに注目',
   }),
 };
+
+// つなぎ先の呼び名。画面でクリックするノブの名前を先に出し、揺れるものの名前が違うときは添える
+// （ピッチ専用のノブは無く「ファイン」をクリックしてつなぐので、「ピッチ」だけでは画面のどれか分からない）
+function describeDestName(destId) {
+  const dest = MOD_DESTS.find((d) => d.id === destId);
+  if (!dest) return String(destId);
+  const knob = paramById(dest.knob);
+  return knob && knob.name !== dest.name ? `${knob.name}（${dest.name}）` : dest.name;
+}
 
 // LFO1がWT位置を実際に揺らしているか（つながっていて、深さが0でない）
 function describeWtMoving(patch) {
@@ -247,4 +260,14 @@ function describeChange(id, prev, next, patch) {
   const fn = DESCRIBE[id];
   const detail = fn ? fn(prev, next, patch) : { effect: p.short, watch: '音の変化を聴き比べてみよう' };
   return { action, effect: detail.effect, watch: detail.watch, caveat: describeCaveat(id, patch) };
+}
+
+// 読み上げ用に、文をつなぐ。空の部分は飛ばし、文末の「。」が二重にならないようにする
+// （説明文は「。」で終わるものと終わらないものが混ざっていて、そのままつなぐと「。。」と読まれる）
+function joinSentences(...parts) {
+  return parts
+    .map((p) => (p === null || p === undefined ? '' : String(p).trim().replace(/。+$/, '')))
+    .filter(Boolean)
+    .map((p) => (/[！？!?]$/.test(p) ? p : p + '。'))
+    .join('');
 }

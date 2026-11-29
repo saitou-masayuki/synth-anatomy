@@ -9,7 +9,7 @@ for (const file of ['../content-params.js', '../mod-engine.js']) {
   runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
 }
 const {
-  lfoValue, envValue, resolveModRoutes, modContribution, modAssignChanges, modUnassignChanges,
+  lfoValue, envValue, resolveModRoutes, modContribution, modAssignChanges, modUnassignChanges, modWiredDest,
   noteStackPush, noteStackRemove, noteHoldPress, noteHoldRelease, midiToFreq, defaultPatch,
 } = ctx;
 
@@ -214,6 +214,22 @@ test('配線した結果は、実際に音へ効くルートとして解決さ�
 
 test('配線を外す: 変調元と行き先をどちらも外す（深さはそのまま残す）', () => {
   assert.deepEqual(plain(modUnassignChanges()), { 'mod1.src': 'none', 'mod1.dst': 'none' });
+});
+
+// ---- つないであるか（深さ0%で揺れていなくても、つなぎ先は残っている） ----
+
+test('つなぎ先: LFO1をつないでいれば、深さが0%でも、そのつなぎ先を返す', () => {
+  const patch = Object.assign(plain(defaultPatch()), { 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.pitch', 'mod1.amt': 0 });
+  assert.equal(modWiredDest(patch), 'oscA.pitch');
+  // 音に効くルートとしては数えない（深さ0%は揺れない）
+  assert.equal(resolveModRoutes(patch).length, 0);
+});
+
+test('つなぎ先: つないでいない・外した・知らない行き先のときは null', () => {
+  assert.equal(modWiredDest(plain(defaultPatch())), null);
+  assert.equal(modWiredDest(Object.assign(plain(defaultPatch()), { 'mod1.src': 'none', 'mod1.dst': 'oscA.pitch', 'mod1.amt': 0.5 })), null);
+  assert.equal(modWiredDest(Object.assign(plain(defaultPatch()), { 'mod1.src': 'lfo1', 'mod1.dst': 'none', 'mod1.amt': 0.5 })), null);
+  assert.equal(modWiredDest(Object.assign(plain(defaultPatch()), { 'mod1.src': 'lfo1', 'mod1.dst': 'nope', 'mod1.amt': 0.5 })), null);
 });
 
 // ---- 音程変換 ----

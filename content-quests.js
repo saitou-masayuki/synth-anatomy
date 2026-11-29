@@ -9,13 +9,14 @@
 // QUEST_CHAPTERS  章の並び（＝道のりの順）。音が流れる順に並べている
 // QUESTS          クエスト。同じ章の中は、この配列の並びが順番になる
 //   id        安定ID。完了記録（settings.recipesDone）の鍵になるので、公開後は変えない
-//   audition  「いまの音を聴く」で鳴らすフレーズ {notes: MIDIノート番号列, dur: 1音の長さ秒}
+//   audition  「いまの音」のボタンで鳴らすフレーズ {notes: MIDIノート番号列, dur: 1音の長さ秒}
 //   init      既定パッチとの差分（開始時の状態）。全体の音量（master.gain）は、書かなければ利用者の設定を引き継ぐ
 //   intro     はじめに出す一言
 //   steps[]   手順。上から順に進む
 //     say      やること（画面の上の帯に出る。64字まで）
 //     focus    光らせる部品。つまみのID、'@assign'（「LFO1をノブにつなぐ」ボタン）、'@keys'（鍵盤）
-//     done     完了条件（すべて満たすと完了）。書き方は quest-engine.js の冒頭を参照
+//     done     完了条件（すべて満たすと完了）。書き方は quest-engine.js の冒頭を参照。
+//              「以下・以上」の条件は合格の境目を広めに取り、指示文に書いた数字（見本が止まる位置）を show に書く
 //     learned  完了後に出す説明（何が起きたか → なぜか → どこを見るか。150字まで）
 //     watch    説明に合わせて光らせる表示（oscA / filter / ampEnv / master）
 //     noEffect わざと「動かしても音が変わらない」ことを確かめるステップに付ける（聴こえる状態の点検から外す）
@@ -33,7 +34,7 @@ var QUEST_CHAPTERS = [
   { id: 'osc', title: '音の素材', sub: 'OSC A（オシレーター）で、波形と高さを選ぶ' },
   { id: 'filter', title: '削る', sub: 'FILTER（フィルター）で、明るさとクセを決める' },
   { id: 'env', title: '時間で変える', sub: 'ENV1（エンベロープ）で、鳴り始めから消えるまでの形を決める' },
-  { id: 'lfo', title: '揺らす', sub: 'LFO1 で、つまみを自動で動かす' },
+  { id: 'lfo', title: '揺らす', sub: 'LFO1 で、ノブを自動で動かす' },
   { id: 'design', title: '組み立てる', sub: '覚えた部品を組み合わせて、ねらった音を作る' },
 ];
 
@@ -149,7 +150,7 @@ var QUESTS = [
       {
         say: '「半音」を0stに戻し、「ファイン」を+90c以上に回して弾こう',
         focus: ['oscA.semi', 'oscA.fine'],
-        done: [{ id: 'oscA.semi', op: 'is', value: 0 }, { id: 'oscA.fine', op: 'gte', value: 90 }, { ev: 'play' }],
+        done: [{ id: 'oscA.semi', op: 'is', value: 0 }, { id: 'oscA.fine', op: 'gte', value: 90, show: 100 }, { ev: 'play' }],
         learned: 'ファインはセント（半音の100分の1）刻みの微調整で、+100cでちょうど半音1つ分。ふだんは数セントだけ動かして、音程をぴったり合わせるのに使います。',
         watch: 'oscA',
       },
@@ -188,7 +189,7 @@ var QUESTS = [
       {
         say: '「くり返す」で鳴らしながら、「WT位置」を100%まで回そう',
         focus: ['oscA.wtPos'],
-        done: [{ id: 'oscA.wtPos', op: 'gte', value: 0.95 }, { ev: 'play' }],
+        done: [{ id: 'oscA.wtPos', op: 'gte', value: 0.95, show: 1 }, { ev: 'play' }],
         learned: '最後は矩形に。回している間、音色がなめらかに変わり続けました。波形（素材）そのものが、少しずつ入れ替わっていくのがウェーブテーブルです。',
         watch: 'oscA',
       },
@@ -225,7 +226,7 @@ var QUESTS = [
         watch: 'oscA',
       },
       {
-        say: '「いまの音を聴く」か鍵盤で、メロディを弾こう',
+        say: '「いまの音」のボタンか鍵盤で、メロディを弾こう',
         focus: [],
         done: [{ ev: 'play' }],
         learned: 'ピコピコ音の完成。使ったのは、波形・オクターブ・レベルの3つだけ。素材と高さを選ぶのが、音作りの第一歩です。',
@@ -261,7 +262,7 @@ var QUESTS = [
       {
         say: '「カットオフ」を最大（18kHz）まで戻して、弾こう',
         focus: ['filter.cutoff'],
-        done: [{ id: 'filter.cutoff', op: 'gte', value: 15000 }, { ev: 'play' }],
+        done: [{ id: 'filter.cutoff', op: 'gte', value: 15000, show: 18000 }, { ev: 'play' }],
         learned: 'ほとんど削らない状態に戻り、ノコギリ本来の明るさが戻りました。最初の状態のカットオフは、この位置です。',
         watch: 'filter',
       },
@@ -294,28 +295,28 @@ var QUESTS = [
       {
         say: 'FILTERの「レゾナンス」を70〜85%に上げて、弾こう',
         focus: ['filter.reso'],
-        done: [{ id: 'filter.reso', op: 'gte', value: 0.7 }, { id: 'filter.reso', op: 'lte', value: 0.85 }, { ev: 'play' }],
+        done: [{ id: 'filter.reso', op: 'gte', value: 0.7, show: 0.78 }, { id: 'filter.reso', op: 'lte', value: 0.85 }, { ev: 'play' }],
         learned: '鼻にかかったような、クセのある音に。FILTER出口のスペクトルの、カットオフの位置に山がとがって立っています。',
         watch: 'filter',
       },
       {
         say: '「くり返す」で鳴らしながら、「カットオフ」を3〜6kHzへ上げよう',
         focus: ['filter.cutoff'],
-        done: [{ id: 'filter.cutoff', op: 'gte', value: 3000 }, { id: 'filter.cutoff', op: 'lte', value: 6000 }, { ev: 'play' }],
+        done: [{ id: 'filter.cutoff', op: 'gte', value: 3000, show: 4500 }, { id: 'filter.cutoff', op: 'lte', value: 6000 }, { ev: 'play' }],
         learned: '山が右へ動き、「ミュー」と声のように明るく変わりました。強調された山ごと動くので、ただ削るよりも変化がはっきり聴こえます。',
         watch: 'filter',
       },
       {
         say: '今度は「カットオフ」を100〜300Hzまで回し下げて、弾こう',
         focus: ['filter.cutoff'],
-        done: [{ id: 'filter.cutoff', op: 'gte', value: 100 }, { id: 'filter.cutoff', op: 'lte', value: 300 }, { ev: 'play' }],
+        done: [{ id: 'filter.cutoff', op: 'gte', value: 100, show: 200 }, { id: 'filter.cutoff', op: 'lte', value: 300 }, { ev: 'play' }],
         learned: '山が左へ動き、「ウォン」と低くうなる音に。カットオフを動かして音色を変える操作を、フィルタースイープと呼びます。',
         watch: 'filter',
       },
       {
         say: '「レゾナンス」を0%まで下げて、違いを聴こう',
         focus: ['filter.reso'],
-        done: [{ id: 'filter.reso', op: 'lte', value: 0.05 }, { ev: 'play' }],
+        done: [{ id: 'filter.reso', op: 'lte', value: 0.05, show: 0 }, { ev: 'play' }],
         learned: '山が消えて、クセのない素直な削り方に戻りました。レゾナンスは「削る」ノブではなく、「削り目を強調する」ノブです。',
         watch: 'filter',
       },
@@ -391,7 +392,7 @@ var QUESTS = [
         watch: 'filter',
       },
       {
-        say: '「いまの音を聴く」を押して、フレーズとして聴こう',
+        say: '「いまの音」のボタンを押して、フレーズとして聴こう',
         focus: [],
         done: [{ ev: 'play' }],
         learned: '太いベースの完成。素材を低くして、削って、削り目を強調する。この3手はベース作りの定番です。',
@@ -414,14 +415,14 @@ var QUESTS = [
       {
         say: 'ENV1の「アタック」を1.00s前後まで長くして、長めに弾こう',
         focus: ['ampEnv.attack'],
-        done: [{ id: 'ampEnv.attack', op: 'gte', value: 0.8 }, { ev: 'play' }],
+        done: [{ id: 'ampEnv.attack', op: 'gte', value: 0.8, show: 1 }, { ev: 'play' }],
         learned: '押してから、じわっと大きくなる音に。グラフの最初の上り坂がゆるやかになりました。短く押すと、大きくなりきる前に終わってしまいます。',
         watch: 'ampEnv',
       },
       {
         say: '「アタック」を最小（1ms）にして、弾こう',
         focus: ['ampEnv.attack'],
-        done: [{ id: 'ampEnv.attack', op: 'lte', value: 0.01 }, { ev: 'play' }],
+        done: [{ id: 'ampEnv.attack', op: 'lte', value: 0.01, show: 0.001 }, { ev: 'play' }],
         learned: '押した瞬間に最大の音量に。「パッ」と鋭く始まる音で、ベースやプラック（弦をはじくような音）に向いています。',
         watch: 'ampEnv',
       },
@@ -446,21 +447,21 @@ var QUESTS = [
       {
         say: 'ENV1の「リリース」を2.00sくらいまで長くして、短く弾こう',
         focus: ['ampEnv.release'],
-        done: [{ id: 'ampEnv.release', op: 'gte', value: 1.5 }, { ev: 'play' }],
+        done: [{ id: 'ampEnv.release', op: 'gte', value: 1.5, show: 2 }, { ev: 'play' }],
         learned: '離したあとも、音がすーっと残って消えていきます。グラフの縦線（鍵盤を離したところ）より後ろの下り坂が、長くのびました。',
         watch: 'ampEnv',
       },
       {
         say: '「リリース」を最小（10ms）にして、弾こう',
         focus: ['ampEnv.release'],
-        done: [{ id: 'ampEnv.release', op: 'lte', value: 0.03 }, { ev: 'play' }],
+        done: [{ id: 'ampEnv.release', op: 'lte', value: 0.03, show: 0.01 }, { ev: 'play' }],
         learned: '離した瞬間に音が止まり、キレのよい音に。オルガンや歯切れのよいベースは、この設定です。',
         watch: 'ampEnv',
       },
       {
         say: '「リリース」をまた2.00sくらいにして、鍵盤を速く続けて弾こう',
         focus: ['ampEnv.release'],
-        done: [{ id: 'ampEnv.release', op: 'gte', value: 1.5 }, { ev: 'play' }],
+        done: [{ id: 'ampEnv.release', op: 'gte', value: 1.5, show: 2 }, { ev: 'play' }],
         learned: '次の鍵盤を弾くと、前の余韻はそこで終わって新しい音に切り替わります。このシンセは同時に1音だけ鳴らす（モノフォニック）ので、和音も鳴りません。',
         watch: 'ampEnv',
       },
@@ -478,28 +479,28 @@ var QUESTS = [
       {
         say: 'ENV1の「サステイン」を0%にして、長めに弾こう',
         focus: ['ampEnv.sustain'],
-        done: [{ id: 'ampEnv.sustain', op: 'lte', value: 0.05 }, { ev: 'play' }],
+        done: [{ id: 'ampEnv.sustain', op: 'lte', value: 0.05, show: 0 }, { ev: 'play' }],
         learned: '押さえたままでも、音が消えていきます。グラフが山のあと0まで下りる形に。ポロンと鳴って消える音の土台です。',
         watch: 'ampEnv',
       },
       {
         say: '「ディケイ」を1.50sくらいまで長くして、弾こう',
         focus: ['ampEnv.decay'],
-        done: [{ id: 'ampEnv.decay', op: 'gte', value: 1.2 }, { ev: 'play' }],
+        done: [{ id: 'ampEnv.decay', op: 'gte', value: 1.2, show: 1.5 }, { ev: 'play' }],
         learned: '消えるまでの時間がのびて、ピアノのように余韻を残しながら小さくなりました。ディケイは、最大の音量からサステインまで下がる時間です。',
         watch: 'ampEnv',
       },
       {
         say: '「ディケイ」を100msくらいまで短くして、弾こう',
         focus: ['ampEnv.decay'],
-        done: [{ id: 'ampEnv.decay', op: 'lte', value: 0.12 }, { ev: 'play' }],
+        done: [{ id: 'ampEnv.decay', op: 'lte', value: 0.12, show: 0.1 }, { ev: 'play' }],
         learned: '一瞬で消える「プッ」「ポッ」という短い音に。打楽器のような音は、ディケイを短くして作ります。',
         watch: 'ampEnv',
       },
       {
         say: '「サステイン」を最大（100%）にして、弾こう',
         focus: ['ampEnv.sustain'],
-        done: [{ id: 'ampEnv.sustain', op: 'gte', value: 0.99 }, { ev: 'play' }],
+        done: [{ id: 'ampEnv.sustain', op: 'gte', value: 0.99, show: 1 }, { ev: 'play' }],
         learned: '押さえている間、ずっと最大の音量のままになりました。オルガンのような鳴り方です。次は、この状態でディケイを動かします。',
         watch: 'ampEnv',
       },
@@ -581,7 +582,7 @@ var QUESTS = [
       {
         say: 'LFO1の「深さ」を100%まで上げて、弾こう',
         focus: ['mod1.amt'],
-        done: [{ id: 'mod1.amt', op: 'gte', value: 0.95 }, { ev: 'play' }],
+        done: [{ id: 'mod1.amt', op: 'gte', value: 0.95, show: 1 }, { ev: 'play' }],
         learned: '揺れ幅が最大になり、音がほとんど消えるところまで沈みます。深さは「どれだけ大きく動かすか」。レベルのノブのリングも、端から端まで広がりました。',
         watch: 'oscA',
       },
@@ -627,14 +628,14 @@ var QUESTS = [
       {
         say: 'LFO1の「深さ」を2〜15%まで、ゆっくり下げて、弾こう',
         focus: ['mod1.amt'],
-        done: [{ id: 'mod1.amt', op: 'gte', value: 0.02 }, { id: 'mod1.amt', op: 'lte', value: 0.15 }, { ev: 'play' }],
+        done: [{ id: 'mod1.amt', op: 'gte', value: 0.02, show: 0.05 }, { id: 'mod1.amt', op: 'lte', value: 0.15 }, { ev: 'play' }],
         learned: '揺れが小さくなって、歌声のビブラートに近づきました。深さ5%で、上下に半音の半分ほどの揺れです。パソコンでは、Shiftを押しながらドラッグすると細かく回せます。',
         watch: 'oscA',
       },
       {
         say: 'LFO1の「速さ」を5〜6Hzくらいに合わせて、弾こう',
         focus: ['lfo1.rateHz'],
-        done: [{ id: 'lfo1.rateHz', op: 'gte', value: 4.5 }, { id: 'lfo1.rateHz', op: 'lte', value: 7 }, { ev: 'play' }],
+        done: [{ id: 'lfo1.rateHz', op: 'gte', value: 4.5, show: 5.5 }, { id: 'lfo1.rateHz', op: 'lte', value: 7 }, { ev: 'play' }],
         learned: '1秒に5〜6回の揺れは、歌や弦楽器のビブラートとほぼ同じ速さ。遅すぎると酔ったような、速すぎると震えた音になります。',
         watch: 'oscA',
       },
@@ -666,7 +667,7 @@ var QUESTS = [
       {
         say: 'FILTERの「レゾナンス」を40〜70%に上げて、弾こう',
         focus: ['filter.reso'],
-        done: [{ id: 'filter.reso', op: 'gte', value: 0.4 }, { id: 'filter.reso', op: 'lte', value: 0.7 }, { ev: 'play' }],
+        done: [{ id: 'filter.reso', op: 'gte', value: 0.4, show: 0.55 }, { id: 'filter.reso', op: 'lte', value: 0.7 }, { ev: 'play' }],
         learned: '強調された山も一緒に動くので、「ワウ」がしゃべるようにはっきりしました。カットオフを揺らすときは、レゾナンスがよく効きます。',
         watch: 'filter',
       },
@@ -719,7 +720,7 @@ var QUESTS = [
       {
         say: 'LFO1の「波形」をS&Hに、「速さ」を5〜10Hzにして、弾こう',
         focus: ['lfo1.shape', 'lfo1.rateHz'],
-        done: [{ id: 'lfo1.shape', op: 'is', value: 'sh' }, { id: 'lfo1.rateHz', op: 'gte', value: 5 }, { id: 'lfo1.rateHz', op: 'lte', value: 10 }, { ev: 'play' }],
+        done: [{ id: 'lfo1.shape', op: 'is', value: 'sh' }, { id: 'lfo1.rateHz', op: 'gte', value: 5, show: 7 }, { id: 'lfo1.rateHz', op: 'lte', value: 10 }, { ev: 'play' }],
         learned: '高さがランダムにピコピコ飛び回る、ロボットのような音に。S&H（サンプル&ホールド）は、周期ごとにでたらめな値へ飛ぶ揺れです。',
         watch: 'oscA',
       },
@@ -809,7 +810,7 @@ var QUESTS = [
       {
         say: 'ENV1の「サステイン」を100%にして、弾こう',
         focus: ['ampEnv.sustain'],
-        done: [{ id: 'ampEnv.sustain', op: 'gte', value: 0.95 }, { ev: 'play' }],
+        done: [{ id: 'ampEnv.sustain', op: 'gte', value: 0.95, show: 1 }, { ev: 'play' }],
         learned: '変わったのはAMP出口だけ。実は鍵盤を離していても、OSCとFILTERの出口には音が流れ続けています。それを出したり止めたりしているのがENV1です。',
         watch: 'ampEnv',
       },
@@ -826,7 +827,7 @@ var QUESTS = [
   {
     id: 'design-fix', chapter: 'design', kind: 'learn',
     title: '困った音をなおす',
-    goal: '聴こえ方の困りごとから、原因のブロックとつまみを見つけて直す',
+    goal: '聴こえ方の困りごとから、原因のブロックとノブを見つけて直す',
     intro: 'わざと4か所おかしくした音を用意しました。まず鳴らして、どこが変か聴いてから直しましょう。',
     audition: { notes: [60, 64, 67], dur: 1 },
     init: { 'ampEnv.attack': 0.8, 'filter.cutoff': 250, 'ampEnv.release': 3, 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.pitch', 'mod1.amt': 0.4, 'lfo1.rateHz': 3 },
@@ -848,7 +849,7 @@ var QUESTS = [
       {
         say: '音程がふらつく。LFO1の「深さ」を0%にして、弾こう（ダブルクリックで0%に戻せます）',
         focus: ['mod1.amt'],
-        done: [{ id: 'mod1.amt', op: 'gte', value: -0.01 }, { id: 'mod1.amt', op: 'lte', value: 0.01 }, { ev: 'play' }],
+        done: [{ id: 'mod1.amt', op: 'gte', value: -0.01, show: 0 }, { id: 'mod1.amt', op: 'lte', value: 0.01 }, { ev: 'play' }],
         learned: '「音程が揺れる」は、ファイン（音程）につながったLFO1でした。音量が揺れるならレベル、明るさが揺れるならカットオフが行き先です。',
         watch: 'oscA',
       },
@@ -856,11 +857,11 @@ var QUESTS = [
         say: '離しても鳴りやまない。ENV1の「リリース」を300ms以下にしよう',
         focus: ['ampEnv.release'],
         done: [{ id: 'ampEnv.release', op: 'lte', value: 0.3 }, { ev: 'play' }],
-        learned: '「離した後が長い」はENV1のリリースでした。困りごとの言葉からつまみを思い出せると、音作りがぐんと速くなります。',
+        learned: '「離した後が長い」はENV1のリリースでした。困りごとの言葉からノブを思い出せると、音作りがぐんと速くなります。',
         watch: 'ampEnv',
       },
     ],
-    insight: '出だし＝アタック、こもり＝カットオフ、揺れ＝LFO1の行き先、余韻＝リリース。困りごとと、つまみを結びつけて直します。',
+    insight: '出だし＝アタック、こもり＝カットオフ、揺れ＝LFO1の行き先、余韻＝リリース。困りごとと、ノブを結びつけて直します。',
   },
   {
     id: 'design-source', chapter: 'design', kind: 'learn',

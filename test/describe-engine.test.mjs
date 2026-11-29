@@ -8,7 +8,7 @@ const ctx = createContext({});
 for (const file of ['../content-params.js', '../describe-engine.js']) {
   runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
 }
-const { PARAMS, describeChange, defaultPatch } = ctx;
+const { PARAMS, describeChange, describeDestName, joinSentences, defaultPatch } = ctx;
 
 // ---- 網羅性（IDの同期切れをここで検出する） ----
 
@@ -187,4 +187,54 @@ test('フィルター: 倍音の無い波形では、変わるのは音色では
   const d = describeChange('filter.cutoff', 300, 8000, sineHp);
   assert.match(d.caveat, /倍音/);
   assert.match(d.caveat, /音量/);
+});
+
+// ---- つなぎ先の呼び名（画面でクリックするノブの名前と、説明の言葉をそろえる） ----
+
+test('つなぎ先の呼び名: 画面でクリックするノブの名前を先に出し、揺れるものの名前が違うときは添える', () => {
+  assert.equal(describeDestName('oscA.pitch'), 'ファイン（ピッチ）');
+  assert.equal(describeDestName('oscA.level'), 'レベル（OSC音量）');
+  assert.equal(describeDestName('filter.cutoff'), 'カットオフ');
+  assert.equal(describeDestName('oscA.wtPos'), 'WT位置');
+});
+
+test('つなぎ先の呼び名: 未知の行き先は、IDをそのまま返す（画面に undefined を出さない）', () => {
+  assert.equal(describeDestName('nope.dest'), 'nope.dest');
+});
+
+test('配線の説明は、画面と同じ「つなぐ」という言葉を使う（割当・配線・変調先とは書かない）', () => {
+  const patch = Object.assign(defaultPatch(), { 'mod1.src': 'lfo1', 'mod1.dst': 'filter.cutoff', 'mod1.amt': 0.5 });
+  const texts = [
+    describeChange('mod1.dst', 'none', 'filter.cutoff', patch),
+    describeChange('mod1.dst', 'filter.cutoff', 'none', patch),
+    describeChange('mod1.amt', 0.2, 0.5, patch),
+    describeChange('mod1.src', 'lfo1', 'none', patch),
+    describeChange('mod1.src', 'none', 'lfo1', patch),
+  ].map((d) => d.action + d.effect + d.watch).join(' / ');
+  assert.doesNotMatch(texts, /割当|配線|変調/);
+});
+
+// ---- 読み上げ用に文をつなぐ ----
+
+test('文をつなぐ: 文末の「。」が二重にならない', () => {
+  assert.equal(joinSentences('できました', '音が小さくなりました。', 'つぎ: 弾こう'), 'できました。音が小さくなりました。つぎ: 弾こう。');
+});
+
+test('文をつなぐ: 空の部分（null・空文字）は飛ばす', () => {
+  assert.equal(joinSentences('クエストクリア', null, '', undefined, '持ち帰る一言。'), 'クエストクリア。持ち帰る一言。');
+});
+
+test('文をつなぐ: 「！」「？」で終わる文には「。」を足さない', () => {
+  assert.equal(joinSentences('クリア！', 'つぎへ進みますか？'), 'クリア！つぎへ進みますか？');
+});
+
+test('文をつなぐ: 何も無ければ空文字を返す', () => {
+  assert.equal(joinSentences(null, ''), '');
+});
+
+test('深さを0%にしたときは「揺れ幅が小さくなる」ではなく「揺れが止まる」と伝える', () => {
+  const patch = Object.assign(defaultPatch(), { 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.pitch', 'mod1.amt': 0 });
+  const d = describeChange('mod1.amt', 0.4, 0, patch);
+  assert.match(d.effect, /止まります/);
+  assert.doesNotMatch(d.effect, /小さくなります/);
 });

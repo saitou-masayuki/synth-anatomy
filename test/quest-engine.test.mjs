@@ -13,6 +13,7 @@ const {
   questSessionStart, questSessionEvent, questSessionPlayed, questSessionAdvance, questStrayParams, questStepNeedsFreshNote,
   questPathView, questInfo,
   questRank, questPlayerRank, defaultPatch,
+  questEvalDeadline, questUsedParamIds,
 } = ctx;
 
 // vm コンテキスト（別realm）由来の値はプロトタイプが異なり deepEqual が通らないため、同realmの値に変換する
@@ -140,6 +141,27 @@ test('手本どおりの操作: しきい値はその値まで動かし、一致
 test('手本どおりの操作: すでに満たしているしきい値は動かさない', () => {
   const patch = patchWith({ 'filter.cutoff': 300 });
   assert.deepEqual(plain(questStepChanges(LEARN.steps[0], patch)), {});
+});
+
+test('手本どおりの操作: show（指示文に書いた数字）があれば、しきい値ではなくその位置まで動かす', () => {
+  // 「リリースを最小（10ms）に」の見本が、合格の境目の30msで止まらないようにする
+  const step = { done: [{ id: 'ampEnv.release', op: 'lte', value: 0.03, show: 0.01 }] };
+  assert.deepEqual(plain(questStepChanges(step, patchWith({ 'ampEnv.release': 2 }))), { 'ampEnv.release': 0.01 });
+});
+
+test('手本どおりの操作: 範囲（以上と以下の組）は、片方に書いた show の位置へ動かす', () => {
+  const step = { done: [
+    { id: 'filter.reso', op: 'gte', value: 0.7, show: 0.78 },
+    { id: 'filter.reso', op: 'lte', value: 0.85 },
+  ] };
+  // 下から来ても、上から来ても、同じ位置で止まる
+  assert.deepEqual(plain(questStepChanges(step, patchWith({ 'filter.reso': 0.1 }))), { 'filter.reso': 0.78 });
+  assert.deepEqual(plain(questStepChanges(step, patchWith({ 'filter.reso': 1 }))), { 'filter.reso': 0.78 });
+});
+
+test('手本どおりの操作: show があっても、すでに条件を満たしているつまみは動かさない', () => {
+  const step = { done: [{ id: 'ampEnv.release', op: 'lte', value: 0.03, show: 0.01 }] };
+  assert.deepEqual(plain(questStepChanges(step, patchWith({ 'ampEnv.release': 0.02 }))), {});
 });
 
 test('手本どおりの操作: 配線のステップは、ボタンで配線したときと同じ副作用（変調元=LFO1・深さ0.5）を含む', () => {
@@ -412,6 +434,51 @@ const QUESTS = [
 function states(view) {
   return view.rows.map((row) => row.cells.map((c) => c.state));
 }
+
+// ---- 判定の予約（手が止まってから確かめる・鳴らしてから少し待つ） ----
+
+test('判定の予約: 予約が無ければ、いまから待ち時間のあとに予約する', () => {
+  assert.equal(questEvalDeadline(null, 1000, 350, false), 1350);
+  assert.equal(questEvalDeadline(null, 1000, 900, true), 1900);
+});
+
+test('判定の予約: つまみを動かしている間は、手が止まるまで後ろへずらす', () => {
+  assert.equal(questEvalDeadline(1350, 1200, 350, false), 1550);
+});
+
+test('判定の予約: 音を鳴らしたときは、先に入っている予約を後ろへずらさない（1周が短いくり返しでも判定が走る）', () => {
+  // 1周550msのくり返し。0msで鳴って900msに予約 → 550ms・1100msでまた鳴っても、最初の予約が生きている
+  let at = questEvalDeadline(null, 0, 900, true);
+  assert.equal(at, 900);
+  at = questEvalDeadline(at, 550, 900, true);
+  assert.equal(at, 900, 'くり返しの次の周で、予約が後ろへずれた');
+});
+
+test('判定の予約: 音を鳴らしたとき、先の予約のほうが遅ければ、鳴らしてからの待ち時間に合わせる', () => {
+  assert.equal(questEvalDeadline(5000, 1000, 900, true), 1900);
+});
+
+// ---- クエストで使うつまみ（かんたん表示で隠れているノブを、クエストの間ずっと出しておく） ----
+
+test('クエストで使うつまみ: 完了条件と、光らせる部品に出てくるつまみを、重複なく返す', () => {
+  const quest = { steps: [
+    { focus: ['oscA.octave', '@keys'], done: [{ id: 'oscA.octave', op: 'is', value: -1 }, { ev: 'play' }] },
+    { focus: ['oscA.level'], done: [{ id: 'oscA.level', op: 'near', value: 0.6 }] },
+    { focus: [], done: [{ id: 'oscA.octave', op: 'is', value: 0 }] },
+  ] };
+  assert.deepEqual(plain(questUsedParamIds(quest)).sort(), ['oscA.level', 'oscA.octave']);
+});
+
+test('クエストで使うつまみ: 配線のステップは、つなぎ先としてクリックするノブも含める（ピッチはファイン）', () => {
+  const quest = { steps: [
+    { focus: ['@assign'], done: [{ id: 'mod1.dst', op: 'is', value: 'oscA.pitch' }] },
+  ] };
+  assert.deepEqual(plain(questUsedParamIds(quest)).sort(), ['mod1.dst', 'oscA.fine']);
+});
+
+test('クエストで使うつまみ: 手順の無いクエスト（再現）は空', () => {
+  assert.deepEqual(plain(questUsedParamIds({ kind: 'challenge', recipe: 'x' })), []);
+});
 
 test('道のり: 何も終えていなければ、最初のクエストが「つぎ」になる', () => {
   const view = questPathView(CHAPTERS, QUESTS, {});
