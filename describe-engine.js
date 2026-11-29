@@ -171,7 +171,7 @@ var DESCRIBE = {
 
   'master.gain': (prev, next) => ({
     effect: next > prev ? '全体の音量が上がります。耳に優しい音量で' : '全体の音量が下がります',
-    watch: '出口のレベルメーターに注目',
+    watch: 'OUTの出力メーターに注目',
   }),
 };
 
@@ -187,7 +187,9 @@ function describeNoHarmonics(patch) {
   return patch['oscA.wave'] === 'wt.basic' && patch['oscA.wtPos'] < 0.1 && !describeWtMoving(patch);
 }
 
-var DESCRIBE_NO_HARMONICS = 'いまの波形は倍音がほとんど無いので、フィルターを動かしても音色はあまり変わりません。ノコギリや矩形にすると違いがはっきりします';
+// 倍音の無い音にフィルターをかけても、音色（倍音のバランス）は変わらない。変わるのは音量で、
+// ローパスなら音の高さより下まで下げたとき、ハイパスなら音の高さより上まで上げたときに、音そのものが小さくなる
+var DESCRIBE_NO_HARMONICS = 'いまの波形は倍音がほとんど無いので、フィルターを動かしても音色はあまり変わらず、変わるのは主に音量です。ノコギリや矩形にすると違いがはっきりします';
 var DESCRIBE_LFO_UNWIRED = 'LFO1 がどのノブにもつながっていないので、音は変わりません。「LFO1をノブにつなぐ」でつなぐと効きます';
 var DESCRIBE_LFO_WT_OFF = 'LFO1 は WT位置につながっていますが、波形が「WTベーシック」ではないので、音は揺れません。波形を「WTベーシック」にすると効きます';
 

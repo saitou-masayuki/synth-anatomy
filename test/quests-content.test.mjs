@@ -24,8 +24,8 @@ const STEP_QUESTS = () => QUESTS.filter((q) => q.kind === 'learn' || q.kind === 
 const where = (q, i) => `${q.id} ステップ${i + 1}`;
 // 画面に直接のつまみが無いパラメーター（「LFO1をノブにつなぐ」ボタンで操作する）
 const ASSIGN_ONLY = ['mod1.src', 'mod1.dst'];
-// 配線の行き先 → 配線するときにクリックするノブ（app.js の ASSIGN_KNOB_TO_DEST と同じ対応）
-const DEST_KNOB = { 'filter.cutoff': 'filter.cutoff', 'oscA.pitch': 'oscA.fine', 'oscA.wtPos': 'oscA.wtPos', 'oscA.level': 'oscA.level' };
+// 配線の行き先 → 配線するときにクリックするノブ（画面と同じく、content-params.js の MOD_DESTS から取る）
+const DEST_KNOB = Object.fromEntries(ctx.MOD_DESTS.map((d) => [d.id, d.knob]));
 
 function paramConds(step) {
   return step.done.filter((c) => !c.ev);
@@ -134,6 +134,17 @@ test('各ステップは、指示・完了後の説明・完了条件を持ち�
       if (step.watch !== undefined) {
         assert.ok(['oscA', 'filter', 'ampEnv', 'master'].includes(step.watch), `${where(q, i)}: watch=${step.watch} が不正`);
       }
+    });
+  }
+});
+
+test('つまみを操作するステップは、必ず音を鳴らして確かめる。指示の文にも、鳴らすことを書く', () => {
+  // 鳴らさないと先へ進まないのに、指示に「弾こう」が無いと、何をすれば完了になるのかが分からない
+  for (const q of STEP_QUESTS()) {
+    q.steps.forEach((step, i) => {
+      const needsPlay = step.done.some((c) => c.ev === 'play');
+      if (paramConds(step).length > 0) assert.ok(needsPlay, `${where(q, i)}: つまみを操作するのに、鳴らして確かめる条件が無い`);
+      if (needsPlay) assert.match(step.say, /[弾鳴聴]/, `${where(q, i)}: 鳴らす条件があるのに、指示に「弾く・鳴らす・聴く」が無い`);
     });
   }
 });
@@ -302,6 +313,8 @@ test('わざと「効かない」ことを確かめるステップ（noEffect）
       if (ids.includes('ampEnv.decay')) {
         // サステインが95%でも、ディケイを変えると音量の下がり方は少し変わる。変わらないと言えるのは100%だけ
         assert.ok(after['ampEnv.sustain'] >= 0.99, `${where(q, i)}: サステインが100%でないのに「ディケイは変わらない」と教えている`);
+        // 効かないことを確かめるつまみだけを動かす（サステインの変更と同時だと、何と比べた結果なのか分からない）
+        assert.ok(before['ampEnv.sustain'] >= 0.99, `${where(q, i)}: サステインの変更と同じステップで「効かない」を確かめている`);
       }
       if (ids.some((id) => id.startsWith('filter.'))) {
         assert.equal(after['oscA.wave'], 'sine', `${where(q, i)}: サイン以外の波形で「フィルターは効かない」と教えている`);
@@ -326,7 +339,31 @@ test('聴こえる状態の点検は、音に効かない組み合わせを実�
   assert.ok(audibilityProblems(hp, Object.assign({}, base, { 'filter.type': 'hp12' })).length > 0, '18kHzのハイパス（無音）を見逃した');
 });
 
-test('クエストは純粋データ（JSON往復で恒等）', () => {
-  assert.deepEqual(plain(QUESTS), plain(JSON.parse(JSON.stringify(plain(QUESTS)))));
-  assert.deepEqual(plain(QUEST_CHAPTERS), plain(JSON.parse(JSON.stringify(plain(QUEST_CHAPTERS)))));
+// 値が JSON で表せるものだけか（文字列・有限の数・真偽値・配列・プレーンなオブジェクト）を、中までたどって確かめる。
+// JSON に通した結果どうしを比べるだけでは、関数や undefined が混ざっていても通ってしまう
+function assertPlainData(value, path) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return;
+  if (typeof value === 'number') {
+    assert.ok(Number.isFinite(value), `${path}: 数が有限でない`);
+    return;
+  }
+  assert.equal(typeof value, 'object', `${path}: ${typeof value} はデータに入れられない`);
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => assertPlainData(v, `${path}[${i}]`));
+    return;
+  }
+  assert.equal(Object.getPrototypeOf(Object.getPrototypeOf(value)), null, `${path}: プレーンなオブジェクトではない`);
+  for (const [k, v] of Object.entries(value)) assertPlainData(v, `${path}.${k}`);
+}
+
+test('クエストは純粋データ（関数や undefined を含まない）', () => {
+  assertPlainData(QUESTS, 'QUESTS');
+  assertPlainData(QUEST_CHAPTERS, 'QUEST_CHAPTERS');
+});
+
+test('純粋データの点検は、関数や undefined を実際に検出できる', () => {
+  assert.throws(() => assertPlainData([{ say: () => 'x' }], 'x'));
+  assert.throws(() => assertPlainData({ a: undefined }, 'x'));
+  assert.throws(() => assertPlainData({ a: NaN }, 'x'));
+  assert.throws(() => assertPlainData({ a: new Date(0) }, 'x'));
 });

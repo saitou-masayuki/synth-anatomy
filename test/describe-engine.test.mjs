@@ -181,3 +181,10 @@ test('フィルター: WT位置が先頭（サイン）でも、LFOがWT位置�
   });
   assert.equal(describeChange('filter.cutoff', 8000, 800, moving).caveat, null);
 });
+
+test('フィルター: 倍音の無い波形では、変わるのは音色ではなく音量だと伝える（ハイパスで上げると音が消えていくため）', () => {
+  const sineHp = patchWith({ 'oscA.wave': 'sine', 'filter.type': 'hp12', 'filter.cutoff': 8000 });
+  const d = describeChange('filter.cutoff', 300, 8000, sineHp);
+  assert.match(d.caveat, /倍音/);
+  assert.match(d.caveat, /音量/);
+});

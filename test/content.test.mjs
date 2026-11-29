@@ -122,8 +122,17 @@ test('レシピのaudition.notesは有効なMIDIノート番号', () => {
   }
 });
 
-test('レシピは純粋データ（JSON往復で恒等）', () => {
-  assert.deepEqual(plain(RECIPES), plain(JSON.parse(JSON.stringify(plain(RECIPES)))));
+test('レシピは純粋データ（関数や undefined を含まない）', () => {
+  // JSON に通した結果どうしを比べるだけでは、関数や undefined が混ざっていても通ってしまうので、中までたどる
+  const check = (value, path) => {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return;
+    if (typeof value === 'number') { assert.ok(Number.isFinite(value), `${path}: 数が有限でない`); return; }
+    assert.equal(typeof value, 'object', `${path}: ${typeof value} はデータに入れられない`);
+    if (Array.isArray(value)) { value.forEach((v, i) => check(v, `${path}[${i}]`)); return; }
+    assert.equal(Object.getPrototypeOf(Object.getPrototypeOf(value)), null, `${path}: プレーンなオブジェクトではない`);
+    for (const [k, v] of Object.entries(value)) check(v, `${path}.${k}`);
+  };
+  check(RECIPES, 'RECIPES');
 });
 
 // ---- お手本の全体との突き合わせ（画面の答え合わせはこちらを使う） ----

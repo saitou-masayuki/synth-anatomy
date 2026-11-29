@@ -46,6 +46,11 @@ var SynthEngine = (() => {
     const a = ctx.createAnalyser();
     a.fftSize = 2048;
     a.smoothingTimeConstant = 0.6;
+    // スペクトル表示の範囲。既定（-100〜-30dB）のままだと、基音やその近くの倍音が上限に張り付いて
+    // 同じ高さに並び、レゾナンスで持ち上がった「山」や、波形ごとの倍音の大きさの違いが見えない。
+    // 上限を0dBまで広げ、説明文の「どこを見るか」が、実際に見える形と合うようにする
+    a.minDecibels = -90;
+    a.maxDecibels = 0;
     return a;
   }
 
