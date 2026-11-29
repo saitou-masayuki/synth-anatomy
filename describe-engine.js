@@ -7,6 +7,7 @@
 //   action  何をしたか   「カットオフを 8.2kHz → 3.1kHz に下げました」
 //   effect  音はどうなる 「高い倍音が削られて音がこもります」
 //   watch   どこを見るか 「FILTER出口のスペクトルの右側が沈むのに注目」
+//   caveat  いまの設定では、そのつまみを動かしても音がほとんど変わらないときの理由（効くときは null）
 
 // パッチ内に指定の変調配線があるか（文脈分岐用）
 function describeHasRoute(patch, src, dst) {
@@ -64,6 +65,27 @@ var DESCRIBE = {
   'filter.cutoff': (prev, next, patch) => {
     const wah = describeHasRoute(patch, 'lfo1', 'filter.cutoff')
       ? 'LFOがカットオフを揺らしているので、ワウの揺れの中心も一緒に動きます。' : '';
+    // 削られる側はフィルターの種類で変わる（ローパス=上、ハイパス=下、バンドパス=上下の両方）。
+    // ローパスの説明のままだと、ハイパスで鳴っている音と説明が逆になる
+    if (patch['filter.type'] === 'hp12') {
+      return next > prev
+        ? {
+          effect: '低い成分が下から削られて、音が軽くうすくなります。上げきると、音がほとんど消えます。' + wah,
+          watch: 'FILTER出口のスペクトルの左側（低域）が沈むのに注目',
+        }
+        : {
+          effect: '削られていた低い成分が戻り、音に土台が戻ります。' + wah,
+          watch: 'FILTER出口のスペクトルの左側が立ち上がるのに注目',
+        };
+    }
+    if (patch['filter.type'] === 'bp12') {
+      return {
+        effect: (next > prev
+          ? '残す場所が高いほうへ移り、細く鼻にかかった音になります。'
+          : '残す場所が低いほうへ移り、細くこもった音になります。') + wah,
+        watch: 'FILTER出口のスペクトルの山が左右に動くのに注目',
+      };
+    }
     if (next < prev) {
       return {
         effect: '高い倍音が削られて、音がこもって丸くなります。' + wah,
@@ -76,6 +98,12 @@ var DESCRIBE = {
     };
   },
   'filter.reso': (prev, next, patch) => {
+    // バンドパスのレゾナンスは「持ち上げる」のではなく、残す帯の幅を決める
+    if (patch['filter.type'] === 'bp12') {
+      return next > prev
+        ? { effect: '残す帯が細くなり、カットオフの高さだけが鳴る、細く鋭い音になります', watch: 'FILTER出口のスペクトルの山が細くなるのに注目' }
+        : { effect: '残す帯が広がり、元の音に近い鳴りへ戻ります', watch: 'FILTER出口のスペクトルの山が広がるのに注目' };
+    }
     if (next > prev) {
       const low = patch['filter.cutoff'] < 800
         ? 'カットオフが低いので「ミョン」というクセ・うなりがはっきり出ます。' : '';
@@ -145,7 +173,53 @@ var DESCRIBE = {
   }),
 };
 
-// 変更1件の説明文3要素を生成する（説明パネルの駆動源）
+// 倍音がほとんど無い素材か（サイン、またはウェーブテーブルの先頭＝サインの近く）
+function describeNoHarmonics(patch) {
+  return patch['oscA.wave'] === 'sine' || (patch['oscA.wave'] === 'wt.basic' && patch['oscA.wtPos'] < 0.1);
+}
+
+var DESCRIBE_NO_HARMONICS = 'いまの波形は倍音がほとんど無いので、フィルターを動かしても音色はあまり変わりません。ノコギリや矩形にすると違いがはっきりします';
+var DESCRIBE_LFO_UNWIRED = 'LFO1 がどのノブにもつながっていないので、音は変わりません。「LFO1をノブにつなぐ」でつなぐと効きます';
+
+// いまの設定では、そのつまみを動かしても音がほとんど変わらないとき、その理由を返す（効くときは null）。
+// 「回したのに何も変わらない」は初心者がいちばん迷う場面なので、黙って流さず理由を伝える。
+// patch は変更後のパッチ
+function describeCaveat(id, patch) {
+  switch (id) {
+    case 'ampEnv.decay':
+      return patch['ampEnv.sustain'] >= 0.95
+        ? 'いまはサステインがほぼ100%なので、ディケイを変えても音は変わりません（下がっていく先が無いため）。サステインを下げると効きます'
+        : null;
+    case 'filter.cutoff':
+    case 'filter.type':
+      return describeNoHarmonics(patch) ? DESCRIBE_NO_HARMONICS : null;
+    case 'filter.reso':
+      if (describeNoHarmonics(patch)) return DESCRIBE_NO_HARMONICS;
+      return patch['filter.type'] === 'lp12' && patch['filter.cutoff'] > 8000
+        ? 'カットオフが高い位置にあるので、レゾナンスの変化はほとんど聴こえません。カットオフを下げてから試すと、クセがはっきりします'
+        : null;
+    case 'oscA.wtPos':
+      return patch['oscA.wave'] !== 'wt.basic'
+        ? 'いまの波形は「WTベーシック」ではないので、WT位置を回しても音は変わりません。波形を「WTベーシック」にすると効きます'
+        : null;
+    case 'lfo1.shape':
+    case 'lfo1.rateHz': {
+      const wired = patch['mod1.src'] === 'lfo1' && !!patch['mod1.dst'] && patch['mod1.dst'] !== 'none';
+      if (!wired) return DESCRIBE_LFO_UNWIRED;
+      return patch['mod1.amt']
+        ? null
+        : 'LFO1 はつながっていますが、深さが0%なので音は揺れません。「深さ」を上げると効きます';
+    }
+    case 'mod1.amt':
+      return patch['mod1.src'] === 'lfo1' && !!patch['mod1.dst'] && patch['mod1.dst'] !== 'none'
+        ? null
+        : DESCRIBE_LFO_UNWIRED;
+    default:
+      return null;
+  }
+}
+
+// 変更1件の説明文を生成する（説明パネルの駆動源）
 function describeChange(id, prev, next, patch) {
   const p = paramById(id);
   if (!p) return null;
@@ -158,5 +232,5 @@ function describeChange(id, prev, next, patch) {
   }
   const fn = DESCRIBE[id];
   const detail = fn ? fn(prev, next, patch) : { effect: p.short, watch: '音の変化を聴き比べてみよう' };
-  return { action, effect: detail.effect, watch: detail.watch };
+  return { action, effect: detail.effect, watch: detail.watch, caveat: describeCaveat(id, patch) };
 }

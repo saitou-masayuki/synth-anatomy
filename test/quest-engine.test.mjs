@@ -1,0 +1,411 @@
+import { readFileSync } from 'node:fs';
+import { createContext, runInContext } from 'node:vm';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+// quest-engine.js は content-params.js・mod-engine.js・recipe-engine.js の関数を使うため、同じ vm で評価する
+const ctx = createContext({});
+for (const file of ['../content-params.js', '../mod-engine.js', '../recipe-engine.js', '../quest-engine.js']) {
+  runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
+}
+const {
+  questCondMet, questStepMet, questStepChanges, questWalk, questFinalPatch, questFirstUnmetStep,
+  questSessionStart, questSessionEvent, questSessionAdvance, questPathView, questInfo,
+  questRank, questPlayerRank, defaultPatch,
+} = ctx;
+
+// vm コンテキスト（別realm）由来の値はプロトタイプが異なり deepEqual が通らないため、同realmの値に変換する
+function plain(x) {
+  return JSON.parse(JSON.stringify(x));
+}
+function patchWith(overrides) {
+  return Object.assign(plain(defaultPatch()), overrides);
+}
+
+// 実験（learn）の見本: 下げる → 上げる → 鳴らして確かめる
+const LEARN = {
+  id: 't-learn', chapter: 'c1', kind: 'learn',
+  init: { 'filter.cutoff': 2000 },
+  steps: [
+    { say: 's0', done: [{ id: 'filter.cutoff', op: 'lte', value: 500 }], learned: 'l0' },
+    { say: 's1', done: [{ id: 'filter.cutoff', op: 'gte', value: 8000 }], learned: 'l1' },
+    { say: 's2', done: [{ ev: 'play' }], learned: 'l2' },
+  ],
+};
+
+// レシピ（guide）の見本: 波形 → カットオフ → 配線 → 深さ
+const GUIDE = {
+  id: 't-guide', chapter: 'c1', kind: 'guide',
+  init: {},
+  steps: [
+    { say: 'g0', done: [{ id: 'oscA.wave', op: 'is', value: 'square' }], learned: 'x' },
+    { say: 'g1', done: [{ id: 'filter.cutoff', op: 'near', value: 1000 }], learned: 'x' },
+    { say: 'g2', done: [{ id: 'mod1.dst', op: 'is', value: 'filter.cutoff' }], learned: 'x' },
+    { say: 'g3', done: [{ id: 'mod1.amt', op: 'near', value: 0.8 }], learned: 'x' },
+  ],
+};
+
+// ---- 条件1つの判定 ----
+
+test('is: 選択肢が一致したときだけ満たす', () => {
+  const cond = { id: 'oscA.wave', op: 'is', value: 'sine' };
+  assert.equal(questCondMet(cond, patchWith({ 'oscA.wave': 'sine' })), true);
+  assert.equal(questCondMet(cond, patchWith({ 'oscA.wave': 'saw' })), false);
+});
+
+test('is: 整数のつまみ（オクターブ）にも使える', () => {
+  const cond = { id: 'oscA.octave', op: 'is', value: -1 };
+  assert.equal(questCondMet(cond, patchWith({ 'oscA.octave': -1 })), true);
+  assert.equal(questCondMet(cond, patchWith({ 'oscA.octave': 0 })), false);
+});
+
+test('lte: 境界の値ちょうどは満たし、わずかに上は満たさない', () => {
+  const cond = { id: 'filter.cutoff', op: 'lte', value: 500 };
+  assert.equal(questCondMet(cond, patchWith({ 'filter.cutoff': 300 })), true);
+  assert.equal(questCondMet(cond, patchWith({ 'filter.cutoff': 500 })), true);
+  assert.equal(questCondMet(cond, patchWith({ 'filter.cutoff': 501 })), false);
+});
+
+test('gte: 境界の値ちょうどは満たし、わずかに下は満たさない', () => {
+  const cond = { id: 'filter.cutoff', op: 'gte', value: 8000 };
+  assert.equal(questCondMet(cond, patchWith({ 'filter.cutoff': 12000 })), true);
+  assert.equal(questCondMet(cond, patchWith({ 'filter.cutoff': 8000 })), true);
+  assert.equal(questCondMet(cond, patchWith({ 'filter.cutoff': 7999 })), false);
+});
+
+test('lte / gte: 選択肢（文字列）のつまみには使えない', () => {
+  assert.equal(questCondMet({ id: 'oscA.wave', op: 'lte', value: 'saw' }, patchWith({})), false);
+  assert.equal(questCondMet({ id: 'oscA.wave', op: 'gte', value: 'saw' }, patchWith({})), false);
+});
+
+test('near: 既定の許容幅はつまみの回転量で±6%（カットオフ1kHzなら約665Hz〜約1504Hz）', () => {
+  // カットオフは対数カーブ（20Hz〜18kHz）。回転量6%は周波数の比で exp(0.06×ln(900)) ≒ 1.504 倍
+  const cond = { id: 'filter.cutoff', op: 'near', value: 1000 };
+  assert.equal(questCondMet(cond, patchWith({ 'filter.cutoff': 1400 })), true);
+  assert.equal(questCondMet(cond, patchWith({ 'filter.cutoff': 1600 })), false);
+  assert.equal(questCondMet(cond, patchWith({ 'filter.cutoff': 700 })), true);
+  assert.equal(questCondMet(cond, patchWith({ 'filter.cutoff': 640 })), false);
+});
+
+test('near: tol で許容幅を上書きできる（ファインを±8セントまで）', () => {
+  const cond = { id: 'oscA.fine', op: 'near', value: 0, tol: 0.04 };
+  assert.equal(questCondMet(cond, patchWith({ 'oscA.fine': 8 })), true);
+  assert.equal(questCondMet(cond, patchWith({ 'oscA.fine': 9 })), false);
+});
+
+test('near: 揺れの深さは、目標が「揺れあり」なら0では満たさない（配線が捨てられて音が揺れないため）', () => {
+  const cond = { id: 'mod1.amt', op: 'near', value: 0.04 };
+  assert.equal(questCondMet(cond, patchWith({ 'mod1.amt': 0 })), false);
+  assert.equal(questCondMet(cond, patchWith({ 'mod1.amt': 0.05 })), true);
+});
+
+test('ev: そのステップ中に音を鳴らした記録があるときだけ満たす', () => {
+  const cond = { ev: 'play' };
+  assert.equal(questCondMet(cond, patchWith({}), { play: true }), true);
+  assert.equal(questCondMet(cond, patchWith({}), {}), false);
+  assert.equal(questCondMet(cond, patchWith({})), false);
+});
+
+test('未定義のつまみ・未知の条件・中身の無い条件は満たさない', () => {
+  assert.equal(questCondMet({ id: 'no.such', op: 'is', value: 1 }, patchWith({})), false);
+  assert.equal(questCondMet({ id: 'filter.cutoff', op: 'around', value: 18000 }, patchWith({})), false);
+  assert.equal(questCondMet({}, patchWith({})), false);
+});
+
+// ---- ステップ（条件の集まり） ----
+
+test('ステップは、すべての条件を満たしたときだけ完了になる', () => {
+  const step = { done: [{ id: 'oscA.wave', op: 'is', value: 'square' }, { id: 'filter.cutoff', op: 'lte', value: 1000 }] };
+  assert.equal(questStepMet(step, patchWith({ 'oscA.wave': 'square', 'filter.cutoff': 800 })), true);
+  assert.equal(questStepMet(step, patchWith({ 'oscA.wave': 'square' })), false);
+  assert.equal(questStepMet(step, patchWith({ 'filter.cutoff': 800 })), false);
+});
+
+test('条件が空のステップは完了にならない（勝手に先へ進まない）', () => {
+  assert.equal(questStepMet({ done: [] }, patchWith({})), false);
+  assert.equal(questStepMet({}, patchWith({})), false);
+});
+
+// ---- 手本どおりの操作（内容の検証と、完成形の導出に使う） ----
+
+test('手本どおりの操作: しきい値はその値まで動かし、一致・近くは目標値にする', () => {
+  const patch = patchWith({ 'filter.cutoff': 2000 });
+  assert.deepEqual(plain(questStepChanges(LEARN.steps[0], patch)), { 'filter.cutoff': 500 });
+  assert.deepEqual(plain(questStepChanges(LEARN.steps[1], patch)), { 'filter.cutoff': 8000 });
+  assert.deepEqual(plain(questStepChanges(GUIDE.steps[0], patch)), { 'oscA.wave': 'square' });
+  assert.deepEqual(plain(questStepChanges(GUIDE.steps[1], patch)), { 'filter.cutoff': 1000 });
+});
+
+test('手本どおりの操作: すでに満たしているしきい値は動かさない', () => {
+  const patch = patchWith({ 'filter.cutoff': 300 });
+  assert.deepEqual(plain(questStepChanges(LEARN.steps[0], patch)), {});
+});
+
+test('手本どおりの操作: 配線のステップは、ボタンで配線したときと同じ副作用（変調元=LFO1・深さ0.5）を含む', () => {
+  assert.deepEqual(plain(questStepChanges(GUIDE.steps[2], patchWith({}))),
+    { 'mod1.src': 'lfo1', 'mod1.dst': 'filter.cutoff', 'mod1.amt': 0.5 });
+  // すでに深さが付いているときは、その深さを保つ
+  assert.deepEqual(plain(questStepChanges(GUIDE.steps[2], patchWith({ 'mod1.amt': 0.3 }))),
+    { 'mod1.src': 'lfo1', 'mod1.dst': 'filter.cutoff', 'mod1.amt': 0.3 });
+});
+
+test('手本どおりの操作: 同じステップに深さの条件があれば、配線の既定の深さより優先する', () => {
+  const step = { done: [{ id: 'mod1.dst', op: 'is', value: 'oscA.level' }, { id: 'mod1.amt', op: 'near', value: 0.8 }] };
+  assert.deepEqual(plain(questStepChanges(step, patchWith({}))),
+    { 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.level', 'mod1.amt': 0.8 });
+});
+
+test('手本どおりの操作: 配線を外すステップは、変調元も外す', () => {
+  const step = { done: [{ id: 'mod1.dst', op: 'is', value: 'none' }] };
+  const wired = patchWith({ 'mod1.src': 'lfo1', 'mod1.dst': 'filter.cutoff', 'mod1.amt': 0.5 });
+  assert.deepEqual(plain(questStepChanges(step, wired)), { 'mod1.src': 'none', 'mod1.dst': 'none' });
+});
+
+test('道筋: 開始時の状態（init）から、各ステップの開始時と完了時のパッチを順に返す', () => {
+  const walk = plain(questWalk(LEARN));
+  assert.equal(walk.length, 3);
+  assert.equal(walk[0].before['filter.cutoff'], 2000);
+  assert.equal(walk[0].after['filter.cutoff'], 500);
+  assert.equal(walk[1].before['filter.cutoff'], 500);
+  assert.equal(walk[1].after['filter.cutoff'], 8000);
+  // 音を鳴らすだけのステップはパッチを変えない
+  assert.deepEqual(walk[2].after, walk[2].before);
+});
+
+test('完成形: レシピを手本どおりに最後まで進めたパッチ（お手本の音）になる', () => {
+  assert.deepEqual(plain(questFinalPatch(GUIDE)), patchWith({
+    'oscA.wave': 'square', 'filter.cutoff': 1000,
+    'mod1.src': 'lfo1', 'mod1.dst': 'filter.cutoff', 'mod1.amt': 0.8,
+  }));
+});
+
+test('ズレの検出: つまみの条件を満たしていない最初のステップ番号を返す（すべて満たせば -1）', () => {
+  assert.equal(questFirstUnmetStep(GUIDE, patchWith({})), 0);
+  assert.equal(questFirstUnmetStep(GUIDE, patchWith({ 'oscA.wave': 'square' })), 1);
+  const finished = plain(questFinalPatch(GUIDE));
+  assert.equal(questFirstUnmetStep(GUIDE, finished), -1);
+  assert.equal(questFirstUnmetStep(GUIDE, Object.assign({}, finished, { 'filter.cutoff': 5000 })), 1);
+});
+
+test('ズレの検出: 「音を鳴らす」条件は見ない（つまみの状態だけで判定する）', () => {
+  const quest = { steps: [{ done: [{ ev: 'play' }] }, { done: [{ id: 'oscA.wave', op: 'is', value: 'sine' }] }] };
+  assert.equal(questFirstUnmetStep(quest, patchWith({ 'oscA.wave': 'sine' })), -1);
+  assert.equal(questFirstUnmetStep(quest, patchWith({ 'oscA.wave': 'saw' })), 1);
+});
+
+// ---- 進行（いま何ステップ目か） ----
+
+test('進行: 条件を満たすまでは同じステップにとどまる', () => {
+  const s0 = questSessionStart(LEARN);
+  assert.equal(s0.stepIdx, 0);
+  assert.equal(s0.finished, false);
+  const r = questSessionAdvance(LEARN, s0, patchWith({ 'filter.cutoff': 2000 }));
+  assert.equal(r.session.stepIdx, 0);
+  assert.deepEqual(plain(r.completed), []);
+  assert.equal(r.session.finished, false);
+});
+
+test('進行: 条件を満たすと次のステップへ進み、完了したステップ番号を返す', () => {
+  const r = questSessionAdvance(LEARN, questSessionStart(LEARN), patchWith({ 'filter.cutoff': 400 }));
+  assert.equal(r.session.stepIdx, 1);
+  assert.deepEqual(plain(r.completed), [0]);
+  assert.equal(r.session.finished, false);
+});
+
+test('進行: 実験クエストは、最後のステップを終えるとクリアになる', () => {
+  let s = questSessionStart(LEARN);
+  s = questSessionAdvance(LEARN, s, patchWith({ 'filter.cutoff': 400 })).session;
+  s = questSessionAdvance(LEARN, s, patchWith({ 'filter.cutoff': 9000 })).session;
+  assert.equal(s.stepIdx, 2);
+  // 鳴らしていない間は進まない
+  const waiting = questSessionAdvance(LEARN, s, patchWith({ 'filter.cutoff': 9000 }));
+  assert.equal(waiting.session.stepIdx, 2);
+  assert.equal(waiting.session.finished, false);
+  const played = questSessionAdvance(LEARN, questSessionEvent(s, 'play'), patchWith({ 'filter.cutoff': 9000 }));
+  assert.deepEqual(plain(played.completed), [2]);
+  assert.equal(played.session.finished, true);
+});
+
+test('進行: 音を鳴らした記録は、次のステップへ持ち越さない', () => {
+  const quest = { kind: 'learn', steps: [{ done: [{ ev: 'play' }] }, { done: [{ ev: 'play' }] }] };
+  const r = questSessionAdvance(quest, questSessionEvent(questSessionStart(quest), 'play'), patchWith({}));
+  assert.deepEqual(plain(r.completed), [0]);
+  assert.equal(r.session.stepIdx, 1);
+  assert.equal(r.session.finished, false);
+});
+
+test('進行: 複数のステップの条件が同時に満たされていれば、まとめて進む', () => {
+  const r = questSessionAdvance(GUIDE, questSessionStart(GUIDE), patchWith({ 'oscA.wave': 'square', 'filter.cutoff': 1000 }));
+  assert.deepEqual(plain(r.completed), [0, 1]);
+  assert.equal(r.session.stepIdx, 2);
+});
+
+test('進行: レシピは、最後まで進んでも完成形とズレたステップがあればそこへ戻し、クリアにしない', () => {
+  let s = questSessionStart(GUIDE);
+  s = questSessionAdvance(GUIDE, s, patchWith({ 'oscA.wave': 'square', 'filter.cutoff': 1000 })).session;
+  // 途中でカットオフを大きく動かしてしまい、そのまま残りの手順（配線・深さ）を終えた
+  const drifted = patchWith({
+    'oscA.wave': 'square', 'filter.cutoff': 5000,
+    'mod1.src': 'lfo1', 'mod1.dst': 'filter.cutoff', 'mod1.amt': 0.8,
+  });
+  const r = questSessionAdvance(GUIDE, s, drifted);
+  assert.equal(r.session.finished, false);
+  assert.equal(r.session.stepIdx, 1);
+  assert.equal(r.regressedTo, 1);
+
+  // ズレを直すと、残りは満たされたままなので一気にクリアまで進む
+  const fixed = Object.assign({}, drifted, { 'filter.cutoff': 1000 });
+  const r2 = questSessionAdvance(GUIDE, r.session, fixed);
+  assert.equal(r2.session.finished, true);
+  assert.equal(r2.regressedTo, null);
+});
+
+test('進行: 戻されたあと、すでに通過した「音を鳴らす」ステップは鳴らし直さなくてよい', () => {
+  const quest = {
+    kind: 'guide',
+    steps: [
+      { done: [{ id: 'oscA.wave', op: 'is', value: 'square' }] },
+      { done: [{ ev: 'play' }] },
+      { done: [{ id: 'filter.cutoff', op: 'near', value: 1000 }] },
+    ],
+  };
+  let s = questSessionStart(quest);
+  s = questSessionAdvance(quest, s, patchWith({ 'oscA.wave': 'square' })).session;
+  s = questSessionAdvance(quest, questSessionEvent(s, 'play'), patchWith({ 'oscA.wave': 'square' })).session;
+  assert.equal(s.stepIdx, 2);
+  // 波形を元に戻してしまってから最後の手順を終える → 最初のステップへ戻される
+  const r = questSessionAdvance(quest, s, patchWith({ 'oscA.wave': 'saw', 'filter.cutoff': 1000 }));
+  assert.equal(r.session.stepIdx, 0);
+  assert.equal(r.session.finished, false);
+  // 波形を直せば、鳴らし直さなくてもクリアになる
+  const r2 = questSessionAdvance(quest, r.session, patchWith({ 'oscA.wave': 'square', 'filter.cutoff': 1000 }));
+  assert.equal(r2.session.finished, true);
+});
+
+test('進行: クリア後は、つまみを動かしても状態が変わらない', () => {
+  const quest = { kind: 'learn', steps: [{ done: [{ id: 'oscA.wave', op: 'is', value: 'sine' }] }] };
+  const done = questSessionAdvance(quest, questSessionStart(quest), patchWith({ 'oscA.wave': 'sine' })).session;
+  assert.equal(done.finished, true);
+  const again = questSessionAdvance(quest, done, patchWith({ 'oscA.wave': 'saw' }));
+  assert.equal(again.session.finished, true);
+  assert.deepEqual(plain(again.completed), []);
+});
+
+// ---- 道のり（数・地図・つぎの一歩を、同じ材料から作る） ----
+
+const CHAPTERS = [{ id: 'a', title: 'A章' }, { id: 'b', title: 'B章' }];
+const QUESTS = [
+  { id: 'a1', chapter: 'a', kind: 'learn' }, { id: 'a2', chapter: 'a', kind: 'guide' },
+  { id: 'b1', chapter: 'b', kind: 'learn' }, { id: 'b2', chapter: 'b', kind: 'challenge' }, { id: 'b3', chapter: 'b', kind: 'challenge' },
+];
+function states(view) {
+  return view.rows.map((row) => row.cells.map((c) => c.state));
+}
+
+test('道のり: 何も終えていなければ、最初のクエストが「つぎ」になる', () => {
+  const view = questPathView(CHAPTERS, QUESTS, {});
+  assert.equal(view.done, 0);
+  assert.equal(view.total, 5);
+  assert.equal(view.next.id, 'a1');
+  assert.deepEqual(plain(states(view)), [['next', 'todo'], ['todo', 'todo', 'todo']]);
+  assert.deepEqual(plain(view.rows.map((r) => r.cells.map((c) => c.label))), [['1-1', '1-2'], ['2-1', '2-2', '2-3']]);
+  assert.deepEqual(plain(view.rows.map((r) => [r.done, r.total])), [[0, 2], [0, 3]]);
+});
+
+test('道のり: 終えた数と「つぎ」は、同じ並び（章の順 → クエストの順）から決まる', () => {
+  const view = questPathView(CHAPTERS, QUESTS, { a1: true, b1: true });
+  assert.equal(view.done, 2);
+  assert.equal(view.next.id, 'a2');
+  assert.deepEqual(plain(states(view)), [['done', 'next'], ['done', 'todo', 'todo']]);
+  assert.deepEqual(plain(view.rows.map((r) => [r.done, r.total])), [[1, 2], [1, 3]]);
+});
+
+test('道のり: すべて終えたら「つぎ」は無い', () => {
+  const view = questPathView(CHAPTERS, QUESTS, { a1: true, a2: true, b1: true, b2: true, b3: true });
+  assert.equal(view.done, 5);
+  assert.equal(view.next, null);
+  assert.deepEqual(plain(states(view)), [['done', 'done'], ['done', 'done', 'done']]);
+});
+
+test('道のり: 一覧に無いIDの完了記録は数えない', () => {
+  const view = questPathView(CHAPTERS, QUESTS, { zzz: true, a1: true });
+  assert.equal(view.done, 1);
+});
+
+test('道のり: どの章にも属さないクエストは、数にも地図にも入れない', () => {
+  const view = questPathView(CHAPTERS, QUESTS.concat({ id: 'x1', chapter: 'nope', kind: 'learn' }), { x1: true });
+  assert.equal(view.total, 5);
+  assert.equal(view.done, 0);
+});
+
+test('道のり: 順番は配列の並びではなく章の並びで決まる', () => {
+  const shuffled = [QUESTS[2], QUESTS[3], QUESTS[0], QUESTS[4], QUESTS[1]];
+  const view = questPathView(CHAPTERS, shuffled, {});
+  assert.equal(view.next.id, 'a1');
+  assert.deepEqual(plain(view.rows.map((r) => r.cells.map((c) => c.quest.id))), [['a1', 'a2'], ['b1', 'b2', 'b3']]);
+});
+
+// ---- ランク（クエストの難しさと、プレイヤーの到達度） ----
+
+const RANK_RECIPES = [
+  { id: 'easy', title: 'やさしい', goal: '', difficulty: 1 },
+  { id: 'mid', title: 'ふつう', goal: '', difficulty: 2 },
+  { id: 'hard', title: 'むずかしい', goal: '', difficulty: 3 },
+];
+const RANK_QUESTS = [
+  { id: 'l1', chapter: 'a', kind: 'learn' }, { id: 'l2', chapter: 'a', kind: 'learn' },
+  { id: 'g1', chapter: 'a', kind: 'guide' },
+  { id: 'easy', chapter: 'a', kind: 'challenge', recipe: 'easy' },
+  { id: 'mid', chapter: 'a', kind: 'challenge', recipe: 'mid' },
+  { id: 'hard', chapter: 'a', kind: 'challenge', recipe: 'hard' },
+];
+
+test('クエストのランク: 実験はD、レシピはC、再現は課題の難しさに応じて B / A / S', () => {
+  assert.deepEqual(RANK_QUESTS.map((q) => questRank(q, RANK_RECIPES)), ['D', 'D', 'C', 'B', 'A', 'S']);
+});
+
+test('クエストのランク: 元の課題が見つからない再現は、再現のいちばん下（B）として扱う', () => {
+  assert.equal(questRank({ id: 'gone', kind: 'challenge', recipe: 'gone' }, RANK_RECIPES), 'B');
+});
+
+test('プレイヤーのランク: クリアしたクエストの点（D=1, C=2, B=3, A=4, S=5）の合計で上がる', () => {
+  // 合計16点。到達に必要な点は、D=最初の1点、C=15%（3点）、B=35%（6点）、A=60%（10点）、S=90%（15点）
+  const rankOf = (ids) => plain(questPlayerRank(RANK_QUESTS, RANK_RECIPES, Object.fromEntries(ids.map((id) => [id, true]))));
+  assert.deepEqual(rankOf([]), { rank: 'E', points: 0, total: 16, next: 'D', toNext: 1 });
+  assert.deepEqual(rankOf(['l1']), { rank: 'D', points: 1, total: 16, next: 'C', toNext: 2 });
+  assert.deepEqual(rankOf(['l1', 'l2', 'g1']), { rank: 'C', points: 4, total: 16, next: 'B', toNext: 2 });
+  assert.deepEqual(rankOf(['l1', 'l2', 'g1', 'easy']), { rank: 'B', points: 7, total: 16, next: 'A', toNext: 3 });
+  assert.deepEqual(rankOf(['l1', 'l2', 'g1', 'easy', 'mid']), { rank: 'A', points: 11, total: 16, next: 'S', toNext: 4 });
+  assert.deepEqual(rankOf(['l1', 'l2', 'g1', 'easy', 'mid', 'hard']), { rank: 'S', points: 16, total: 16, next: null, toNext: 0 });
+});
+
+test('プレイヤーのランク: 難しいクエストだけを先に解いても、点が届けばそのランクになる', () => {
+  // S（5点）+ A（4点）= 9点。B（6点）には届き、A（10点）には1点足りない
+  assert.deepEqual(plain(questPlayerRank(RANK_QUESTS, RANK_RECIPES, { hard: true, mid: true })),
+    { rank: 'B', points: 9, total: 16, next: 'A', toNext: 1 });
+});
+
+test('プレイヤーのランク: 一覧に無いIDの完了記録は点に入れない', () => {
+  assert.equal(questPlayerRank(RANK_QUESTS, RANK_RECIPES, { zzz: true }).points, 0);
+});
+
+test('プレイヤーのランク: クエストが1つも無いときは、最高ランク扱いにしない', () => {
+  assert.deepEqual(plain(questPlayerRank([], RANK_RECIPES, {})), { rank: 'E', points: 0, total: 0, next: null, toNext: 0 });
+});
+
+// ---- 題名とねらいの解決 ----
+
+test('再現クエストの題名とねらいは、元の課題（レシピ）から引く', () => {
+  const recipes = [{ id: 'pluck', title: 'プラック', goal: 'ポロンと弾いて消える音' }];
+  assert.deepEqual(plain(questInfo({ id: 'pluck', kind: 'challenge', recipe: 'pluck' }, recipes)),
+    { title: 'プラック', goal: 'ポロンと弾いて消える音' });
+});
+
+test('実験・レシピの題名とねらいは、クエスト自身のものを使う', () => {
+  assert.deepEqual(plain(questInfo({ id: 'q', kind: 'learn', title: '波形', goal: '倍音を見る' }, [])),
+    { title: '波形', goal: '倍音を見る' });
+});
+
+test('元の課題が見つからない再現クエストは、IDを題名にして画面に undefined を出さない', () => {
+  assert.deepEqual(plain(questInfo({ id: 'gone', kind: 'challenge', recipe: 'gone' }, [])), { title: 'gone', goal: '' });
+});

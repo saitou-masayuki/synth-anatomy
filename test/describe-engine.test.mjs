@@ -80,3 +80,82 @@ test('サステインを0にするとプラックに触れる', () => {
   const d = describeChange('ampEnv.sustain', 0.8, 0, defaultPatch());
   assert.match(d.effect, /プラック|減衰/);
 });
+
+// ---- フィルターの種類に合わせた説明（ローパス以外でも、鳴っている音と説明が食い違わない） ----
+
+function patchWith(overrides) {
+  return Object.assign(defaultPatch(), overrides);
+}
+
+test('ハイパスでカットオフを上げると「下が削られて軽くなる」説明になり、見る場所はスペクトルの左側', () => {
+  const d = describeChange('filter.cutoff', 300, 2000, patchWith({ 'filter.type': 'hp12', 'filter.cutoff': 2000 }));
+  assert.match(d.effect, /低い成分/);
+  assert.doesNotMatch(d.effect, /こも/);
+  assert.match(d.watch, /左/);
+});
+
+test('ハイパスでカットオフを下げると「低い成分が戻る」説明になる', () => {
+  const d = describeChange('filter.cutoff', 2000, 300, patchWith({ 'filter.type': 'hp12', 'filter.cutoff': 300 }));
+  assert.match(d.effect, /戻/);
+  assert.doesNotMatch(d.effect, /こも/);
+});
+
+test('バンドパスのカットオフは「残す場所が移る」説明になり、見る場所はスペクトルの山', () => {
+  const d = describeChange('filter.cutoff', 500, 2500, patchWith({ 'filter.type': 'bp12', 'filter.cutoff': 2500 }));
+  assert.match(d.effect, /残す場所/);
+  assert.match(d.watch, /山/);
+});
+
+test('バンドパスのレゾナンスを上げると「残す帯が細くなる」説明になる', () => {
+  const d = describeChange('filter.reso', 0.1, 0.7, patchWith({ 'filter.type': 'bp12', 'filter.cutoff': 1200, 'filter.reso': 0.7 }));
+  assert.match(d.effect, /細/);
+});
+
+// ---- いまの設定では効かないつまみ: 理由を添える（caveat）。効くときは付けない ----
+
+test('ディケイ: サステインがほぼ100%のときは、変えても音が変わらない理由を添える', () => {
+  const stuck = describeChange('ampEnv.decay', 0.3, 1.5, patchWith({ 'ampEnv.sustain': 1, 'ampEnv.decay': 1.5 }));
+  assert.match(stuck.caveat, /サステイン/);
+  const works = describeChange('ampEnv.decay', 0.3, 1.5, patchWith({ 'ampEnv.sustain': 0.3, 'ampEnv.decay': 1.5 }));
+  assert.equal(works.caveat, null);
+});
+
+test('フィルター: 倍音の無い波形（サイン）のときは、効きにくい理由を添える', () => {
+  const sine = patchWith({ 'oscA.wave': 'sine', 'filter.cutoff': 800 });
+  assert.match(describeChange('filter.cutoff', 8000, 800, sine).caveat, /倍音/);
+  assert.match(describeChange('filter.reso', 0.1, 0.6, sine).caveat, /倍音/);
+  assert.match(describeChange('filter.type', 'lp12', 'hp12', sine).caveat, /倍音/);
+  // ウェーブテーブルでも、位置が先頭（サイン）のままなら同じ
+  const wtSine = patchWith({ 'oscA.wave': 'wt.basic', 'oscA.wtPos': 0, 'filter.cutoff': 800 });
+  assert.match(describeChange('filter.cutoff', 8000, 800, wtSine).caveat, /倍音/);
+  // ノコギリなら効くので付けない
+  assert.equal(describeChange('filter.cutoff', 8000, 800, patchWith({ 'filter.cutoff': 800 })).caveat, null);
+});
+
+test('レゾナンス: カットオフが高いままのときは、聴こえにくい理由を添える', () => {
+  const open = describeChange('filter.reso', 0.1, 0.7, patchWith({ 'filter.reso': 0.7 }));
+  assert.match(open.caveat, /カットオフ/);
+  const lowered = describeChange('filter.reso', 0.1, 0.7, patchWith({ 'filter.reso': 0.7, 'filter.cutoff': 1000 }));
+  assert.equal(lowered.caveat, null);
+});
+
+test('WT位置: 波形がWTベーシックでないときは、音が変わらない理由を添える', () => {
+  assert.match(describeChange('oscA.wtPos', 0, 0.6, patchWith({ 'oscA.wtPos': 0.6 })).caveat, /WTベーシック/);
+  const wt = patchWith({ 'oscA.wave': 'wt.basic', 'oscA.wtPos': 0.6 });
+  assert.equal(describeChange('oscA.wtPos', 0, 0.6, wt).caveat, null);
+});
+
+test('LFO1の速さ・波形・深さ: どのノブにもつながっていないときは、音が変わらない理由を添える', () => {
+  const unwired = patchWith({ 'lfo1.rateHz': 8 });
+  assert.match(describeChange('lfo1.rateHz', 2, 8, unwired).caveat, /つな/);
+  assert.match(describeChange('lfo1.shape', 'sine', 'square', unwired).caveat, /つな/);
+  assert.match(describeChange('mod1.amt', 0, 0.6, patchWith({ 'mod1.amt': 0.6 })).caveat, /つな/);
+  const wired = patchWith({ 'mod1.src': 'lfo1', 'mod1.dst': 'filter.cutoff', 'mod1.amt': 0.5, 'lfo1.rateHz': 8 });
+  assert.equal(describeChange('lfo1.rateHz', 2, 8, wired).caveat, null);
+  assert.equal(describeChange('mod1.amt', 0.2, 0.5, wired).caveat, null);
+});
+
+test('LFO1の速さ・波形: つながっていても深さが0%なら、音が変わらない理由を添える', () => {
+  const zero = patchWith({ 'mod1.src': 'lfo1', 'mod1.dst': 'filter.cutoff', 'mod1.amt': 0 });
+  assert.match(describeChange('lfo1.rateHz', 2, 8, zero).caveat, /深さ/);
+});

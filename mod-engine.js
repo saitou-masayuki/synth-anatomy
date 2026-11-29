@@ -74,6 +74,25 @@ function modContribution(route, srcValue) {
   return srcValue * route.amt * route.range;
 }
 
+// 「LFO1をノブにつなぐ」で配線したときのパッチの変更（{paramId: 値}）。
+// 変調元をLFO1にし、深さが0のときだけ、音が揺れて分かる深さ（0.5）を入れる
+// （深さ0の配線は resolveModRoutes が「配線なし」として捨てるため、つないだのに揺れない状態を作らない）。
+// 画面の配線操作（app.js）と、クエストの手本どおりの操作（quest-engine.js）が同じ決まりを使う
+var MOD_ASSIGN_DEFAULT_AMT = 0.5;
+
+function modAssignChanges(patch, dest) {
+  return {
+    'mod1.src': 'lfo1',
+    'mod1.dst': dest,
+    'mod1.amt': patch['mod1.amt'] || MOD_ASSIGN_DEFAULT_AMT,
+  };
+}
+
+// 配線を外したときのパッチの変更。深さは残す（つなぎ直したときに元の揺れ幅へ戻れる）
+function modUnassignChanges() {
+  return { 'mod1.src': 'none', 'mod1.dst': 'none' };
+}
+
 // モノフォニックの後着優先ノートスタック。
 // 押している鍵を古い順に保持し、末尾（最後に押した鍵）が発音対象。
 // 途中の鍵を離すと1つ前の鍵に戻る（レガート演奏の定番挙動）。

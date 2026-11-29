@@ -8,7 +8,10 @@ const ctx = createContext({});
 for (const file of ['../content-params.js', '../mod-engine.js']) {
   runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
 }
-const { lfoValue, envValue, resolveModRoutes, modContribution, noteStackPush, noteStackRemove, midiToFreq, defaultPatch } = ctx;
+const {
+  lfoValue, envValue, resolveModRoutes, modContribution, modAssignChanges, modUnassignChanges,
+  noteStackPush, noteStackRemove, midiToFreq, defaultPatch,
+} = ctx;
 
 function plain(x) {
   return JSON.parse(JSON.stringify(x));
@@ -158,6 +161,32 @@ test('ノートスタック: 同じノートの重複は1つにまとまる', ()
   stack = noteStackPush(stack, 60);
   stack = noteStackPush(stack, 60);
   assert.equal(stack.length, 1);
+});
+
+// ---- 配線の操作（「LFO1をノブにつなぐ」ボタンと、クエストの手本が同じ決まりを使う） ----
+
+test('配線する: 変調元をLFO1にし、深さが0なら音が揺れる深さ（0.5）を入れる', () => {
+  const patch = Object.assign(plain(defaultPatch()), { 'mod1.amt': 0 });
+  assert.deepEqual(plain(modAssignChanges(patch, 'filter.cutoff')),
+    { 'mod1.src': 'lfo1', 'mod1.dst': 'filter.cutoff', 'mod1.amt': 0.5 });
+});
+
+test('配線する: すでに付いている深さは、マイナスでも変えない', () => {
+  const patch = Object.assign(plain(defaultPatch()), { 'mod1.amt': -0.4 });
+  assert.deepEqual(plain(modAssignChanges(patch, 'oscA.pitch')),
+    { 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.pitch', 'mod1.amt': -0.4 });
+});
+
+test('配線した結果は、実際に音へ効くルートとして解決される', () => {
+  const patch = Object.assign(plain(defaultPatch()), modAssignChanges(defaultPatch(), 'oscA.level'));
+  const routes = plain(resolveModRoutes(patch));
+  assert.equal(routes.length, 1);
+  assert.equal(routes[0].dst, 'oscA.level');
+  assert.equal(routes[0].amt, 0.5);
+});
+
+test('配線を外す: 変調元と行き先をどちらも外す（深さはそのまま残す）', () => {
+  assert.deepEqual(plain(modUnassignChanges()), { 'mod1.src': 'none', 'mod1.dst': 'none' });
 });
 
 // ---- 音程変換 ----

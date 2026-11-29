@@ -1,0 +1,250 @@
+// シンセマスター — クエスト（鍛える）の純粋ロジック。DOM/AudioContext非依存。
+//
+// クエストの種類（難しさの階段。手がかりを段々減らしていく）:
+//   learn      実験: つまみを言われたとおりに動かして「触るとこうなる」を確かめる
+//   guide      レシピ: 「この音にするにはこうする」を手順どおりに操作して、1つの音を完成させる
+//   challenge  再現: お手本を耳で聴いて自分で作る（content-recipes.js の課題。答え合わせは recipe-engine.js）
+//
+// learn / guide のステップは done（条件の配列）を持ち、すべて満たすと完了になる。
+//   { id, op, value, tol? }  つまみの状態を見る条件
+//        is   選択肢・整数がぴったり一致
+//        lte  その値以下 / gte  その値以上（「ここまで下げる・上げる」）
+//        near 目標値の近く（つまみの回転量で±tol。既定は答え合わせと同じ RECIPE_DEFAULT_TOL）
+//   { ev: 'play' }           そのステップ中に音を鳴らしたか（鍵盤・「いまの音を聴く」）
+
+function questCondMet(cond, patch, events) {
+  if (!cond) return false;
+  if (cond.ev) return !!(events && events[cond.ev]);
+  if (!paramById(cond.id)) return false;
+  const v = patch[cond.id];
+  switch (cond.op) {
+    case 'is':
+      return v === cond.value;
+    case 'lte':
+      return typeof v === 'number' && typeof cond.value === 'number' && v <= cond.value;
+    case 'gte':
+      return typeof v === 'number' && typeof cond.value === 'number' && v >= cond.value;
+    case 'near': {
+      // 答え合わせ（recipeJudgeAll）と同じ距離・同じ丸め誤差の扱いを使う。
+      // 揺れの深さの「あり/なし」の食い違いを距離1とみなす決まりも、ここで引き継がれる
+      const tol = cond.tol === undefined ? RECIPE_DEFAULT_TOL : cond.tol;
+      return recipeParamDistance(cond.id, v, cond.value) <= tol + RECIPE_TOL_EPSILON;
+    }
+    default:
+      return false;
+  }
+}
+
+// つまみの状態を見る条件だけを取り出す（音を鳴らす条件を除く）
+function questParamConds(step) {
+  return ((step && step.done) || []).filter((c) => !c.ev);
+}
+
+// ステップの完了判定。条件が1つも無いステップは完了にしない（勝手に先へ進ませない）
+function questStepMet(step, patch, events) {
+  const conds = (step && step.done) || [];
+  if (conds.length === 0) return false;
+  return conds.every((c) => questCondMet(c, patch, events));
+}
+
+// ---- 手本どおりの操作 ----
+// 内容の検証（「このステップを出した時点で、まだ達成済みになっていないか」）と、
+// レシピの完成形（お手本の音）の導出に使う。
+
+// ステップを手本どおりに操作したときのパッチの変更（{paramId: 値}）
+function questStepChanges(step, patch) {
+  const changes = {};
+  for (const c of questParamConds(step)) {
+    if (!paramById(c.id)) continue;
+    const cur = patch[c.id];
+    if (c.op === 'is' || c.op === 'near') changes[c.id] = c.value;
+    else if (c.op === 'lte' && cur > c.value) changes[c.id] = c.value;
+    else if (c.op === 'gte' && cur < c.value) changes[c.id] = c.value;
+  }
+  // 配線は画面の「LFO1をノブにつなぐ」で行うので、その副作用（変調元・既定の深さ）も再現する。
+  // 同じステップに深さなどの条件があれば、そちらを優先する
+  if ('mod1.dst' in changes) {
+    const side = changes['mod1.dst'] === 'none'
+      ? modUnassignChanges()
+      : modAssignChanges(patch, changes['mod1.dst']);
+    return Object.assign({}, side, changes);
+  }
+  return changes;
+}
+
+// クエスト開始時のパッチ（既定パッチ + init）
+function questInitPatch(quest) {
+  return Object.assign(defaultPatch(), (quest && quest.init) || {});
+}
+
+// 手本どおりに進めたときの、各ステップの開始時（before）と完了時（after）のパッチ
+function questWalk(quest) {
+  let patch = questInitPatch(quest);
+  const walk = [];
+  for (const step of (quest.steps || [])) {
+    const after = Object.assign({}, patch, questStepChanges(step, patch));
+    walk.push({ before: patch, after });
+    patch = after;
+  }
+  return walk;
+}
+
+// 手本どおりに最後まで進めたパッチ。レシピでは、これがお手本の音になる
+function questFinalPatch(quest) {
+  const walk = questWalk(quest);
+  return walk.length > 0 ? walk[walk.length - 1].after : questInitPatch(quest);
+}
+
+// つまみの条件を満たしていない最初のステップ番号（すべて満たしていれば -1）。
+// レシピの最後に「途中のつまみを動かしてしまっていないか」を確かめるのに使う
+function questFirstUnmetStep(quest, patch) {
+  const steps = quest.steps || [];
+  for (let i = 0; i < steps.length; i++) {
+    if (!questParamConds(steps[i]).every((c) => questCondMet(c, patch))) return i;
+  }
+  return -1;
+}
+
+// ---- 進行（いま何ステップ目か） ----
+// session = { stepIdx: いまのステップ, reached: これまでに到達したいちばん先のステップ,
+//             events: いまのステップで起きた出来事, finished: クリアしたか }
+// どの関数も session を書き換えず、新しい session を返す。
+
+function questSessionStart() {
+  return { stepIdx: 0, reached: 0, events: {}, finished: false };
+}
+
+// いまのステップで出来事（音を鳴らした等）が起きたことを記録する
+function questSessionEvent(session, name) {
+  if (session.finished) return session;
+  const events = Object.assign({}, session.events);
+  events[name] = true;
+  return Object.assign({}, session, { events });
+}
+
+// いまのパッチで進めるところまで進める。
+// 戻り値: { session, completed: 今回完了したステップ番号の配列, regressedTo: 戻した先のステップ番号（無ければ null） }
+function questSessionAdvance(quest, session, patch) {
+  if (session.finished) return { session, completed: [], regressedTo: null };
+  const steps = quest.steps || [];
+  let stepIdx = session.stepIdx;
+  let reached = session.reached;
+  let events = session.events;
+  const completed = [];
+  while (stepIdx < steps.length) {
+    // 一度通過したステップ（戻されたあとのやり直し）は、つまみの状態だけで判定する。
+    // 「音を鳴らす」は確かめ済みなので、鳴らし直しを求めない
+    const met = stepIdx < reached
+      ? questParamConds(steps[stepIdx]).every((c) => questCondMet(c, patch))
+      : questStepMet(steps[stepIdx], patch, events);
+    if (!met) break;
+    completed.push(stepIdx);
+    stepIdx += 1;
+    events = {}; // 出来事の記録は、次のステップへ持ち越さない
+    if (stepIdx > reached) reached = stepIdx;
+  }
+  let finished = false;
+  let regressedTo = null;
+  if (steps.length > 0 && stepIdx >= steps.length) {
+    // レシピは「完成した音」がお手本と同じであることがゴール。手順の途中で前のつまみを
+    // 動かしてしまっていたら、そのステップへ戻す。実験は、あえて前のステップと逆の操作を
+    // させること（下げる → 上げる）があるので、最後まで進めばクリアにする
+    const off = quest.kind === 'guide' ? questFirstUnmetStep(quest, patch) : -1;
+    if (off >= 0) {
+      stepIdx = off;
+      regressedTo = off;
+    } else {
+      finished = true;
+    }
+  }
+  return { session: { stepIdx, reached, events, finished }, completed, regressedTo };
+}
+
+// ---- 道のり（数・地図・つぎの一歩を、同じ材料から作る） ----
+// 出どころを1つにして、「ゴールまで n/N」「つづきから」「地図のしるし」が食い違わないようにする。
+// chapters の並びが章の順、同じ章の中は quests の並びがクエストの順。
+// done は { クエストID: true }。一覧に無いIDや、どの章にも属さないクエストは数えない。
+
+function questPathView(chapters, quests, done) {
+  const doneMap = done || {};
+  const rows = chapters.map((chapter, ci) => {
+    const cells = quests.filter((q) => q.chapter === chapter.id).map((quest, qi) => ({
+      quest,
+      num: qi + 1,
+      label: (ci + 1) + '-' + (qi + 1),
+      state: doneMap[quest.id] ? 'done' : 'todo',
+    }));
+    return { chapter, cells, done: cells.filter((c) => c.state === 'done').length, total: cells.length };
+  });
+  // つぎの一歩 = 章の順・クエストの順で、最初のまだ終えていないクエスト
+  let next = null;
+  for (const row of rows) {
+    const cell = row.cells.find((c) => c.state === 'todo');
+    if (cell) {
+      cell.state = 'next';
+      next = cell.quest;
+      break;
+    }
+  }
+  return {
+    done: rows.reduce((sum, row) => sum + row.done, 0),
+    total: rows.reduce((sum, row) => sum + row.total, 0),
+    next,
+    rows,
+  };
+}
+
+// ---- ランク ----
+// クエストの難しさを D（やさしい）→ S（むずかしい）の5段で表す。地図の色分けと、
+// プレイヤーの到達度（クリアしたクエストの点の合計）の両方がこの決まりを使う。
+
+var QUEST_RANKS = ['D', 'C', 'B', 'A', 'S'];
+var QUEST_RANK_POINTS = { D: 1, C: 2, B: 3, A: 4, S: 5 };
+// そのランクに届くのに必要な点（全クエストの合計点に対する割合・%）。Dは最初の1点で届く。
+// 章を1つ終えるごとに、およそ1ランク上がる割合にしている
+var QUEST_RANK_PERCENT = { C: 15, B: 35, A: 60, S: 90 };
+
+// クエストのランク。実験=D、レシピ=C、再現は元の課題の difficulty（1/2/3）に応じて B/A/S
+function questRank(quest, recipes) {
+  if (quest.kind === 'learn') return 'D';
+  if (quest.kind === 'guide') return 'C';
+  const recipe = (recipes || []).find((r) => r.id === quest.recipe);
+  const difficulty = recipe ? recipe.difficulty : 1;
+  if (difficulty >= 3) return 'S';
+  return difficulty === 2 ? 'A' : 'B';
+}
+
+// プレイヤーのランク。まだ1つもクリアしていない間は E。
+// 戻り値: { rank, points: いまの点, total: 満点, next: 次のランク（最高なら null）, toNext: 次のランクまでの残りの点 }
+function questPlayerRank(quests, recipes, done) {
+  const doneMap = done || {};
+  let points = 0;
+  let total = 0;
+  for (const quest of quests) {
+    const p = QUEST_RANK_POINTS[questRank(quest, recipes)];
+    total += p;
+    if (doneMap[quest.id]) points += p;
+  }
+  if (total === 0) return { rank: 'E', points: 0, total: 0, next: null, toNext: 0 };
+  const need = { D: 1 };
+  for (const r of Object.keys(QUEST_RANK_PERCENT)) {
+    // 整数どうしを掛けてから割る（0.15 などの小数を先に掛けると、丸め誤差で必要な点が1つ増えることがある）
+    need[r] = Math.max(1, Math.ceil(total * QUEST_RANK_PERCENT[r] / 100));
+  }
+  let rank = 'E';
+  for (const r of QUEST_RANKS) {
+    if (points >= need[r]) rank = r;
+  }
+  const next = rank === 'S' ? null : QUEST_RANKS[QUEST_RANKS.indexOf(rank) + 1];
+  return { rank, points, total, next, toNext: next ? need[next] - points : 0 };
+}
+
+// 画面に出す題名とねらい。再現クエストは、元の課題（レシピ）の文言をそのまま使う
+// （同じ文言を2か所に書くと、片方だけ直し忘れる）
+function questInfo(quest, recipes) {
+  if (quest.kind === 'challenge') {
+    const recipe = (recipes || []).find((r) => r.id === quest.recipe);
+    return { title: recipe ? recipe.title : quest.id, goal: recipe ? recipe.goal : '' };
+  }
+  return { title: quest.title || quest.id, goal: quest.goal || '' };
+}
