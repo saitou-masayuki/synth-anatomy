@@ -175,3 +175,15 @@ test('お手本の音は、音が出て聴き分けられる状態になって�
     if (full['filter.type'] === 'bp12') assert.ok(full['filter.cutoff'] >= 150 && full['filter.cutoff'] <= 6000, `${r.id}: バンドパスのカットオフが端すぎる`);
   }
 });
+
+test('お手本がウェーブテーブルのとき、基本波形と同じ音になる位置に止めない', () => {
+  // パルスの0%は矩形、倍音の0%はサインと同じ音。そこをお手本にすると、同じ音を基本波形でも作れてしまい、
+  // 「同じ音なのに不正解」になる（WT位置をLFOで揺らすお手本は、音色が動くので当てはまらない）
+  for (const r of RECIPES) {
+    const full = recipeFullTarget(r);
+    if (!ctx.wtIsTable(full['oscA.wave'])) continue;
+    const moving = full['mod1.src'] === 'lfo1' && full['mod1.dst'] === 'oscA.wtPos' && !!full['mod1.amt'];
+    if (moving) continue;
+    assert.equal(ctx.wtClassicAt(full['oscA.wave'], full['oscA.wtPos'], 0.3), null, `${r.id}: 基本波形と同じ音の位置がお手本になっている`);
+  }
+});

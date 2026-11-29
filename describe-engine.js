@@ -1,4 +1,5 @@
 // シンセ解剖図 — 「今なにが起きた？」説明パネルの文生成（純粋ロジック）。
+// content-params.js と wavetables.js（ウェーブテーブルかどうか・倍音の量）を参照する。
 // content-params.js の PARAMS は純粋データ制約があるため、
 // 文脈依存の動的な文生成（関数）はこのファイルに分離している。
 // 「全paramIdにdescribeが存在する」ことはテストで強制される。
@@ -23,7 +24,7 @@ var DESCRIBE = {
     const def = paramById('oscA.wave');
     const opt = def.values.find((o) => o.v === next);
     const base = opt ? opt.short + '。' : '';
-    if (next === 'wt.basic') {
+    if (wtIsTable(next)) {
       return {
         effect: base + 'WT位置ノブを回すと、フィルターを使わずに波形そのものが連続変化します',
         watch: 'WT位置ノブを回しながらOSC出口の波形を見てみよう',
@@ -31,10 +32,15 @@ var DESCRIBE = {
     }
     return { effect: base + '倍音の構成が変わり、音色の素材が入れ替わります', watch: 'OSC出口のスペクトルの倍音の並びに注目' };
   },
-  'oscA.wtPos': () => ({
-    effect: 'サイン→三角→ノコギリ→矩形の間を連続移動。「削る」のではなく波形自体が変わるのがウェーブテーブルの本質です',
-    watch: 'OSC出口の波形の形が滑らかに変わるのに注目',
-  }),
+  // 何の間を動くかは、選んでいるテーブルで決まる（wavetables.js の morph）
+  'oscA.wtPos': (prev, next, patch) => {
+    const wave = patch && patch['oscA.wave'];
+    const path = wtIsTable(wave) ? WAVETABLES[wave].morph : 'テーブルに並んだ波形';
+    return {
+      effect: path + 'の間を連続移動。「削る」のではなく波形自体が変わるのがウェーブテーブルの本質です',
+      watch: 'OSC出口の波形の形が滑らかに変わるのに注目',
+    };
+  },
   'oscA.octave': (prev, next) => ({
     effect: next > prev ? '音がオクターブ単位で高くなります' : '音がオクターブ単位で低くなります。-1〜-2はベースの定番',
     watch: 'OSC出口のスペクトル全体が左右に移動するのに注目',
@@ -193,24 +199,30 @@ function describeWtMoving(patch) {
   return patch['mod1.src'] === 'lfo1' && patch['mod1.dst'] === 'oscA.wtPos' && !!patch['mod1.amt'];
 }
 
-// 倍音がほとんど無い素材か（サイン、またはウェーブテーブルの先頭＝サインの近く）。
-// WT位置が先頭でも、LFOが位置を揺らしていれば、揺れた先で倍音が出るので当てはまらない
+// 「倍音がほとんど無い」とみなす境目。ベーシックのWT位置がこの値のときの倍音の量（wtHarmonicRatio）より
+// 少なければ、倍音の無い素材として扱う。ベーシックでは、以前と同じ「WT位置10%未満」になる。
+// ほかのテーブルは、テーブルの中身で決まる（倍音の表は先頭のごく近くだけ。パルス・母音の表は当てはまらない）
+var DESCRIBE_THIN_BASIC_POS = 0.1;
+
+// 倍音がほとんど無い素材か（サイン、またはウェーブテーブルのうちサインに近い位置）。
+// LFOが位置を揺らしていれば、揺れた先で倍音が出るので当てはまらない
 function describeNoHarmonics(patch) {
-  if (patch['oscA.wave'] === 'sine') return true;
-  return patch['oscA.wave'] === 'wt.basic' && patch['oscA.wtPos'] < 0.1 && !describeWtMoving(patch);
+  const wave = patch['oscA.wave'];
+  if (wtIsTable(wave) && describeWtMoving(patch)) return false;
+  return wtHarmonicRatio(wave, patch['oscA.wtPos']) < wtHarmonicRatio('wt.basic', DESCRIBE_THIN_BASIC_POS);
 }
 
 // 倍音の無い音にフィルターをかけても、音色（倍音のバランス）は変わらない。変わるのは音量で、
 // ローパスなら音の高さより下まで下げたとき、ハイパスなら音の高さより上まで上げたときに、音そのものが小さくなる
 var DESCRIBE_NO_HARMONICS = '今の波形は倍音がほとんど無いので、フィルターを動かしても音色はあまり変わらず、変わるのは主に音量です。ノコギリや矩形にすると違いがはっきりします';
 var DESCRIBE_LFO_UNWIRED = 'LFO1 がどのノブにもつながっていないので、音は変わりません。「LFO1をノブにつなぐ」でつなぐと効きます';
-var DESCRIBE_LFO_WT_OFF = 'LFO1 は WT位置につながっていますが、波形が「WTベーシック」ではないので、音は揺れません。波形を「WTベーシック」にすると効きます';
+var DESCRIBE_LFO_WT_OFF = 'LFO1 は WT位置につながっていますが、波形がウェーブテーブルではないので、音は揺れません。波形を「WTベーシック」などにすると効きます';
 
 // いまの設定では、そのつまみを動かしても音がほとんど変わらないとき、その理由を返す（効くときは null）。
 // 「回したのに何も変わらない」は初心者がいちばん迷う場面なので、黙って流さず理由を伝える。
 // patch は変更後のパッチ。
-// 境目（サステイン99%以上・カットオフ8kHz超・WT位置10%未満）は、test/quests-content.test.mjs の
-// 「聴こえる状態か」の点検（70%超・6kHz超・15%未満）と、わざと変えてある。ここは「変わりません」と言い切るので、
+// 境目（サステイン99%以上・カットオフ8kHz超・ベーシックのWT位置10%未満にあたる倍音の量）は、test/quests-content.test.mjs の
+// 「聴こえる状態か」の点検（70%超・6kHz超・15%未満にあたる量）と、わざと変えてある。ここは「変わりません」と言い切るので、
 // 確実にそう言えるときだけ出す。点検は、教える手順がはっきり聴こえるかを見るので、怪しい範囲も問題にする
 // （docs/design.md「この音源で本当に起きること」の表）。そろえようとして片方を動かさないこと
 function describeCaveat(id, patch) {
@@ -229,21 +241,22 @@ function describeCaveat(id, patch) {
         ? 'カットオフが高い位置にあるので、レゾナンスの変化はほとんど聴こえません。カットオフを下げてから試すと、クセがはっきりします'
         : null;
     case 'oscA.wtPos':
-      return patch['oscA.wave'] !== 'wt.basic'
-        ? '今の波形は「WTベーシック」ではないので、WT位置を回しても音は変わりません。波形を「WTベーシック」にすると効きます'
+      // WT位置が効くのは、波形がウェーブテーブル（WT〜）のときだけ
+      return !wtIsTable(patch['oscA.wave'])
+        ? '今の波形はウェーブテーブルではないので、WT位置を回しても音は変わりません。波形を「WTベーシック」などにすると効きます'
         : null;
     case 'lfo1.shape':
     case 'lfo1.rateHz': {
       const wired = patch['mod1.src'] === 'lfo1' && !!patch['mod1.dst'] && patch['mod1.dst'] !== 'none';
       if (!wired) return DESCRIBE_LFO_UNWIRED;
       if (!patch['mod1.amt']) return 'LFO1 はつながっていますが、深さが0%なので音は揺れません。「深さ」を上げると効きます';
-      // WT位置への揺れは、波形がWTベーシックのときだけ音に効く（synth-engine.js の audioDriveTick と同じ条件）
-      return patch['mod1.dst'] === 'oscA.wtPos' && patch['oscA.wave'] !== 'wt.basic' ? DESCRIBE_LFO_WT_OFF : null;
+      // WT位置への揺れは、波形がウェーブテーブルのときだけ音に効く（synth-engine.js の audioDriveTick と同じ条件）
+      return patch['mod1.dst'] === 'oscA.wtPos' && !wtIsTable(patch['oscA.wave']) ? DESCRIBE_LFO_WT_OFF : null;
     }
     case 'mod1.amt': {
       const wired = patch['mod1.src'] === 'lfo1' && !!patch['mod1.dst'] && patch['mod1.dst'] !== 'none';
       if (!wired) return DESCRIBE_LFO_UNWIRED;
-      return patch['mod1.dst'] === 'oscA.wtPos' && patch['oscA.wave'] !== 'wt.basic' ? DESCRIBE_LFO_WT_OFF : null;
+      return patch['mod1.dst'] === 'oscA.wtPos' && !wtIsTable(patch['oscA.wave']) ? DESCRIBE_LFO_WT_OFF : null;
     }
     default:
       return null;

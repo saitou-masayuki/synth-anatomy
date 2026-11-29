@@ -34,6 +34,8 @@ var Viz = (() => {
     c.el.height = Math.round(h * DPR);
     c.w = w; c.h = h;
     c.g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    // 大きさを入れ直すとキャンバスは消える。テーブルの表示は内容が変わったときだけ描くので、描き直させる
+    if (name === 'osc-wt') wtKey = '';
   }
 
   // CSS変数はテーマが変わらない限り不変。getComputedStyleはスタイル再計算を強制するため、
@@ -48,7 +50,7 @@ var Viz = (() => {
     }
     return v;
   }
-  function invalidateThemeCache() { cssVarCache = {}; }
+  function invalidateThemeCache() { cssVarCache = {}; wtKey = ''; }
 
   // ---- 波形描画（ゼロクロストリガーで静止させる。流れる波形は読めない） ----
 
@@ -90,6 +92,81 @@ var Viz = (() => {
     }
     g.stroke();
     g.setLineDash([]);
+  }
+
+  // ---- ウェーブテーブルの表示（全フレームを奥へ重ねて並べ、今の位置を明るく描く） ----
+  // Serum の3D表示と同じ考え方: テーブルに入っている波形を全部見せ、WT位置がどこを読んでいるかを示す。
+  // 置き場所・混ぜた形の計算は wavetables.js の純粋関数（音源と同じ決まり）。ここは描くだけ
+
+  const WT_POINTS = 256; // 波1本を描く点の数（少ないと、矩形やパルスの角に、実際の形には無いギザギザが出る）
+  let wtShown = null;    // 表示を出しているか（null = まだ決めていない）
+  let wtKey = '';        // 前回描いた内容。同じなら描き直さない（揺れていない間は毎フレーム描かない）
+  let wtLabel = null;    // 前回出したフレームの名前
+
+  function drawWavetable(mirror) {
+    const wrap = document.getElementById('wtScope');
+    const c = canvases['osc-wt'];
+    if (!wrap || !c) return;
+    // お手本の試聴中は、エンジンの音が一時的にお手本へ差し替わっている。エンジンの値で描くと、お手本の
+    // テーブルと位置（＝答え）が見えてしまう。ノブやセレクトと同じく、自分の音で描く
+    const auditioning = SynthEngine.auditioning;
+    const patch = SynthEngine.ownPatch;
+    const wave = patch['oscA.wave'];
+    const isTable = wtIsTable(wave);
+    if (isTable !== wtShown) {
+      wtShown = isTable;
+      wrap.hidden = !isTable;
+      wtKey = '';
+      // 出し入れすると、並んだ表示の幅や箱の高さが変わる。キャンバスの解像度と、つなぎの線を合わせ直す
+      refreshLayout();
+    }
+    if (!isTable || !c.w || !c.h) return;
+    // LFOでWT位置を揺らしている間は、揺れた先の位置を描く（音と同じ時刻の値）
+    const pos = !auditioning && mirror ? mirror.wtPosEffective : patch['oscA.wtPos'];
+    const table = WAVETABLES[wave];
+    const label = table.frameLabels[wtNearestFrame(pos, table.frames.length)];
+    if (label !== wtLabel) {
+      wtLabel = label;
+      const labelEl = document.getElementById('wtFrameLabel');
+      if (labelEl) labelEl.textContent = label;
+    }
+    const key = wave + '|' + pos.toFixed(4) + '|' + c.w + 'x' + c.h;
+    if (key === wtKey) return;
+    wtKey = key;
+
+    const waves = wtTableWaves(wave, WT_POINTS);
+    const L = wtStackLayout(waves.length, pos, c.w, c.h);
+    const g = c.g;
+    g.clearRect(0, 0, c.w, c.h);
+    const trace = (pts, at) => {
+      g.beginPath();
+      for (let i = 0; i <= WT_POINTS; i++) {
+        const x = at.x + (i / WT_POINTS) * L.waveW;
+        const y = at.y - pts[i % WT_POINTS] * L.amp;
+        if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+      }
+    };
+    // 奥のフレームから手前へ描く（手前が上に重なる）
+    g.setLineDash([]);
+    g.lineJoin = 'round';
+    g.lineWidth = 1;
+    g.strokeStyle = cssVar('--wt-frame');
+    for (let i = waves.length - 1; i >= 0; i--) {
+      trace(waves[i], L.frames[i]);
+      g.stroke();
+    }
+    // 今の位置で鳴る形（隣の2フレームを混ぜた形）を、明るい線と淡い塗りで重ねる
+    const now = wtWaveAt(wave, pos, WT_POINTS);
+    trace(now, L.now);
+    g.lineTo(L.now.x + L.waveW, L.now.y);
+    g.lineTo(L.now.x, L.now.y);
+    g.closePath();
+    g.fillStyle = cssVar('--scope-wave') + '33';
+    g.fill();
+    trace(now, L.now);
+    g.strokeStyle = cssVar('--scope-wave');
+    g.lineWidth = 1.8;
+    g.stroke();
   }
 
   // ---- スペクトル描画（対数周波数軸。倍音の間隔が見えることが学習の要） ----
@@ -426,7 +503,7 @@ var Viz = (() => {
   // ---- スコープ枠のパルス点灯（説明パネルの「どこを見るか」との連動） ----
 
   const SCOPE_MAP = {
-    oscA: ['scope-osc-wave', 'scope-osc-spec'],
+    oscA: ['scope-osc-wt', 'scope-osc-wave', 'scope-osc-spec'],
     filter: ['scope-filter-wave', 'scope-filter-spec'],
     // ENV1 のノブは、AMP出口の波形と、ENV1 のグラフ（エンベロープの形）の両方に現れる。
     // クエストの説明は「グラフ」を見るよう書いているので、グラフも光らせる
@@ -478,6 +555,7 @@ var Viz = (() => {
       drawMeter(taps.out);
     }
     if (frameCount % 2 === 1) drawEnvCurve(mirror);
+    drawWavetable(mirror); // 音を出す前（音声の準備前）でも、選んだテーブルの形は見せる
     updateModPulse(mirror);
     if (onMirror) onMirror(mirror);
   }
@@ -502,6 +580,7 @@ var Viz = (() => {
   }
 
   function init() {
+    setupCanvas('osc-wt', 'scope-osc-wt');
     setupCanvas('osc-wave', 'scope-osc-wave');
     setupCanvas('osc-spec', 'scope-osc-spec');
     setupCanvas('filter-wave', 'scope-filter-wave');

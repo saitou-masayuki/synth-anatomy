@@ -4,7 +4,7 @@
 // LFO位相はすべて mod-engine.js の関数で計算する。
 //
 // 信号グラフ（Phase 1・モノフォニック）:
-//   oscLo ┐（WTモーフ: 隣接2フレームの等パワークロスフェード）
+//   oscLo ┐（WTモーフ: 隣接2フレームのクロスフェード。混ぜ方はテーブルごとに wavetables.js の fade で決まる）
 //   oscHi ┴→ oscMix →[TAP osc]→ BiquadFilter →[TAP filter]→ ampGain(ENV1)
 //        →[TAP amp]→ masterGain →[TAP out]→ ソフトクリッパー → コンプレッサー → 出力
 //   LFO1（OscillatorNode ±1 / S&HはConstantSource）→ depthGain → 対象AudioParam
@@ -12,8 +12,10 @@
 var SynthEngine = (() => {
   let ctx = null;
   let nodes = null;        // 音声ノード一式（初期化後に有効）
-  let pwCache = [];        // フレーム番号 → PeriodicWave のキャッシュ
-  let curLo = -1, curHi = -1; // 現在オシレーターに載っているフレーム番号
+  let pwCache = {};        // 'テーブルID:フレーム番号' → PeriodicWave のキャッシュ
+  // 現在オシレーターに載っている PeriodicWave。フレーム番号ではなく波形そのもので覚える
+  // （テーブルが複数あるので、番号が同じでもテーブルが違えば別の波形。番号で比べると差し替えを飛ばしてしまう）
+  let curLo = null, curHi = null;
   let modNodes = [];       // アクティブな変調 { dg, route }（配線し直しで破棄）
   let driveTimer = null;   // S&H・wtPos変調の音側駆動タイマー（rAF停止中も動く）
   let patch = defaultPatch();
@@ -54,12 +56,14 @@ var SynthEngine = (() => {
     return a;
   }
 
-  function getPW(frameIdx) {
-    if (!pwCache[frameIdx]) {
-      const f = WAVETABLES['wt.basic'].frames[frameIdx];
-      pwCache[frameIdx] = ctx.createPeriodicWave(Float32Array.from(f.real), Float32Array.from(f.imag));
+  function getPW(tableId, frameIdx) {
+    const key = tableId + ':' + frameIdx;
+    if (!pwCache[key]) {
+      const f = WAVETABLES[tableId].frames[frameIdx];
+      // 正規化は既定のまま（波形ごとに最大の高さを1にそろえる）。表示（wavetables.js の wtFrameWave）も同じ決まり
+      pwCache[key] = ctx.createPeriodicWave(Float32Array.from(f.real), Float32Array.from(f.imag));
     }
-    return pwCache[frameIdx];
+    return pwCache[key];
   }
 
   function buildGraph() {
@@ -144,7 +148,7 @@ var SynthEngine = (() => {
     const routes = resolveModRoutes(patch);
     const drivesShAudio = patch['lfo1.shape'] === 'sh'
       && routes.some((r) => r.src === 'lfo1' && r.kind === 'audio');
-    const drivesWtPos = patch['oscA.wave'] === 'wt.basic'
+    const drivesWtPos = wtIsTable(patch['oscA.wave'])
       && routes.some((r) => r.src === 'lfo1' && r.kind === 'control' && r.dst === 'oscA.wtPos');
     return drivesShAudio || drivesWtPos;
   }
@@ -162,16 +166,16 @@ var SynthEngine = (() => {
   }
 
   function applyWave(v, immediate) {
-    const table = WAVETABLES['wt.basic'];
-    if (v === 'wt.basic') {
+    const src = wtSource(v);
+    if (src.frame === null) {
+      // ウェーブテーブル: WT位置で読む（どのテーブルでも同じ経路）
       applyWtPos(patch['oscA.wtPos'], immediate);
       return;
     }
-    // クラシック波形 = 教材テーブルの単一フレーム（音・波形・スペクトルの出所を統一）
-    const idx = table.frameNames.indexOf(v);
-    const pw = getPW(idx >= 0 ? idx : 2);
+    // クラシック波形 = 教材テーブル「ベーシック」の単一フレーム（音・波形・スペクトルの出所を統一）
+    const pw = getPW(src.id, src.frame);
     nodes.oscLo.setPeriodicWave(pw);
-    curLo = idx; curHi = -1;
+    curLo = pw; curHi = null;
     if (immediate) {
       nodes.gLo.gain.value = 1;
       nodes.gHi.gain.value = 0;
@@ -181,8 +185,10 @@ var SynthEngine = (() => {
     }
   }
 
+  // いま選んでいるウェーブテーブルを、WT位置で読む（波形がウェーブテーブルのときだけ呼ぶ）
   function applyWtPos(pos, immediate) {
-    const table = WAVETABLES['wt.basic'];
+    const src = wtSource(patch['oscA.wave']);
+    const table = src.table;
     const { lo, hi, mix } = wtFrameMix(pos, table.frames.length);
     // フレームをパリティで振り分ける（偶数フレーム=oscLo、奇数フレーム=oscHi）。
     // 境界をまたぐとき波形を差し替えるのは常にゲイン0側のオシレーターになり、
@@ -190,11 +196,14 @@ var SynthEngine = (() => {
     const loIsEven = lo % 2 === 0;
     const evenFrame = loIsEven ? lo : hi;
     const oddFrame = loIsEven ? hi : lo;
-    // 等パワークロスフェード（中間位置で音量が凹まない）
-    const gEven = loIsEven ? Math.cos(mix * Math.PI / 2) : Math.sin(mix * Math.PI / 2);
-    const gOdd = loIsEven ? Math.sin(mix * Math.PI / 2) : Math.cos(mix * Math.PI / 2);
-    if (evenFrame !== curLo) { nodes.oscLo.setPeriodicWave(getPW(evenFrame)); curLo = evenFrame; }
-    if (oddFrame !== curHi) { nodes.oscHi.setPeriodicWave(getPW(oddFrame)); curHi = oddFrame; }
+    // 混ぜ方はテーブルごと（wavetables.js の fade）。ベーシックは等パワー（中間位置で音量が凹まない）。
+    // 隣どうしがよく似た新しいテーブルは、等パワーだと途中でふくらむので直線。表示も同じ wtFadeGains を使う
+    const g = wtFadeGains(table.fade, mix);
+    const gEven = loIsEven ? g.lo : g.hi;
+    const gOdd = loIsEven ? g.hi : g.lo;
+    const pwEven = getPW(src.id, evenFrame), pwOdd = getPW(src.id, oddFrame);
+    if (pwEven !== curLo) { nodes.oscLo.setPeriodicWave(pwEven); curLo = pwEven; }
+    if (pwOdd !== curHi) { nodes.oscHi.setPeriodicWave(pwOdd); curHi = pwOdd; }
     const smoothing = paramById('oscA.wtPos').smoothing;
     if (immediate) {
       nodes.gLo.gain.value = gEven;
@@ -341,7 +350,7 @@ var SynthEngine = (() => {
         break;
       case 'oscA.wtPos':
         // 変調中はaudioDriveTickが実効値で更新するため、手動値の直接適用はしない
-        if (patch['oscA.wave'] === 'wt.basic' && !wtPosModRoute()) applyWtPos(value);
+        if (wtIsTable(patch['oscA.wave']) && !wtPosModRoute()) applyWtPos(value);
         break;
       case 'oscA.octave':
       case 'oscA.semi':
@@ -507,6 +516,12 @@ var SynthEngine = (() => {
     return Object.assign({}, patch);
   }
 
+  // 自分の音のパッチ。お手本の試聴中（一時的にお手本へ差し替えている間）も、差し替える前のパッチを返す。
+  // 画面が「自分の設定」を描くのに使う（試聴中に getPatch() で描くと、お手本の値＝答えが見えてしまう）
+  function getOwnPatch() {
+    return Object.assign({}, restorePatch || patch);
+  }
+
   // LFOの未ラップ位相（S&Hの周期番号にも使うため 0..1 に折り返さない）
   function mirrorLfoPhase(t) {
     return lfoPhase.phase0 + (t - lfoPhase.tRef) * patch['lfo1.rateHz'];
@@ -529,7 +544,7 @@ var SynthEngine = (() => {
       nodes.shSrc.offset.setTargetAtTime(lfoValNow, tNow, 0.002);
     }
     const route = wtPosModRoute();
-    if (route && patch['oscA.wave'] === 'wt.basic') {
+    if (route && wtIsTable(patch['oscA.wave'])) {
       const eff = Math.min(1, Math.max(0, patch['oscA.wtPos'] + modContribution(route, lfoValNow)));
       applyWtPos(eff);
     }
@@ -565,6 +580,7 @@ var SynthEngine = (() => {
     applyParam,
     applyPatch,
     getPatch,
+    get ownPatch() { return getOwnPatch(); },
     controlTick,
     audibleTime,
     get taps() { return nodes ? { osc: nodes.tapOsc, filter: nodes.tapFilter, amp: nodes.tapAmp, out: nodes.tapOut } : null; },

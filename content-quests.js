@@ -162,7 +162,7 @@ var QUESTS = [
     id: 'osc-wt', chapter: 'osc', kind: 'learn',
     title: 'WT位置で変形',
     goal: 'ウェーブテーブル（何枚かの波形を順に並べた表）の読み出し位置を動かし、素材そのものが変わるのを見る',
-    intro: 'WT は、ウェーブテーブルの略です。WTベーシックは、サイン→三角→ノコギリ→矩形の4枚を順に並べた表で、「WT位置」のノブで表のどこを読むかを選びます。このノブが効くのは、波形がWTベーシックのときだけです。',
+    intro: 'WT は、ウェーブテーブルの略です。WTベーシックは、サイン→三角→ノコギリ→矩形の4枚を順に並べた表で、「WT位置」のノブで表のどこを読むかを選びます。このノブが効くのは、波形が「WT」で始まるウェーブテーブルのときだけです。',
     audition: { notes: [57], dur: 4 },
     init: {},
     steps: [
@@ -195,7 +195,63 @@ var QUESTS = [
         watch: 'oscA',
       },
     ],
-    insight: 'WT位置は「素材を選び直す」ノブ。WTベーシック以外の波形のときは、回しても音は変わりません。',
+    insight: 'WT位置は「素材を選び直す」ノブ。サイン・三角・ノコギリ・矩形のときは、回しても音は変わりません。',
+  },
+  {
+    id: 'osc-tables', chapter: 'osc', kind: 'learn',
+    title: 'テーブルを選ぶ',
+    goal: 'ウェーブテーブルを切り替えて、WT位置で動く音色がテーブルごとに違うことを知る',
+    intro: 'ウェーブテーブルは、WTベーシックのほかに3種類あります。テーブルを替えると、WT位置で動かせる音色も替わります。OSC Aの「テーブル」の表示に、並んでいる波形の全部と、今読んでいる位置が出ます。',
+    // 母音の表は、鍵盤のいちばん低いド（C3）で弾いたときに、いちばん声らしく響くように作ってある
+    audition: { notes: [48], dur: 4 },
+    init: {},
+    steps: [
+      {
+        say: 'OSC Aの「波形」をWTパルスにして、弾こう',
+        focus: ['oscA.wave'],
+        done: [{ id: 'oscA.wave', op: 'is', value: 'wt.pulse' }, { ev: 'play' }],
+        learned: '矩形と同じ、中が空洞のような音です。WTパルスは、パルス（四角い波）の幅を50%から10%まで並べた表で、WT位置0%は幅50%、つまり矩形だからです。',
+        watch: 'oscA',
+      },
+      {
+        say: '「WT位置」を100%まで回して、弾こう',
+        focus: ['oscA.wtPos'],
+        done: [{ id: 'oscA.wtPos', op: 'gte', value: 0.95, show: 1 }, { ev: 'play' }],
+        learned: '細く、鼻にかかったような音になりました。OSC出口の波形で、山の幅が周期の半分から10分の1まで細くなっています。',
+        watch: 'oscA',
+      },
+      {
+        say: 'WT位置は100%のまま、「波形」をWT倍音にして、弾こう',
+        // WT位置が100%のままであることも条件にする（下げてあると、スペクトルの山は8本にならない）
+        focus: ['oscA.wave', 'oscA.wtPos'],
+        done: [{ id: 'oscA.wave', op: 'is', value: 'wt.harm' }, { id: 'oscA.wtPos', op: 'gte', value: 0.95, show: 1 }, { ev: 'play' }],
+        learned: 'ノコギリより丸い音です。OSC出口のスペクトルの山は8本。WT倍音は、倍音を1本ずつ足していく表で、100%は8本です。',
+        watch: 'oscA',
+      },
+      {
+        say: '「ループ」で鳴らしながら、「WT位置」を0%まで下げよう',
+        focus: ['oscA.wtPos'],
+        done: [{ id: 'oscA.wtPos', op: 'lte', value: 0.05, show: 0 }, { ev: 'play' }],
+        learned: 'スペクトルの山が高い方から1本ずつ消えて、最後は1本だけのサインになりました。倍音が減るほど、音は丸くなります。',
+        short: '山が高い方から1本ずつ消えて、最後はサインになりました',
+        watch: 'oscA',
+      },
+      {
+        say: '「波形」をWT母音にして、弾こう',
+        focus: ['oscA.wave'],
+        done: [{ id: 'oscA.wave', op: 'is', value: 'wt.vowel' }, { ev: 'play' }],
+        learned: '声のような響きに変わりました。WT母音は、口の形をまねた「い・え・あ・お・う」の5枚を並べた表です。',
+        watch: 'oscA',
+      },
+      {
+        say: '「ループ」で鳴らしながら、「WT位置」を100%までゆっくり回そう',
+        focus: ['oscA.wtPos'],
+        done: [{ id: 'oscA.wtPos', op: 'gte', value: 0.95, show: 1 }, { ev: 'play' }],
+        learned: '口の形を変えていくように、響きが移り変わりました。スペクトルでは、山のかたまりの位置が動いています。',
+        watch: 'oscA',
+      },
+    ],
+    insight: 'テーブルを選ぶと、WT位置で動かせる音色の道すじが決まります。',
   },
   {
     id: 'osc-chiptune', chapter: 'osc', kind: 'guide',
@@ -236,6 +292,7 @@ var QUESTS = [
     insight: '音作りは「どの素材を、どの高さで鳴らすか」から始まる。',
   },
   { id: 'chip-bass', chapter: 'osc', kind: 'challenge', recipe: 'chip-bass' },
+  { id: 'thin-pulse', chapter: 'osc', kind: 'challenge', recipe: 'thin-pulse' },
 
   // ===== 2章 削る =====
   {
@@ -790,10 +847,63 @@ var QUESTS = [
     ],
     insight: '矩形のLFO×音量＝刻み。サインなら滑らかなトレモロ、矩形ならオン・オフのゲートになる。',
   },
+  {
+    id: 'lfo-talk', chapter: 'lfo', kind: 'guide',
+    title: 'しゃべる音',
+    goal: '口を動かしてしゃべっているように、音色が動き続ける音を作る',
+    intro: 'LFO1をWT位置につなぐと、テーブルの中を自動で行き来します。母音のテーブルで試すと、口を開け閉めするような動きになります。',
+    audition: { notes: [48, 53], dur: 3 },
+    init: {},
+    steps: [
+      {
+        say: 'OSC Aの「波形」をWT母音にして、弾こう',
+        focus: ['oscA.wave'],
+        done: [{ id: 'oscA.wave', op: 'is', value: 'wt.vowel' }, { ev: 'play' }],
+        learned: '声のような素材を選びました。WT位置が0%なので、今は「い」の形です。',
+        watch: 'oscA',
+      },
+      {
+        say: 'OSC Aの「WT位置」を50%くらいに合わせて、弾こう',
+        focus: ['oscA.wtPos'],
+        done: [{ id: 'oscA.wtPos', op: 'near', value: 0.5 }, { ev: 'play' }],
+        learned: '表の真ん中、「あ」の形になりました。ここを中心にして、このあと揺らします。',
+        watch: 'oscA',
+      },
+      {
+        say: '「LFO1をノブにつなぐ」→光った「WT位置」をクリックして、弾こう',
+        focus: ['@assign', 'oscA.wtPos'],
+        done: [{ id: 'mod1.src', op: 'is', value: 'lfo1' }, { id: 'mod1.dst', op: 'is', value: 'oscA.wtPos' }, { ev: 'play' }],
+        learned: 'WT位置が自動で行き来し始めました。「テーブル」の表示で、明るい線が奥と手前を行き来しています。深さ50%では、「え」と「お」の間を往復します。',
+        watch: 'oscA',
+      },
+      {
+        say: 'LFO1の「深さ」を100%まで上げて、弾こう',
+        focus: ['mod1.amt'],
+        done: [{ id: 'mod1.amt', op: 'near', value: 1 }, { ev: 'play' }],
+        learned: '表の端から端まで、「い」から「う」まで動くようになりました。WT位置への深さ100%は、上下に50%ぶん動かす量です。',
+        watch: 'oscA',
+      },
+      {
+        say: 'LFO1の「速さ」を1Hzくらいに合わせて、弾こう',
+        focus: ['lfo1.rateHz'],
+        done: [{ id: 'lfo1.rateHz', op: 'near', value: 1 }, { ev: 'play' }],
+        learned: '1秒に1往復の、ゆっくりしゃべるような動きになりました。速さを上げると、早口になります。',
+        watch: 'oscA',
+      },
+      {
+        say: '鍵盤を長めに押さえて、聴こう',
+        focus: [],
+        done: [{ ev: 'play' }],
+        learned: 'しゃべる音の完成。LFO1でWT位置を揺らすと、素材の形そのものが動き続けます。',
+      },
+    ],
+    insight: 'LFO×WT位置＝動き続ける音色。テーブルを替えると、同じ揺らし方でも別の動きになります。',
+  },
   { id: 'tremolo', chapter: 'lfo', kind: 'challenge', recipe: 'tremolo' },
   { id: 'wobble', chapter: 'lfo', kind: 'challenge', recipe: 'wobble' },
   { id: 'vibrato-lead', chapter: 'lfo', kind: 'challenge', recipe: 'vibrato-lead' },
   { id: 'siren', chapter: 'lfo', kind: 'challenge', recipe: 'siren' },
+  { id: 'pwm-pulse', chapter: 'lfo', kind: 'challenge', recipe: 'pwm-pulse' },
 
   // ===== 5章 組み立てる =====
   {
