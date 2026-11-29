@@ -172,8 +172,8 @@ test('パルスの表: 先頭は矩形と同じ倍音で、進むほど幅が細
   }
   assert.equal(t.frameNames[0], 'square');
   assert.deepEqual(plain(t.frameNames.slice(1)), Array.from({ length: t.frames.length - 1 }, () => null));
-  assert.equal(t.frameLabels[0], '50%');
-  assert.equal(t.frameLabels[t.frames.length - 1], '10%');
+  // 9枚・5%刻み。課題のお手本（WT位置75% = 幅20% のフレームのちょうど上）がこの並びに頼っているので、固定する
+  assert.deepEqual(plain(t.frameLabels), ['50%', '45%', '40%', '35%', '30%', '25%', '20%', '15%', '10%']);
   // 上にいる時間の割合（パルスの幅）を、1周期の形から数える
   const width = (frame) => {
     const w = ctx.wtFrameWave(frame, 1000);

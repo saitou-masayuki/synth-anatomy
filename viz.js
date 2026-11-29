@@ -102,6 +102,8 @@ var Viz = (() => {
   let wtShown = null;    // 表示を出しているか（null = まだ決めていない）
   let wtKey = '';        // 前回描いた内容。同じなら描き直さない（揺れていない間は毎フレーム描かない）
   let wtLabel = null;    // 前回出したフレームの名前
+  let wtBg = null;       // 全フレーム（動かない部分）を描いておく裏のキャンバス
+  let wtBgKey = '';      // 裏のキャンバスに描いてある内容（テーブル・大きさ・色）
 
   function drawWavetable(mirror) {
     const wrap = document.getElementById('wtScope');
@@ -136,34 +138,48 @@ var Viz = (() => {
 
     const waves = wtTableWaves(wave, WT_POINTS);
     const L = wtStackLayout(waves.length, pos, c.w, c.h);
-    const g = c.g;
-    g.clearRect(0, 0, c.w, c.h);
-    const trace = (pts, at) => {
-      g.beginPath();
+    const trace = (ctx2d, pts, at) => {
+      ctx2d.beginPath();
       for (let i = 0; i <= WT_POINTS; i++) {
         const x = at.x + (i / WT_POINTS) * L.waveW;
         const y = at.y - pts[i % WT_POINTS] * L.amp;
-        if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+        if (i === 0) ctx2d.moveTo(x, y); else ctx2d.lineTo(x, y);
       }
     };
-    // 奥のフレームから手前へ描く（手前が上に重なる）
-    g.setLineDash([]);
-    g.lineJoin = 'round';
-    g.lineWidth = 1;
-    g.strokeStyle = cssVar('--wt-frame');
-    for (let i = waves.length - 1; i >= 0; i--) {
-      trace(waves[i], L.frames[i]);
-      g.stroke();
+    // 全フレームは、テーブル・大きさ・色が変わったときだけ裏のキャンバスに描く。LFOで位置が動いている間
+    // （毎フレーム描き直す間）は、それを貼って、今の位置の波だけを描く
+    const frameColor = cssVar('--wt-frame');
+    const bgKey = wave + '|' + c.el.width + 'x' + c.el.height + '|' + frameColor;
+    if (!wtBg) wtBg = document.createElement('canvas');
+    if (bgKey !== wtBgKey) {
+      wtBgKey = bgKey;
+      wtBg.width = c.el.width;
+      wtBg.height = c.el.height;
+      const bg = wtBg.getContext('2d');
+      bg.setTransform(DPR, 0, 0, DPR, 0, 0);
+      bg.lineJoin = 'round';
+      bg.lineWidth = 1;
+      bg.strokeStyle = frameColor;
+      // 奥のフレームから手前へ描く（手前が上に重なる）
+      for (let i = waves.length - 1; i >= 0; i--) {
+        trace(bg, waves[i], L.frames[i]);
+        bg.stroke();
+      }
     }
+    const g = c.g;
+    g.clearRect(0, 0, c.w, c.h);
+    g.drawImage(wtBg, 0, 0, c.w, c.h);
     // 今の位置で鳴る形（隣の2フレームを混ぜた形）を、明るい線と淡い塗りで重ねる
     const now = wtWaveAt(wave, pos, WT_POINTS);
-    trace(now, L.now);
+    g.setLineDash([]);
+    g.lineJoin = 'round';
+    trace(g, now, L.now);
     g.lineTo(L.now.x + L.waveW, L.now.y);
     g.lineTo(L.now.x, L.now.y);
     g.closePath();
     g.fillStyle = cssVar('--scope-wave') + '33';
     g.fill();
-    trace(now, L.now);
+    trace(g, now, L.now);
     g.strokeStyle = cssVar('--scope-wave');
     g.lineWidth = 1.8;
     g.stroke();
@@ -380,8 +396,9 @@ var Viz = (() => {
       overlay.env = { glow, core };
     }
 
-    // LFO1 → 割当先ノブの配線
-    const routes = resolveModRoutes(SynthEngine.getPatch());
+    // LFO1 → 割当先ノブの配線。自分の音のつなぎで描く（お手本の試聴中に画面の幅が変わっても、
+    // お手本のつなぎ先＝答えを線で見せない）
+    const routes = resolveModRoutes(SynthEngine.ownPatch);
     const route = routes.find((r) => r.src === 'lfo1');
     if (route) {
       const lfoBlock = document.getElementById('block-lfo1');

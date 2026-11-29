@@ -606,3 +606,28 @@ test('ランクが上がる位置は、設計書（docs/design.md「データと
   assert.equal(ctx.questPlayerRank(QUESTS, RECIPES, done).total, 95);
   assert.deepEqual(ups, EXPECTED_RANK_UPS);
 });
+
+test('WT位置を「〜まで回す」手順は、合格の境目で止めても、見本が止まる位置とほぼ同じ音色になっている', () => {
+  // 境目を広く取りすぎると、説明（「サインになりました」「幅が10分の1に」）と、実際に鳴っている音が食い違う。
+  // たとえば倍音の表の5%は、2本目の倍音がまだ15%ほど残っている（Codex の監査の指摘）
+  for (const q of STEP_QUESTS()) {
+    questWalk(q).forEach(({ after }, i) => {
+      if (wtMoving(after) || !ctx.wtIsTable(after['oscA.wave'])) return;
+      for (const c of paramConds(q.steps[i])) {
+        if (c.id !== 'oscA.wtPos' || (c.op !== 'lte' && c.op !== 'gte') || c.show === undefined) continue;
+        const edge = Object.assign({}, after, { 'oscA.wtPos': c.value });
+        const shown = Object.assign({}, after, { 'oscA.wtPos': c.show });
+        assert.ok(timbreDistance(edge, shown) < 0.12,
+          `${where(q, i)}: 境目（${c.value}）と見本の位置（${c.show}）で、音色が ${timbreDistance(edge, shown).toFixed(2)} 違う`);
+      }
+    });
+  }
+});
+
+test('「細いピコピコ音」のお手本は、幅20%のフレームのちょうど上にある', () => {
+  const full = ctx.recipeFullTarget(RECIPES.find((r) => r.id === 'thin-pulse'));
+  const table = ctx.WAVETABLES[full['oscA.wave']];
+  const x = full['oscA.wtPos'] * (table.frames.length - 1);
+  assert.equal(x, Math.round(x), 'フレームの途中（2枚を混ぜた音）になっている');
+  assert.equal(table.frameLabels[x], '20%');
+});

@@ -215,8 +215,9 @@ var QUESTS = [
       },
       {
         say: '「WT位置」を100%まで回して、弾こう',
+        // 境目は99%。95%で止めると、幅15%のパルスがまだ4割混ざっていて、「10分の1」と言えない
         focus: ['oscA.wtPos'],
-        done: [{ id: 'oscA.wtPos', op: 'gte', value: 0.95, show: 1 }, { ev: 'play' }],
+        done: [{ id: 'oscA.wtPos', op: 'gte', value: 0.99, show: 1 }, { ev: 'play' }],
         learned: '細く、鼻にかかったような音になりました。OSC出口の波形で、山の幅が周期の半分から10分の1まで細くなっています。',
         watch: 'oscA',
       },
@@ -230,8 +231,9 @@ var QUESTS = [
       },
       {
         say: '「ループ」で鳴らしながら、「WT位置」を0%まで下げよう',
-        focus: ['oscA.wtPos'],
-        done: [{ id: 'oscA.wtPos', op: 'lte', value: 0.05, show: 0 }, { ev: 'play' }],
+        // 波形がWT倍音のままであることも条件にする。境目は0.5%（5%では、2本目の倍音がまだ残っていて「1本だけ」と言えない）
+        focus: ['oscA.wave', 'oscA.wtPos'],
+        done: [{ id: 'oscA.wave', op: 'is', value: 'wt.harm' }, { id: 'oscA.wtPos', op: 'lte', value: 0.005, show: 0 }, { ev: 'play' }],
         learned: 'スペクトルの山が高い方から1本ずつ消えて、最後は1本だけのサインになりました。倍音が減るほど、音は丸くなります。',
         short: '山が高い方から1本ずつ消えて、最後はサインになりました',
         watch: 'oscA',
@@ -246,7 +248,7 @@ var QUESTS = [
       {
         say: '「ループ」で鳴らしながら、「WT位置」を100%までゆっくり回そう',
         focus: ['oscA.wtPos'],
-        done: [{ id: 'oscA.wtPos', op: 'gte', value: 0.95, show: 1 }, { ev: 'play' }],
+        done: [{ id: 'oscA.wtPos', op: 'gte', value: 0.98, show: 1 }, { ev: 'play' }],
         learned: '口の形を変えていくように、響きが移り変わりました。スペクトルでは、山のかたまりの位置が動いています。',
         watch: 'oscA',
       },
@@ -878,8 +880,9 @@ var QUESTS = [
       },
       {
         say: 'LFO1の「深さ」を100%まで上げて、弾こう',
+        // 許容幅を狭くする（既定の幅だと深さ88%でも通り、「端から端まで」と言えない）。深さ96%以上で、位置は2%〜98%を往復する
         focus: ['mod1.amt'],
-        done: [{ id: 'mod1.amt', op: 'near', value: 1 }, { ev: 'play' }],
+        done: [{ id: 'mod1.amt', op: 'near', value: 1, tol: 0.02 }, { ev: 'play' }],
         learned: '表の端から端まで、「い」から「う」まで動くようになりました。WT位置への深さ100%は、上下に50%ぶん動かす量です。',
         watch: 'oscA',
       },

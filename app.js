@@ -581,6 +581,7 @@ function renderAssigned() {
 // ---------- モッドリング（割当先ノブの外周に揺れの範囲と現在位置を表示） ----------
 
 let activeModKnob = null; // { knobParamId, route }
+let modDotHidden = false; // お手本の試聴中、外周の点を隠しているか
 
 function updateModRing() {
   for (const k of knobEls.values()) {
@@ -589,6 +590,7 @@ function updateModRing() {
     k.wrap.classList.remove('has-mod');
   }
   activeModKnob = null;
+  modDotHidden = false;
   const patch = SynthEngine.getPatch();
   // シンプルモードで隠れる発展ノブでも、LFO1をつないでいる間は表示する
   // （非表示のままだと変調線が座標0,0へ描かれ、揺れの確認もできないため）。
@@ -644,6 +646,14 @@ Viz.onMirror = (mirror) => {
   if (!mirror || !activeModKnob) return;
   const k = knobEls.get(activeModKnob.knobParamId);
   if (!k) return;
+  // お手本の試聴中は、エンジンの値が一時的にお手本へ差し替わっている。その値で点を動かすと、お手本のノブの位置や
+  // 揺れ幅（＝答え）が見えてしまうので、試聴の間は点を隠す（テーブルの表示が自分の設定で描くのと同じ決まり）
+  const hide = SynthEngine.auditioning;
+  if (hide !== modDotHidden) {
+    modDotHidden = hide;
+    k.modDot.setAttribute('visibility', hide ? 'hidden' : 'visible');
+  }
+  if (hide) return;
   const route = activeModKnob.route;
   const patch = SynthEngine.getPatch();
   const contrib = modContribution(route, mirror.lfoVal);

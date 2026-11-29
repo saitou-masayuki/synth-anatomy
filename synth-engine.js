@@ -258,6 +258,11 @@ var SynthEngine = (() => {
       }
       modNodes.push({ dg, route: Object.assign({}, route) });
     }
+    // WT位置を揺らすつなぎが無い（外した・深さを0にした・手本やプリセットの読み込みで無くなった）ときは、
+    // ノブの位置で読み直す。揺らしている間は audioDriveTick が「揺れた先の位置」を載せているので、そのままだと、
+    // 止めたあとも揺れの途中の位置が音源に残る（表示はノブの位置へ戻るのに、音だけが違う）。
+    // パッチをまとめて読み込むとき（applyPatch）も、項目の順番に関係なく、最後はここで正しい位置になる
+    if (wtIsTable(patch['oscA.wave']) && !wtPosModRoute()) applyWtPos(patch['oscA.wtPos']);
     updateDriveTimer(); // 配線の増減・S&H⇔通常波形の切替でタイマーの要否が変わる
   }
 

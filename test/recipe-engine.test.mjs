@@ -250,6 +250,23 @@ test('お手本が新しいテーブルのとき、WT位置が違えばズレ（
   assert.deepEqual(plain(recipeJudgeAll(answer('square', 0.75), target)), ['oscA']);
 });
 
+test('基本波形のままLFO1をWT位置につないでも音は揺れないので、つなぎのズレにしない', () => {
+  // WT位置への揺れは、波形がウェーブテーブルのときだけ音に効く。矩形のお手本に、矩形＋「WT位置へのつなぎ」で
+  // 答えた音は、お手本と同じ音（Codex の監査の指摘）
+  const full = recipeFullTarget({ init: {}, target: SQUARE_TARGET });
+  const wired = (wave, pos) => Object.assign(defaultPatch(), {
+    'oscA.wave': wave, 'oscA.wtPos': pos, 'oscA.octave': -1,
+    'mod1.src': 'lfo1', 'mod1.dst': 'oscA.wtPos', 'mod1.amt': 0.5,
+  });
+  assert.deepEqual(plain(recipeJudgeAll(wired('square', 0), full)), []);
+  assert.deepEqual(plain(recipeJudgeAll(wired('square', 0.6), full)), []);
+  // ウェーブテーブルなら位置が実際に動くので、別の音（素材もつなぎもズレ）
+  assert.deepEqual(plain(recipeJudgeAll(wired('wt.pulse', 0), full)).sort(), ['mod', 'oscA']);
+  // 音に効くつなぎ（カットオフ）は、基本波形でもズレのまま
+  const cutoff = Object.assign(wired('square', 0), { 'mod1.dst': 'filter.cutoff' });
+  assert.deepEqual(plain(recipeJudgeAll(cutoff, full)), ['mod']);
+});
+
 // ---- お手本の全体と突き合わせる（課題に出てこないつまみも、お手本と同じでなければ別の音） ----
 
 const PLUCK = {

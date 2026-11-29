@@ -58,9 +58,11 @@ function recipeWtSameFrames() {
   return (RECIPE_WT_SAME_TOL + RECIPE_TOL_EPSILON) * (WAVETABLES['wt.basic'].frames.length - 1);
 }
 
-// LFOの揺れが実際に音へ届いているか（つながっていて、深さが0でない）
+// LFOの揺れが実際に音へ届いているか（つながっていて、深さが0でない）。
+// WT位置へのつなぎは、波形がウェーブテーブルのときだけ音に効く（基本波形のままつないでも、音は揺れない）
 function recipeRouteActive(patch) {
-  return patch['mod1.src'] === 'lfo1' && !!patch['mod1.dst'] && patch['mod1.dst'] !== 'none' && !!patch['mod1.amt'];
+  if (patch['mod1.src'] !== 'lfo1' || !patch['mod1.dst'] || patch['mod1.dst'] === 'none' || !patch['mod1.amt']) return false;
+  return patch['mod1.dst'] !== 'oscA.wtPos' || wtIsTable(patch['oscA.wave']);
 }
 
 // 音に出ない違いを、お手本と同じ書き方に直したパッチを返す（元のパッチは書き換えない）。
@@ -70,7 +72,8 @@ function recipeRouteActive(patch) {
 //      WT位置がそのフレームのちょうど上にあれば、基本波形を選んだのと同じ音になる
 //      （WT位置をLFOで揺らしている間は別の音）
 //   2. 基本波形のとき、WT位置は音に出ない
-//   3. LFOがどこにもつながっていない（または深さ0）とき、LFOの波形・速さ・深さは音に出ない
+//   3. LFOがどこにもつながっていない（または深さ0、または基本波形のままWT位置につないでいる）とき、
+//      LFOの波形・速さ・深さ・つなぎ先は音に出ない
 //   4. サステインが100%のとき、ディケイは音に出ない（下がっていく先が無い）
 //   5. LFOのサインと三角は、どちらもなめらかな往復で、耳では聴き分けにくい
 //   6. 深さの向き（プラス・マイナス）は、ノコギリ以外では揺れの始まりの位置がずれるだけ。LFOは鍵盤を
