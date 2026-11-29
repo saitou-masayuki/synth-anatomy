@@ -68,15 +68,15 @@ node tools/make-icons.mjs
 ### 「Claude に聞く」の中継（Cloudflare Pages の関数）
 
 画面には API の鍵を置かず、`functions/api/ask.js`（中身は `functions/_lib/ask-relay.js`）が Claude API を代わりに呼びます。
-決めたこと（2026-11-29）: 誰でも使える／月2ドルまで／モデルは Claude Haiku 5.5／1人1日15回・全体で1日45回。理由と守りの中身は [docs/design.md](docs/design.md) の「Claude に聞く」。
+決めたこと: 誰でも使える／モデルは Claude Haiku 5.5／1人1日15回・全体で1日45回（2026-11-29）。Anthropic の側の月の上限は付けない（2026-11-30 に本人が変更）。理由と守りの中身は [docs/design.md](docs/design.md) の「Claude に聞く」。
 
 **本人が行う設定（最初の1回。エージェントは行わない）**
 
-1. [Claude Console](https://platform.claude.com/) で、この機能専用のワークスペースを作り、その中で API キーを作る。続けて Settings → Spend limits → Workspace limits で、そのワークスペースの月の上限を 2 ドルにする（コードの回数制限と別に、Anthropic の側でも止まるようにする）
+1. [Claude Console](https://platform.claude.com/) で API キーを作る。スコープは1つのワークスペース（Default でよい。全部のワークスペースで使える鍵にすると、`anthropic-workspace-id` のヘッダーが要るようになり、この中継では動かない）。有効期限は「なし」（期限は作るときにだけ決められ、切れると「今は使えません」になる）。月の上限は付けなくてよい（付けたくなったら、専用のワークスペースで鍵を作り直し、Settings → Spend limits → Workspace limits で決める）
 2. 回数を数えるデータベース（Cloudflare D1）を作る: `npx wrangler d1 create synth-anatomy-ask`
-3. Cloudflare ダッシュボード → Workers & Pages → `synth-anatomy` → Settings で、Production に次の2つを足す
-   - Variables and Secrets: 名前 `ANTHROPIC_API_KEY`、値は 1 のキー（**Encrypt** を選ぶ）
-   - Bindings → D1 database: 変数名 `ASK_DB`、データベース `synth-anatomy-ask`（表は、最初の質問のときに自動で作られる）
+3. Cloudflare ダッシュボード → Workers & Pages → `synth-anatomy` → Settings（設定）で、Production（プロダクション）に次の2つを足す
+   - Variables and Secrets（変数とシークレット）: 名前 `ANTHROPIC_API_KEY`、値は 1 のキー（暗号化される種類を選ぶ）
+   - Bindings（バインディング）→ D1 database: 変数名 `ASK_DB`、データベース `synth-anatomy-ask`（表は、最初の質問のときに自動で作られる）
 4. デプロイする。**`functions/` があるフォルダーで、コマンドを実行する**（`functions/` は、配るフォルダーの中ではなく、コマンドを実行した場所から組み立てられる。リポジトリ直下で実行するか、アプリのファイルを写したフォルダーに `functions/` も写して、その中で実行する。別の場所で実行すると、中継だけが抜け落ちる）
 5. 確かめる: `curl -s https://synth-anatomy.pages.dev/api/ask`
    - `{"ask":1,"ok":true}` … 設定できている。あとは画面で「聞く」から1問送って、答えが流れることを見る
@@ -86,7 +86,7 @@ node tools/make-icons.mjs
 - 配るフォルダーには、これまでどおりアプリのファイル（html・css・js・webmanifest・png）だけを入れる。リポジトリ直下をそのまま配ると、`.gitignore` のようなドットで始まるファイルも公開される（鍵を書いたファイルを直下に置かない）
 - 配るファイルに `ask-engine.js` が増えた。ファイル名を1つずつ指定して配っている場合は、足す。**抜けると、アプリ全体が動かなくなる**（`app.js` が読み込みの途中で止まり、鍵盤もノブも出ない。ほかのスクリプトが抜けたときと同じ）。配ったあと、`curl -s https://synth-anatomy.pages.dev/ask-engine.js | head -1` が JavaScript（`// Synth Anatomy — …`）を返すことを見る（載っていないと、トップページの HTML が返る）
 - 回数を変えるときは、3 と同じ画面で `ASK_DAILY_LIMIT`（全体。既定 45）と `ASK_PER_PERSON_LIMIT`（1人。既定 15）を足す。`ASK_DAILY_LIMIT` を `0` にすると止まる
-- 費用の見積もり: 1問は最悪でも約 0.0012 ドル。既定の1日45回を31日続けて約 1.68 ドル。この計算で月2ドルに収まるのは1日53回まで（計算は `functions/_lib/ask-relay.js` の `askWorstCaseUsd`。テストが見張るのは既定の値だけで、上で変えた回数までは見ない）。回数を増やしても、月の費用を確実に止めるのは 1 の上限
+- 費用の見積もり: 1問は最悪でも約 0.0012 ドル。既定の1日45回を31日続けて約 1.68 ドル（計算は `functions/_lib/ask-relay.js` の `askWorstCaseUsd`。テストが見張るのは既定の値だけで、上で変えた回数までは見ない）。Anthropic の側の月の上限は付けていないので、月の費用を決めるのはこの回数だけ。増やすときは「1日の回数 × 31 × 0.0012 ドル」で見積もる（いちばん大きい 1000 回で、最悪でも月に約 37 ドル）
 - うまく動かないときは、ダッシュボードの関数のログを見る（`ask:` で始まる行に、Claude API が返した状態コード・種類・細かい原因が出る。鍵と質問の中身は出さない）
 - （任意）利用者が「止める」を押したときに Claude API の呼び出しも止まるのは、プロジェクトの互換日付（Compatibility date）が 2026-11-17 以降のとき。それより前なら、3 と同じ Settings の Functions → Compatibility Flags に `enable_request_signal` を足す（互換日付を進めると、ほかの動きも一緒に変わるので、フラグを足すほうが小さい変更で済む）。足さなくても動く（その場合、止めたあとも Claude API は答えを最後まで作る。費用は出力の上限で頭打ちで、45秒で打ち切る）
 
