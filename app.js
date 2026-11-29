@@ -776,6 +776,8 @@ function setupKeyboardInput() {
     if (t && t.tagName && /^(SELECT|INPUT|TEXTAREA)$/.test(t.tagName)) return;
     // keyupは下の別リスナーで常に受け、試聴開始前から押されていたキーも解放できるようにする
     if (document.body.classList.contains('audition-lock')) return;
+    // 鍛えるの道のりの画面では、シンセ本体と鍵盤を隠している。見えない鍵盤がPCキーで鳴らないようにする
+    if (document.body.classList.contains('train-home')) return;
     if (e.code === 'KeyZ') { pcBase = Math.max(24, pcBase - 12); return; }
     if (e.code === 'KeyX') { pcBase = Math.min(84, pcBase + 12); return; }
     const offset = PC_KEYMAP[e.code];
@@ -911,6 +913,7 @@ const lesson = {
   regressedTo: null, // レシピの最後に「ずれている」と戻されたステップ番号（表示用）
   lastLearned: null, // 直近に完了したステップの説明（「いまやること」の帯に出す）
   needPlay: false,   // つまみは合っているが、まだ音を鳴らして確かめていない（帯で「鳴らしましょう」と促す）
+  stray: [],         // レシピで、手順に無いのにお手本からずれているつまみのID（あればクリアにしない）
   recipe: null,      // 再現クエストの元になる課題（content-recipes.js）
   hints: [],         // 開いたヒント（{label, text}）。一度開いたら閉じずに残す
   mismatch: null,    // 直近の答え合わせ結果（ズレているブロック名の配列）。未実施ならnull
@@ -1017,7 +1020,12 @@ function applyQuestFocus() {
   const q = lesson.quest;
   if (lesson.view === 'make' && q && lesson.session && !lesson.session.finished) {
     const step = q.steps[lesson.session.stepIdx];
-    for (const f of (step && step.focus) || []) {
+    // 手順は終わったが、手順に無いつまみがお手本からずれている: 戻すべきつまみを光らせる
+    // （配線まわりは画面に直接のつまみが無いので、「つなぐ」ボタンを光らせる）
+    const focus = lesson.stray.length > 0
+      ? lesson.stray.map((id) => (HIDDEN_PARAMS.has(id) ? '@assign' : id))
+      : (step && step.focus) || [];
+    for (const f of focus) {
       const node = f === '@assign' ? $('assignBtn')
         : f === '@keys' ? $('kbWrap')
           : document.querySelector(`.param[data-param="${CSS.escape(f)}"]`);
@@ -1100,7 +1108,7 @@ function auditionTarget(audition, targetPatch) {
   persistNow();
   document.body.classList.add('audition-lock');
   setAuditionTargetView(true);
-  playAuditionPhrase(audition, {
+  const started = playAuditionPhrase(audition, {
     patch: auditionPatch(targetPatch),
     onNoteOn: scheduleTargetGhostCapture(audition),
     onDone: () => {
@@ -1109,6 +1117,8 @@ function auditionTarget(audition, targetPatch) {
       document.body.classList.remove('audition-lock');
     },
   });
+  // 音声が使えない環境では再生が始まらず、終わりの合図（onDone）も来ない。ロックだけが残らないように解く
+  if (started === undefined) stopAudition();
 }
 
 function auditionCurrent(audition) {
@@ -1127,7 +1137,7 @@ function auditionCompare(audition, targetPatch) {
   $('roAction').textContent = 'お手本を再生中…';
   $('roDetail').textContent = 'つづけて、いまの音が鳴ります。違いを探しながら聴いてみましょう。';
   announceReadout();
-  playAuditionPhrase(audition, {
+  const started = playAuditionPhrase(audition, {
     patch: auditionPatch(targetPatch),
     onNoteOn: scheduleTargetGhostCapture(audition),
     onDone: () => {
@@ -1143,6 +1153,7 @@ function auditionCompare(audition, targetPatch) {
       }, 400);
     },
   });
+  if (started === undefined) stopAudition(); // 音声が使えない環境で、ロックだけが残らないようにする
 }
 
 // ---- くり返し: いまの音のフレーズを鳴らし続ける ----
@@ -1159,7 +1170,11 @@ function setLoop(on) {
     releaseHeldPerformanceNotes();
     const again = () => {
       if (!loopOn) return;
-      SynthEngine.playPhrase(aud.audition, { onDone: again });
+      // 音声が使えない環境では再生が始まらない。押したままの見た目だけが残らないように止める
+      if (SynthEngine.playPhrase(aud.audition, { onDone: again }) === undefined) {
+        loopOn = false;
+        return;
+      }
       questOnPlay(); // くり返しの音も、自分の音を鳴らして確かめたことに数える
     };
     again();
@@ -1458,6 +1473,9 @@ function applyView(view) {
       armStallTimer();
     } else {
       applyQuestFocus();
+      // タブを離れるときに、待っていた判定（手が止まってからの確認）を止めている。
+      // 戻ってきたら、いまの状態でもう一度確かめる
+      scheduleQuestEval(0);
     }
   }
   // バナー・クエストの表示切替でラックの中身（発展ノブの表示）が変わるため、
@@ -1735,13 +1753,18 @@ function renderCoach() {
   } else {
     const step = q.steps[lesson.session.stepIdx];
     say = step.say;
-    if (demo.running) {
+    if (lesson.stray.length > 0) {
+      say = '手順に無いつまみを、元の位置に戻そう';
+      note = `お手本とちがう音になっています。動いているつまみ: ${strayNames()}。`;
+      noteClass += ' warn';
+    } else if (demo.running) {
       note = '見本を再生中… つまみの動きと、音・表示の変化を確かめてください。終わると元の位置に戻ります。';
     } else if (lesson.needPlay) {
       note = 'つまみは合っています。鍵盤か「いまの音」で、音を鳴らして確かめましょう。';
       noteClass += ' ok';
     } else if (lesson.regressedTo !== null) {
       note = 'お手本とずれているつまみがありました。このステップを、もう一度合わせましょう。';
+      noteClass += ' warn';
     } else if (lesson.lastLearned) {
       note = `✓ ${lesson.lastLearned}`;
       noteClass += ' ok';
@@ -1767,7 +1790,9 @@ function renderCoach() {
     acts.appendChild(b);
   };
   // 見本: いまのステップの操作を、アプリが実演する（つまみを操作するステップだけ）
-  if (lesson.session && !lesson.session.finished) {
+  if (lesson.session && !lesson.session.finished && lesson.stray.length > 0) {
+    addAct('coachReset', '元に戻す', '手順に無いつまみを、はじめの位置に戻す', resetStrayParams);
+  } else if (lesson.session && !lesson.session.finished) {
     const step = q.steps[lesson.session.stepIdx];
     if (demo.running) {
       addAct('coachDemo', '■ 見本を止める', '見本の再生を止めて、元の状態に戻す', stopAudition);
@@ -1790,7 +1815,7 @@ function renderCoach() {
     const s = lesson.session;
     const dots = el('div', 'coach-dots');
     q.steps.forEach((step, i) => {
-      dots.appendChild(el('i', stepState(s, i)));
+      dots.appendChild(el('i', lesson.stray.length > 0 ? 'done' : stepState(s, i)));
     });
     side.appendChild(dots);
     side.appendChild(el('div', 'coach-count',
@@ -1902,7 +1927,8 @@ function renderStepQuest(body) {
 
   const list = el('ol', 'q-steps');
   q.steps.forEach((step, i) => {
-    const state = stepState(s, i);
+    // 手順に無いつまみがずれている間は、手順そのものは全部「済み」として見せる
+    const state = lesson.stray.length > 0 ? 'done' : stepState(s, i);
     const li = el('li', `q-step ${state}` + (state === 'now' && lesson.regressedTo === i ? ' again' : ''));
     if (state === 'now') li.setAttribute('aria-current', 'step');
     li.appendChild(el('span', 'mark', state === 'done' ? '✓' : String(i + 1)));
@@ -1911,10 +1937,38 @@ function renderStepQuest(body) {
     list.appendChild(li);
   });
   body.appendChild(list);
-  if (!s.finished) {
+  if (lesson.stray.length > 0) {
+    // 手順は全部できたが、手順に無いつまみが動いていて、お手本とちがう音になっている
+    const warn = el('p', 'quest-note warn',
+      `手順は全部できましたが、手順に無いつまみ（${strayNames()}）が動いていて、お手本とちがう音になっています。`);
+    body.appendChild(warn);
+    const reset = el('button', 'btn-primary', '手順に無いつまみを元に戻す');
+    reset.type = 'button';
+    reset.id = 'strayReset';
+    reset.addEventListener('click', resetStrayParams);
+    body.appendChild(reset);
+  } else if (!s.finished) {
     body.appendChild(el('p', 'quest-note',
       'つまみを動かして手を止めると、できたかどうかを自動で確かめます。光っている部品が、いま触るところです。'));
   }
+}
+
+// ずれているつまみの名前（例: FILTERの「タイプ」、LFO1の「速さ」）
+function strayNames() {
+  return lesson.stray.map((id) => {
+    const def = paramById(id);
+    return `${BLOCK_LABELS[def.block] || def.block}の「${def.name}」`;
+  }).join('、');
+}
+
+// 手順に無いつまみを、お手本（完成形）の位置へ戻す
+function resetStrayParams() {
+  const q = lesson.quest;
+  if (!q || !lesson.session || lesson.stray.length === 0 || SynthEngine.auditioning || demo.running) return;
+  const final = questFinalPatch(q);
+  for (const id of lesson.stray.slice()) setParam(id, final[id]);
+  clearTimeout(questEvalTimer);
+  evaluateQuest();
 }
 
 // つまみを動かしている最中に表示を切り替えると、指の下で画面が動いて操作しづらい。
@@ -1938,6 +1992,20 @@ function evaluateQuest() {
   const patch = SynthEngine.getPatch();
   const r = questSessionAdvance(q, lesson.session, patch);
   lesson.session = r.session;
+  const prevStray = lesson.stray;
+  lesson.stray = r.stray;
+  if (r.stray.length > 0) {
+    // 手順のつまみは全部合っているが、手順に無いつまみがお手本からずれている（クリアにしない）。
+    // 同じ状態のまま何度も知らせない
+    lesson.needPlay = false;
+    lesson.regressedTo = null;
+    if (prevStray.join() === r.stray.join()) return;
+    applyQuestFocus();
+    renderLesson();
+    flashCoach();
+    announceStatus(`手順は全部できましたが、手順に無いつまみが動いていて、お手本とちがう音になっています。${strayNames()}を元に戻しましょう。`);
+    return;
+  }
   const needPlay = !r.session.finished && stepWaitsForSound(q.steps[r.session.stepIdx], patch, r.session.events);
   if (r.completed.length === 0 && r.regressedTo === null) {
     // ステップは進まなかったが、「あとは鳴らすだけ」の状態に入った・抜けたときは帯の文言だけ更新する
@@ -2149,6 +2217,7 @@ function startQuest(q) {
   lesson.regressedTo = null;
   lesson.lastLearned = null;
   lesson.needPlay = false;
+  lesson.stray = [];
   lesson.hints = [];
   lesson.mismatch = null;
   lesson.lastDistance = null;

@@ -105,6 +105,20 @@ function questFirstUnmetStep(quest, patch) {
   return -1;
 }
 
+// レシピで、手順に出てこないのに完成形（お手本）からずれているつまみのID。
+// レシピのゴールは「完成した音がお手本と同じ」こと。手順のつまみが合っていても、手順に出てこないつまみ
+// （例: フィルターのタイプ）を動かしていれば別の音になっているので、クリアの前にこれで確かめる。
+// 全体の音量は音色ではないので数えない。手順に出てくるつまみは、ステップの条件が判定するので数えない
+function questStrayParams(quest, patch) {
+  const final = questFinalPatch(quest);
+  const stepIds = new Set();
+  for (const step of (quest.steps || [])) {
+    for (const c of questParamConds(step)) stepIds.add(c.id);
+  }
+  return Object.keys(final).filter((id) => id !== 'master.gain' && !stepIds.has(id)
+    && recipeParamDistance(id, patch[id], final[id]) > RECIPE_DEFAULT_TOL + RECIPE_TOL_EPSILON);
+}
+
 // ---- 進行（いま何ステップ目か） ----
 // session = { stepIdx: いまのステップ, reached: これまでに到達したいちばん先のステップ,
 //             events: いまのステップで起きた出来事, finished: クリアしたか }
@@ -123,9 +137,10 @@ function questSessionEvent(session, name) {
 }
 
 // いまのパッチで進めるところまで進める。
-// 戻り値: { session, completed: 今回完了したステップ番号の配列, regressedTo: 戻した先のステップ番号（無ければ null） }
+// 戻り値: { session, completed: 今回完了したステップ番号の配列, regressedTo: 戻した先のステップ番号（無ければ null）,
+//           stray: レシピで、手順に無いのに完成形からずれているつまみのID（あればクリアにしない） }
 function questSessionAdvance(quest, session, patch) {
-  if (session.finished) return { session, completed: [], regressedTo: null };
+  if (session.finished) return { session, completed: [], regressedTo: null, stray: [] };
   const steps = quest.steps || [];
   let stepIdx = session.stepIdx;
   let reached = session.reached;
@@ -145,6 +160,7 @@ function questSessionAdvance(quest, session, patch) {
   }
   let finished = false;
   let regressedTo = null;
+  let stray = [];
   if (steps.length > 0 && stepIdx >= steps.length) {
     // レシピは「完成した音」がお手本と同じであることがゴール。手順の途中で前のつまみを
     // 動かしてしまっていたら、そのステップへ戻す。実験は、あえて前のステップと逆の操作を
@@ -154,10 +170,13 @@ function questSessionAdvance(quest, session, patch) {
       stepIdx = off;
       regressedTo = off;
     } else {
-      finished = true;
+      // 手順のつまみは全部合っている。手順に無いつまみがずれていたら、最後のステップにとどまって知らせる
+      stray = quest.kind === 'guide' ? questStrayParams(quest, patch) : [];
+      if (stray.length > 0) stepIdx = steps.length - 1;
+      else finished = true;
     }
   }
-  return { session: { stepIdx, reached, events, finished }, completed, regressedTo };
+  return { session: { stepIdx, reached, events, finished }, completed, regressedTo, stray };
 }
 
 // ---- 道のり（数・地図・つぎの一歩を、同じ材料から作る） ----

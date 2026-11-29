@@ -556,6 +556,7 @@ body.train-home #rackArea, body.train-home #readout, body.train-home #kbWrap, bo
 #questCoach .coach-say { font-family: var(--font-round); font-size: 15.5px; font-weight: 800; line-height: 1.5; }
 #questCoach .coach-note { font-size: 12px; color: var(--text-dim); line-height: 1.55; }
 #questCoach .coach-note.ok { color: var(--ok); }
+#questCoach .coach-note.warn { color: var(--ng); font-weight: 600; }
 #questCoach .coach-side { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
 .coach-actions { display: flex; gap: 6px; }
 .coach-actions .btn-quiet { padding: 6px 11px; font-size: 12.5px; white-space: nowrap; }

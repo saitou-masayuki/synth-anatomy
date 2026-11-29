@@ -10,7 +10,7 @@ for (const file of ['../content-params.js', '../mod-engine.js', '../recipe-engin
 }
 const {
   questCondMet, questStepMet, questStepChanges, questWalk, questFinalPatch, questFirstUnmetStep,
-  questSessionStart, questSessionEvent, questSessionAdvance, questPathView, questInfo,
+  questSessionStart, questSessionEvent, questSessionAdvance, questStrayParams, questPathView, questInfo,
   questRank, questPlayerRank, defaultPatch,
 } = ctx;
 
@@ -289,6 +289,67 @@ test('進行: クリア後は、つまみを動かしても状態が変わらな
   const again = questSessionAdvance(quest, done, patchWith({ 'oscA.wave': 'saw' }));
   assert.equal(again.session.finished, true);
   assert.deepEqual(plain(again.completed), []);
+});
+
+// ---- レシピ: 手順に出てこないつまみ（お手本と同じ音になっているか） ----
+// レシピのゴールは「完成した音がお手本と同じ」こと。手順のつまみが合っていても、手順に出てこない
+// つまみ（例: フィルターのタイプ）を動かしていれば、別の音になっている
+
+test('レシピ: 手順に出てこないつまみが完成形からずれていたら、そのつまみを返す', () => {
+  const final = plain(questFinalPatch(GUIDE));
+  assert.deepEqual(plain(questStrayParams(GUIDE, final)), []);
+  assert.deepEqual(plain(questStrayParams(GUIDE, Object.assign({}, final, { 'filter.type': 'hp12' }))), ['filter.type']);
+  assert.deepEqual(plain(questStrayParams(GUIDE, Object.assign({}, final, { 'filter.type': 'hp12', 'lfo1.rateHz': 9 }))),
+    ['filter.type', 'lfo1.rateHz']);
+});
+
+test('レシピ: 全体の音量は音色ではないので、動いていても数えない', () => {
+  const final = plain(questFinalPatch(GUIDE));
+  assert.deepEqual(plain(questStrayParams(GUIDE, Object.assign({}, final, { 'master.gain': 0.9 }))), []);
+});
+
+test('レシピ: ほんの少しの動き（答え合わせの許容幅の内側）は数えない', () => {
+  const final = plain(questFinalPatch(GUIDE));
+  // レゾナンスは既定10%。回転量で6%以内（〜16%）は同じ音として扱う
+  assert.deepEqual(plain(questStrayParams(GUIDE, Object.assign({}, final, { 'filter.reso': 0.14 }))), []);
+  assert.deepEqual(plain(questStrayParams(GUIDE, Object.assign({}, final, { 'filter.reso': 0.4 }))), ['filter.reso']);
+});
+
+test('レシピ: 手順に出てくるつまみは、ここでは数えない（ステップの条件が判定する）', () => {
+  const final = plain(questFinalPatch(GUIDE));
+  assert.deepEqual(plain(questStrayParams(GUIDE, Object.assign({}, final, { 'filter.cutoff': 5000 }))), []);
+});
+
+test('レシピ: 配線したあとに深さを動かすと、手順に深さが無くても別の音なので数える', () => {
+  const quest = {
+    kind: 'guide', init: {},
+    steps: [{ done: [{ id: 'mod1.dst', op: 'is', value: 'oscA.level' }] }],
+  };
+  const final = plain(questFinalPatch(quest)); // 配線の副作用で深さ50%
+  assert.deepEqual(plain(questStrayParams(quest, Object.assign({}, final, { 'mod1.amt': 0.95 }))), ['mod1.amt']);
+});
+
+test('進行: レシピは、手順のつまみが全部合っていても、手順に無いつまみがずれていればクリアにしない', () => {
+  const final = plain(questFinalPatch(GUIDE));
+  const drifted = Object.assign({}, final, { 'filter.type': 'hp12' });
+  const r = questSessionAdvance(GUIDE, questSessionStart(GUIDE), drifted);
+  assert.equal(r.session.finished, false);
+  assert.deepEqual(plain(r.stray), ['filter.type']);
+  // いまのステップは最後のステップのまま（画面が「いまやること」を見失わない）
+  assert.equal(r.session.stepIdx, GUIDE.steps.length - 1);
+  assert.equal(r.regressedTo, null);
+
+  // 元に戻すとクリアになる
+  const r2 = questSessionAdvance(GUIDE, r.session, final);
+  assert.equal(r2.session.finished, true);
+  assert.deepEqual(plain(r2.stray), []);
+});
+
+test('進行: 実験は、手順に無いつまみを動かしていてもクリアになる（お手本の音が無い）', () => {
+  const quest = { kind: 'learn', init: {}, steps: [{ done: [{ id: 'oscA.wave', op: 'is', value: 'sine' }] }] };
+  const r = questSessionAdvance(quest, questSessionStart(quest), patchWith({ 'oscA.wave': 'sine', 'filter.type': 'hp12' }));
+  assert.equal(r.session.finished, true);
+  assert.deepEqual(plain(r.stray), []);
 });
 
 // ---- 道のり（数・地図・つぎの一歩を、同じ材料から作る） ----
