@@ -13,7 +13,8 @@ const app = read('app.js');
 
 // ---------- Service Worker: 中継の呼び出しは、保存もしないし、代わりの応答も返さない ----------
 
-function loadWorker() {
+// base は、アプリを置いた場所（公開先では、オリジンの直下）
+function loadWorker(base = 'https://synth-anatomy.pages.dev/') {
   const listeners = {};
   const fetched = [];
   const stored = [];
@@ -23,7 +24,7 @@ function loadWorker() {
   };
   const sandbox = {
     self: {
-      location: { origin: 'https://synth-anatomy.pages.dev' },
+      location: { origin: new URL(base).origin, href: new URL('sw.js', base).href },
       addEventListener: (name, fn) => { listeners[name] = fn; },
       skipWaiting() {},
       clients: { claim: async () => {} },
@@ -80,6 +81,14 @@ test('/api で始まるだけの別のファイルは、ふつうのファイル
   assert.equal(await worker.dispatch('https://synth-anatomy.pages.dev/sub/api/ask'), true);
 });
 
+test('アプリを下の階層に置いても、画面が呼ぶ中継（同じ場所の api/）は受けない', async () => {
+  // 画面は「api/ask」を、ページのある場所からの相対で呼ぶ（app.js の ASK_ENDPOINT）。Service Worker も同じ決め方にする
+  const worker = loadWorker('https://example.test/apps/synth/');
+  assert.equal(await worker.dispatch('https://example.test/apps/synth/api/ask'), false);
+  assert.equal(await worker.dispatch('https://example.test/apps/synth/app.js'), true);
+  assert.equal(await worker.dispatch('https://example.test/api/ask'), true, 'ほかの場所の /api/ は、このアプリの中継ではない');
+});
+
 test('保存の版は、v6 より後（新しいファイルを足したので、古い保存を捨てさせる）', () => {
   const version = sw.match(/const CACHE = 'synth-anatomy-v(\d+)'/);
   assert.ok(version, 'sw.js に保存の版が見つからない');
@@ -90,8 +99,12 @@ test('保存の版は、v6 より後（新しいファイルを足したので�
 
 test('画面側のロジック（ask-engine.js）は、使う部品のあと・app.js の前に読み込む', () => {
   const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
-  const at = (name) => scripts.indexOf(name);
-  assert.ok(at('ask-engine.js') !== -1, 'index.html が ask-engine.js を読み込んでいない');
+  const at = (name) => {
+    const index = scripts.indexOf(name);
+    assert.ok(index !== -1, `index.html が ${name} を読み込んでいない`);
+    return index;
+  };
+  // ask-engine.js が呼ぶ関数の持ち主（PARAMS・fmtValue / modWiredDest / describeDestName / questStepChips）
   for (const needed of ['content-params.js', 'mod-engine.js', 'describe-engine.js', 'quest-engine.js']) {
     assert.ok(at(needed) < at('ask-engine.js'), `${needed} より前に読み込んでいる`);
   }
@@ -146,8 +159,26 @@ test('帯を描き直しても、「聞く」の欄は作り直さない（入�
 });
 
 test('変換中（日本語入力の確定の Enter）では送らない', () => {
+  // 画面の動きそのものは、ブラウザで確かめる（変換中の送信が0件・確定後の送信が1件）。
+  // ここでは、その仕組みの3か所（変換の始まり・終わりを覚える／送信のときに見る）が消えていないことを見張る
   const section = askSection();
-  assert.match(section, /compositionstart/);
-  assert.match(section, /compositionend/);
-  assert.match(section, /'submit'/);
+  assert.match(section, /addEventListener\('compositionstart', \(\) => \{ ask\.composing = true; \}\)/, '変換の始まりを覚えていない');
+  assert.match(section, /addEventListener\('compositionend', \(\) => \{ setTimeout\(\(\) => \{ ask\.composing = false; \}, 0\); \}\)/,
+    '変換の終わりを、少し遅らせて受け取っていない（Safari は確定の Enter より先に終わりを知らせる）');
+  const submit = section.match(/addEventListener\('submit', \(event\) => \{([\s\S]*?)\n  \}\);/);
+  assert.ok(submit, '送信を form の submit で受けていない');
+  assert.match(submit[1], /event\.preventDefault\(\)/, 'ページの移動を止めていない');
+  assert.match(submit[1], /if \(!ask\.busy && !ask\.composing\) askSubmit\(\);/, '変換中・送信中でも送ってしまう');
+});
+
+test('答えを待つ間に次の質問を書き始めていたら、答えが届いても消さない', () => {
+  const section = askSection();
+  assert.match(section, /const typed = ask\.input\.value;/);
+  assert.match(section, /ask\.input\.value === typed\) ask\.input\.value = '';/);
+});
+
+test('「使えるか」の確認は、いちばん新しいものの結果だけを使う', () => {
+  const section = askSection();
+  assert.match(section, /const seq = \+\+ask\.checkSeq;/);
+  assert.match(section, /if \(seq !== ask\.checkSeq/);
 });

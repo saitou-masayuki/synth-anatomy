@@ -26,9 +26,9 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || !e.request.url.startsWith(self.location.origin)) return;
-  // 「Claude に聞く」の中継（/api/）は、ここでは受けない。保存もしないし、オフラインのときの代わりの応答も返さない。
-  // 保存すると、オフラインなのに「使える」と出たり、前の答えが返ったりする
-  if (new URL(e.request.url).pathname.startsWith('/api/')) return;
+  // 「Claude に聞く」の中継（この Service Worker と同じ場所の api/）は、ここでは受けない。
+  // 保存もしないし、オフラインのときの代わりの応答も返さない。保存すると、オフラインなのに「使える」と出たり、前の答えが返ったりする
+  if (new URL(e.request.url).pathname.startsWith(new URL('./api/', self.location.href).pathname)) return;
   // cache:'no-cache' でHTTPキャッシュに必ず再検証させる。キャッシュヘッダーを返さない
   // ホスティングだと、ヒューリスティックキャッシュが古いファイルを「新鮮」とみなして
   // fetchがネットワークに出ず、ネットワーク優先の意図が崩れるため

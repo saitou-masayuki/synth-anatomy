@@ -4,11 +4,12 @@
 // Claude API（Anthropic の Messages API）を代わりに呼ぶ。鍵は Cloudflare の secret（ANTHROPIC_API_KEY）。
 //
 // ここは外から誰でも叩ける入口。守りは次の順に効く（安い拒否を先に済ませ、数えるのは最後）。
-//   1. GET と POST だけ／JSON だけ／自分のオリジンからだけ／本文は4KBまで（読みながら打ち切る）
+//   1. GET と POST だけ／JSON だけ／自分のオリジンからだけ／本文は4KB・10秒まで（読みながら打ち切る）
 //   2. 質問と画面の状態の検査（形・長さ。バイト数で上限を決める）
 //   3. 鍵と、回数を数えるデータベース（D1。束縛の名前は ASK_DB）が無ければ止める
 //   4. 回数制限: 1人（IP）1日15回 → 全体1日45回。D1 の1文で「上限未満なら +1」を原子的に行う
-//   5. Claude API を呼ぶ。モデル・出力の上限・システムの指示は中継が決め、利用者は変えられない
+//   5. Claude API を呼ぶ。モデル・出力の上限・システムの指示は中継が決め、利用者は変えられない。
+//      時間で打ち切り、転送には従わず、利用者が待つのをやめたら呼び出しも止める
 //
 // 月の費用の上限（2ドル）は、askWorstCaseUsd の計算で守る（test/ask-relay.test.mjs が見張る）。
 // 決めた内容と理由は docs/design.md「Claude に聞く」。
@@ -40,6 +41,7 @@ export const ASK_BUDGET = Object.freeze({
   overheadTokens: 50,
 });
 
+const BODY_TIMEOUT_MS = 10000;    // 質問の本文（4KB まで）を受け取り終えるまでの時間
 const HEADER_TIMEOUT_MS = 20000;  // Claude API の返事（最初の応答）を待つ時間
 const STREAM_TIMEOUT_MS = 45000;  // 答えを流し終えるまでの時間
 const MAX_EVENT_CHARS = 65536;    // 1つのイベントとしてため込む上限（区切りの無いデータを延々と受けない）
@@ -117,13 +119,23 @@ export function askIpBucket(ip) {
   let text = ip.trim().toLowerCase();
   const zone = text.indexOf('%');
   if (zone !== -1) text = text.slice(0, zone);
-  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(text);
-  if (mapped) text = mapped[1];
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(text)) {
-    const parts = text.split('.').map(Number);
-    return parts.every((n) => n <= 255) ? parts.join('.') : 'unknown';
+  const quad = (s) => {
+    if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(s)) return null;
+    const parts = s.split('.').map(Number);
+    return parts.every((n) => n <= 255) ? parts : null;
+  };
+  if (!text.includes(':')) {
+    const v4 = quad(text);
+    return v4 ? v4.join('.') : 'unknown';
   }
-  if (!text.includes(':') || !/^[0-9a-f:]+$/.test(text)) return 'unknown';
+  // 末尾が IPv4 の書き方（::ffff:203.0.113.7）なら、16進の2組に直してから IPv6 として読む
+  const dotted = /^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/.exec(text);
+  if (dotted) {
+    const v4 = quad(dotted[2]);
+    if (!v4) return 'unknown';
+    text = dotted[1] + ((v4[0] << 8) | v4[1]).toString(16) + ':' + ((v4[2] << 8) | v4[3]).toString(16);
+  }
+  if (!/^[0-9a-f:]+$/.test(text)) return 'unknown';
   const halves = text.split('::');
   if (halves.length > 2) return 'unknown';
   const head = halves[0] ? halves[0].split(':') : [];
@@ -134,7 +146,13 @@ export function askIpBucket(ip) {
     groups = [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail];
   }
   if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return 'unknown';
-  return groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':');
+  const nums = groups.map((g) => parseInt(g, 16));
+  // IPv4 を IPv6 に包んだ番号（::ffff:… 。16進で書かれていても同じ）は、中の IPv4 として扱う。
+  // 先頭の64ビットでまとめると、包まれた IPv4 が全部同じ1人になってしまう
+  if (nums.slice(0, 5).every((n) => n === 0) && nums[5] === 0xffff) {
+    return [nums[6] >> 8, nums[6] & 255, nums[7] >> 8, nums[7] & 255].join('.');
+  }
+  return nums.slice(0, 4).map((n) => n.toString(16)).join(':');
 }
 
 // 回数の記録に使う、人の識別子。IP そのものは保存しない。
@@ -244,6 +262,7 @@ export function askSseToNdjson(upstream, onEnd) {
   let stopReason = null;
   let sawText = false;
   let closed = false;
+  let produced = 0; // 流した文字の行の数
 
   const line = (obj) => encoder.encode(JSON.stringify(obj) + '\n');
 
@@ -298,6 +317,20 @@ export function askSseToNdjson(upstream, onEnd) {
     return null; // ping や、これから増える種類のイベントは読み飛ばす
   }
 
+  // たまっている分から、空行まで届いたイベントを順に読み、文字の行を流す。終わりの行に当たったら、それを返す
+  function takeEvents(controller) {
+    let cut;
+    while ((cut = buffer.indexOf('\n\n')) !== -1) {
+      const result = readEvent(buffer.slice(0, cut));
+      buffer = buffer.slice(cut + 2);
+      if (!result) continue;
+      if (result.end) return result.end;
+      controller.enqueue(line(result));
+      produced += 1;
+    }
+    return null;
+  }
+
   return new ReadableStream({
     async pull(controller) {
       while (!closed) {
@@ -308,9 +341,14 @@ export function askSseToNdjson(upstream, onEnd) {
           await finish(controller, { error: 'upstream' }, false);
           return;
         }
-        // 終わりの合図（message_stop）が来ないまま切れた
         if (chunk.done) {
-          await finish(controller, { error: 'upstream' }, false);
+          // 改行が CR だけの流れでは、最後の CR を「次が LF かもしれない」と保留している。流れの終わりなら、改行として読む
+          if (pendingCr) {
+            pendingCr = false;
+            buffer += '\n';
+          }
+          // 終わりの合図（message_stop）が来ないまま切れていたら、エラーとして知らせる
+          await finish(controller, takeEvents(controller) || { error: 'upstream' }, false);
           return;
         }
         let piece = (pendingCr ? '\r' : '') + decoder.decode(chunk.value, { stream: true });
@@ -318,24 +356,17 @@ export function askSseToNdjson(upstream, onEnd) {
         if (pendingCr) piece = piece.slice(0, -1);
         buffer += piece.replace(/\r\n?/g, '\n');
 
-        let produced = false;
-        let cut;
-        while ((cut = buffer.indexOf('\n\n')) !== -1) {
-          const result = readEvent(buffer.slice(0, cut));
-          buffer = buffer.slice(cut + 2);
-          if (!result) continue;
-          if (result.end) {
-            await finish(controller, result.end, true);
-            return;
-          }
-          controller.enqueue(line(result));
-          produced = true;
+        const before = produced;
+        const end = takeEvents(controller);
+        if (end) {
+          await finish(controller, end, true);
+          return;
         }
         if (buffer.length > MAX_EVENT_CHARS) {
           await finish(controller, { error: 'upstream' }, true);
           return;
         }
-        if (produced) return;
+        if (produced !== before) return;
       }
     },
     async cancel() {
@@ -433,24 +464,38 @@ function errorName(err) {
 }
 
 // 本文を、上限を超えたら打ち切りながら読む。申告の長さ（Content-Length）は、早く断るためだけに使い、信用はしない。
-// 返すのは、本文の文字列／null（大きすぎる）／undefined（文字として読めない）
-export async function askReadBody(request, maxBytes) {
+// 少しずつ送って待たせ続ける相手には、時間でも打ち切る。
+// 返すのは { text }（読めた）か { error }（'too_long' = 大きすぎる / 'slow' = 時間切れ / 'bad_request' = 文字として読めない）
+export async function askReadBody(request, maxBytes, timeoutMs) {
   const declared = Number(request.headers.get('Content-Length'));
-  if (Number.isFinite(declared) && declared > maxBytes) return null;
-  if (!request.body) return '';
+  if (Number.isFinite(declared) && declared > maxBytes) return { error: 'too_long' };
+  if (!request.body) return { text: '' };
   const reader = request.body.getReader();
   const chunks = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      try { await reader.cancel(); } catch { /* もう閉じている */ }
-      return null;
+  let timedOut = false;
+  // 読み取りを取り消すと、待っている read() は「終わり」として返る
+  const timer = setTimeout(() => {
+    timedOut = true;
+    reader.cancel().catch(() => {});
+  }, timeoutMs);
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch { /* もう閉じている */ }
+        return { error: 'too_long' };
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } catch {
+    return { error: timedOut ? 'slow' : 'bad_request' };
+  } finally {
+    clearTimeout(timer);
   }
+  if (timedOut) return { error: 'slow' };
   const bytes = new Uint8Array(total);
   let at = 0;
   for (const chunk of chunks) {
@@ -458,9 +503,9 @@ export async function askReadBody(request, maxBytes) {
     at += chunk.byteLength;
   }
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
   } catch {
-    return undefined;
+    return { error: 'bad_request' };
   }
 }
 
@@ -482,10 +527,20 @@ async function checkStatus(request, env, now) {
   return reply(200);
 }
 
-// Claude API がエラーを返したときの、エラーの種類（記録用）。本文は小さいが、念のため読む量を限る
+// Claude API がエラーを返したときの、エラーの種類（記録用）。
+// 読むのは、種類が分かるところまで（先頭の2,000字）。本文が大きくても、全部はため込まない。
+// 本文が途中で止まったときは、呼び出し側の時間切れ（controller.abort）で読み取りが打ち切られ、'unknown' になる
 async function upstreamErrorType(response) {
   try {
-    const text = (await response.text()).slice(0, 2000);
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    while (text.length < 2000) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+    }
+    reader.cancel().catch(() => {});
     const type = JSON.parse(text).error.type;
     return typeof type === 'string' && /^[a-z_]{1,40}$/.test(type) ? type : 'unknown';
   } catch {
@@ -493,16 +548,23 @@ async function upstreamErrorType(response) {
   }
 }
 
+// Claude API の失敗が、少し待てば直る種類か（混雑・一時的な不具合）。
+// 鍵の誤り（401）・月の上限（400）・支払い（402）・権限（403）などは、本人が直すまで続く
+function upstreamIsTransient(status) {
+  return status === 408 || status === 409 || status === 429 || status >= 500;
+}
+
 // POST: 質問を受けて、答えを流す
-async function answer(request, env, deps, now) {
+async function answer(request, env, deps) {
   // 1. 安い拒否（数えない・Claude を呼ばない）
   if (!askOriginAllowed(request)) return reply(403, 'origin');
   const type = (request.headers.get('Content-Type') || '').trim().toLowerCase();
   if (!/^application\/json(\s*;|$)/.test(type)) return reply(415, 'bad_request');
-  const text = await askReadBody(request, ASK_LIMITS.bodyBytes);
-  if (text === null) return reply(413, 'too_long');
-  if (text === undefined) return reply(400, 'bad_request');
-  const parsed = askParseBody(text);
+  const body = await askReadBody(request, ASK_LIMITS.bodyBytes, deps.bodyTimeoutMs || BODY_TIMEOUT_MS);
+  if (body.error === 'too_long') return reply(413, 'too_long');
+  if (body.error === 'slow') return reply(408, 'bad_request');
+  if (body.error) return reply(400, 'bad_request');
+  const parsed = askParseBody(body.text);
   if (!parsed.ok) return reply(400, parsed.error);
 
   // 2. 設定が無ければ、数えずに止める
@@ -511,7 +573,10 @@ async function answer(request, env, deps, now) {
   // 3. 回数制限。順番は、全体の残りを読む → 1人ぶんを数える → 全体を数える。
   //    - 全体を先に数えると、自分の枠が切れた1人が、費用をかけずに全員の枠を使い切れてしまう
   //    - 全体の枠が切れたあとは、最初の「読む」で止まるので、書き込みが増えない
-  //    数えられなかったとき（データベースの失敗）は、Claude を呼ばずに止める
+  //    数えられなかったとき（データベースの失敗）は、Claude を呼ばずに止める。
+  //    日付は、本文を読み終えたここで決める（受け取り始めた時刻で決めると、日付が変わる直前に本文をゆっくり送って、
+  //    前の日の枠で次の日に Claude を呼べてしまう）
+  const now = (deps.now || Date.now)();
   const limits = askLimitsFromEnv(env);
   const day = askDayKey(now);
   const db = env.ASK_DB;
@@ -525,14 +590,38 @@ async function answer(request, env, deps, now) {
     return reply(503, 'unavailable');
   }
   // 古い日の記録を消す（昨日の分までは残す。日付の境目の前後で食い違わないように）。応答は待たせない
-  const sweep = db.prepare(SQL_SWEEP).bind(askDayKey(now - DAY_MS)).run()
-    .catch((err) => console.error('ask: 古い記録を消せない', errorName(err)));
+  const sweep = (async () => {
+    try {
+      await db.prepare(SQL_SWEEP).bind(askDayKey(now - DAY_MS)).run();
+    } catch (err) {
+      console.error('ask: 古い記録を消せない', errorName(err));
+    }
+  })();
   if (deps.waitUntil) deps.waitUntil(sweep);
 
   // 4. Claude API を呼ぶ。ここから先で失敗しても、数えた回数は戻さない
   //    （戻すと、失敗をくり返させることで、Claude API を際限なく呼ばせられる）
   const controller = new AbortController();
+  // 利用者が「止める」を押した・ページを閉じたときは、Claude API の呼び出しも止める（読まれない答えを作らせない）。
+  // Cloudflare では、切断の知らせ（request.signal）が届くかどうかは実行環境の設定による。届かなくても、下の時間切れで止まる
+  let clientGone = false;
+  const onClientAbort = () => {
+    clientGone = true;
+    controller.abort();
+  };
+  const clientSignal = request.signal;
+  if (clientSignal && typeof clientSignal.addEventListener === 'function') {
+    if (clientSignal.aborted) onClientAbort();
+    else clientSignal.addEventListener('abort', onClientAbort, { once: true });
+  }
   let timer = setTimeout(() => controller.abort(), deps.headerTimeoutMs || HEADER_TIMEOUT_MS);
+  const cleanUp = () => {
+    clearTimeout(timer);
+    if (clientSignal && typeof clientSignal.removeEventListener === 'function') {
+      clientSignal.removeEventListener('abort', onClientAbort);
+    }
+  };
+
   let upstream;
   try {
     upstream = await (deps.fetch || fetch)(ASK_API_URL, {
@@ -544,32 +633,40 @@ async function answer(request, env, deps, now) {
       },
       body: JSON.stringify(askUpstreamBody(parsed.q, parsed.ctx)),
       signal: controller.signal,
+      // 転送（リダイレクト）には従わない。従うと、転送先の別の住所へ鍵のヘッダーも送られる
+      redirect: 'manual',
     });
   } catch (err) {
-    clearTimeout(timer);
+    cleanUp();
+    if (clientGone) return reply(503, 'busy'); // 読む相手がいない。記録にも残さない
     const timedOut = controller.signal.aborted;
     console.error('ask: Claude API に届かない', timedOut ? 'timeout' : errorName(err));
-    return timedOut ? reply(504, 'busy') : reply(502, 'upstream');
+    return timedOut ? reply(504, 'busy') : reply(503, 'busy');
   }
-  clearTimeout(timer);
 
   if (!upstream.ok || !upstream.body) {
     // 鍵の誤り（401）・月の上限に達した（400）などは、本人が Cloudflare の記録で原因を見られるようにする。
-    // 利用者へは、種類だけを返す（Claude API の文言は流さない）
-    console.error('ask: Claude API がエラーを返した', upstream.status, await upstreamErrorType(upstream));
-    return upstream.status === 429 || upstream.status === 529 ? reply(503, 'busy') : reply(502, 'upstream');
+    // 利用者へは、種類だけを返す（Claude API の文言は流さない）。
+    // エラーの本文を読む間も、時間切れの見張りは掛けたままにする（本文が止まっても、待たせ続けない）
+    const errorType = await upstreamErrorType(upstream);
+    cleanUp();
+    console.error('ask: Claude API がエラーを返した', upstream.status, errorType);
+    return upstreamIsTransient(upstream.status) ? reply(503, 'busy') : reply(502, 'upstream');
   }
 
+  clearTimeout(timer);
   timer = setTimeout(() => controller.abort(), deps.streamTimeoutMs || STREAM_TIMEOUT_MS);
-  const body = askSseToNdjson(upstream.body, () => clearTimeout(timer));
-  return new Response(body, { status: 200, headers: STREAM_HEADERS });
+  return new Response(askSseToNdjson(upstream.body, cleanUp), { status: 200, headers: STREAM_HEADERS });
 }
 
 // deps は、テストで差し替えるためのもの（fetch・今の時刻・応答のあとに続ける処理・時間切れの長さ）
 export async function handleAsk(request, env, deps = {}) {
   const method = request.method;
   if (method !== 'GET' && method !== 'POST') return reply(405, 'method', { Allow: 'GET, POST' });
-  const now = (deps.now || Date.now)();
-  if (method === 'GET') return checkStatus(request, env, now);
-  return answer(request, env, deps, now);
+  if (method === 'POST') return answer(request, env, deps);
+  // 確認（GET）は、ほかのサイトのページから（訪れた人のブラウザを使って）呼ばせない。データベースを読む前に断る。
+  // 目印のヘッダーが無い呼び出し（curl など）と、住所を直接開いたとき（none）は通す
+  const site = request.headers.get('Sec-Fetch-Site');
+  if (site && site !== 'same-origin' && site !== 'none') return reply(403, 'origin');
+  return checkStatus(request, env, (deps.now || Date.now)());
 }
