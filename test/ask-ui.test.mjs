@@ -651,24 +651,19 @@ test('確認を待っている間に送った質問が一時的に失敗して�
 
 test('答えを待っている間に開き直しても、確認は始めない（その送信の結果で分かる）', async () => {
   const ui = mount();
-  ui.clickAsk();
-  ui.gets()[0].error(503, 'busy');     // 確認は一時的に失敗（中継の応答ではあるが、使えるとは言っていない）
-  await settle();
-  const before = ui.gets().length;
-  ui.clickAsk();
-  ui.clickAsk();
-  ui.gets().at(-1).ok();
-  await settle();
-  const post = await ui.send();
+  ui.clickAsk();                       // 確認が始まる（まだ返らない）
+  const post = await ui.send();        // 確認を待たずに送る。使えるかどうかは、まだ分かっていない
+  assert.notEqual(ui.ask.status, 'ready');
   ui.clickAsk();
   ui.clickAsk();                       // 答えを待っている間に開き直す
-  assert.equal(ui.gets().length, before + 1, '答えを待っている間に確認を始めている');
+  assert.equal(ui.gets().length, 1, '答えを待っている間に確認を始めている');
   post.start();
   post.line({ t: '答え' });
   post.line({ done: true });
   post.end();
   await settle();
   assert.deepEqual(ui.shown(), { text: '答え', note: '' });
+  assert.equal(ui.blocked(), false);
 });
 
 // ---------- フォーカス ----------
