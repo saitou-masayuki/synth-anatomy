@@ -1,32 +1,53 @@
-/* シンセ解剖図のスタイル。テーマ変数は chord-lab の体系を踏襲（:root[data-theme] で切替） */
+/* シンセマスターのスタイル。テーマ変数は :root[data-theme] で切替。
+   配色（2026-11-29）: 基調色は青緑（ティール）。同じ作者の Ear Muscle（青）・Comping Quest（クリーム色の紙に赤茶）と
+   ひと目で区別がつくようにしている。「使う」は暗い機材風（dark）、「鍛える」は明るい教材風（light）が既定で、
+   どちらも切替ボタンで好みの明るさに変えられる（タブごとに覚える）。
+   色の役割: 音の流れ・つまみの値・波形 = 基調色 / スペクトル = 青 / エンベロープ = 黄緑 / 揺れ（モジュレーション）= 琥珀。
+   ランク（--rank-d 〜 --rank-s）はクエストの難しさ。やさしい D から むずかしい S へ、緑 → 青 → 紫 → 橙 → 紅 と上がる */
+:root {
+  /* 鍛えるの見出し・ランク・主要ボタンに使う丸ゴシック。教材らしいやわらかさを出す（Apple以外では通常のゴシックになる） */
+  --font-round: ui-rounded, "Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+}
 :root[data-theme="dark"] {
-  --bg: #12141A; --panel: #1B1E27; --panel-2: #232732; --border: #2E3340;
-  /* text-faint はWCAG AA（4.5:1）を満たす明るさにする（旧#5A6070は2.9:1で判読が厳しい） */
-  --text: #EEF0F5; --text-dim: #9AA0AE; --text-faint: #8A91A5;
-  --accent: #7AA2F7; --accent-soft: #A8C2FF; --accent-dark: #1E2C4A; --accent-text: #EAF1FF;
+  --bg: #111517; --panel: #1A2023; --panel-2: #232B2E; --border: #2E383C;
+  /* text-faint はWCAG AA（4.5:1）を満たす明るさにする */
+  --text: #EEF3F3; --text-dim: #9BA8AA; --text-faint: #8A989B;
+  /* accent-dark は淡い塗り、accent-text はその上の文字。accent-ink は基調色のベタ塗りの上の文字 */
+  --accent: #2DD4BF; --accent-soft: #86E9DB; --accent-dark: #123B37; --accent-text: #E2FBF7; --accent-ink: #052320;
   --ok: #9ECE6A; --ng: #E8884E;
-  --audio-line: #7AA2F7;       /* 音声経路の色 */
+  --audio-line: #2DD4BF;       /* 音声経路の色 */
   --mod-line: #E0AF68;         /* モジュレーション線の色（別ヒュー） */
   --env-line: #9ECE6A;         /* ENV線の色 */
-  --scope-wave: #7AA2F7; --scope-spec: #9ECE6A; --scope-ghost: #5A6070;
-  --scope-target: #E0AF68;     /* お手本ゴースト（診断チャレンジの目標音の破線） */
-  --scope-bg: #0D0F14; --scope-grid: #232732;
-  --kb-bg: #0D0F14; --white-key: #F5F3EF; --black-key: #1A1A1E; --key-stroke: #44444C;
-  --key-active: #7AA2F7;
+  --scope-wave: #2DD4BF; --scope-spec: #7AA2F7; --scope-ghost: #5A666A;
+  --scope-target: #E0AF68;     /* お手本ゴースト（お手本の音の破線） */
+  --scope-bg: #0C1011; --scope-grid: #222A2D;
+  --kb-bg: #0C1011; --white-key: #F5F3EF; --black-key: #1A1A1E; --key-stroke: #44444C;
+  --key-active: #2DD4BF;
+  --rank-d: #7BC96F; --rank-c: #5AA9F5; --rank-b: #A78BFA; --rank-a: #F59E42; --rank-s: #F2617A;
+  --rank-ink: #101517;         /* ランク色のベタ塗りの上の文字 */
 }
 :root[data-theme="light"] {
-  --bg: #F5F4F0; --panel: #FFFFFF; --panel-2: #ECEBE5; --border: #D9D8CF;
-  /* ライトのtext-faintはAAを満たすとdimと同等の濃さになる。階層差はフォントサイズで表す */
-  --text: #26262A; --text-dim: #6E6E78; --text-faint: #6E6E78;
-  --accent: #3465C9; --accent-soft: #7A99DD; --accent-dark: #DCE6FA; --accent-text: #FFFFFF;
-  --ok: #2E8B57; --ng: #C26A2E;
-  --audio-line: #3465C9; --mod-line: #C98A1F; --env-line: #2E8B57;
-  --scope-wave: #3465C9; --scope-spec: #2E8B57; --scope-ghost: #B5B4AC;
-  --scope-target: #C98A1F;
-  --scope-bg: #FAFAF7; --scope-grid: #E4E3DC;
-  --kb-bg: #E8E7E2; --white-key: #FFFFFF; --black-key: #2A2A30; --key-stroke: #B9B8B0;
-  --key-active: #3465C9;
+  --bg: #F1F6F5; --panel: #FFFFFF; --panel-2: #E7EFEE; --border: #D2DEDC;
+  /* 小さな文字にも使うため、背景とのコントラスト比 4.5:1 以上を確保している */
+  --text: #1F2A2A; --text-dim: #54625F; --text-faint: #5C6A68;
+  --accent: #0B7C72; --accent-soft: #5DBDB2; --accent-dark: #D4F0EC; --accent-text: #0A4A44; --accent-ink: #FFFFFF;
+  --ok: #2E7D32; --ng: #B55A1D;
+  --audio-line: #0B7C72; --mod-line: #B87A12; --env-line: #5A8F1E;
+  --scope-wave: #0B7C72; --scope-spec: #3465C9; --scope-ghost: #B3BDBB;
+  --scope-target: #B87A12;
+  --scope-bg: #F9FCFB; --scope-grid: #E1EAE8;
+  --kb-bg: #E2EAE8; --white-key: #FFFFFF; --black-key: #2A2F30; --key-stroke: #B4BFBD;
+  --key-active: #0B7C72;
+  /* 白い文字を載せても、白地に文字として置いても 4.5:1 を満たす濃さ */
+  --rank-d: #2F7D32; --rank-c: #1F6FD0; --rank-b: #6D4BD1; --rank-a: #B5560B; --rank-s: #C7254E;
+  --rank-ink: #FFFFFF;
 }
+.rank-D { --rank: var(--rank-d); }
+.rank-C { --rank: var(--rank-c); }
+.rank-B { --rank: var(--rank-b); }
+.rank-A { --rank: var(--rank-a); }
+.rank-S { --rank: var(--rank-s); }
+.rank-E { --rank: var(--text-faint); }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -69,13 +90,14 @@ select:hover, .icon-btn:hover, button.text-btn:hover { color: var(--text); borde
   padding: 6px 14px; cursor: pointer; font-family: inherit;
 }
 .view-tabs button.on { background: var(--accent-dark); color: var(--accent-text); }
+.nav-tabs button.on { background: var(--accent); color: var(--accent-ink); }
 
 /* ---- モード説明ストリップとタブ進捗 ---- */
 .view-tabs .tab-sub {
   font-size: 10px; color: var(--text-faint); margin-left: 6px; font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
-.view-tabs button.on .tab-sub { color: var(--accent-soft); }
+.view-tabs button.on .tab-sub { color: var(--accent-ink); opacity: .8; }
 #modeDesc {
   font-size: 11.5px; color: var(--text-dim); padding: 7px 4px 0; line-height: 1.5;
 }
@@ -90,6 +112,7 @@ select:hover, .icon-btn:hover, button.text-btn:hover { color: var(--text); borde
 
 /* ---- ラック（解剖図本体） ---- */
 main { position: relative; flex: 1; display: flex; flex-direction: column; gap: 10px; padding-top: 12px; }
+#rackArea { position: relative; display: flex; flex-direction: column; gap: 10px; }
 #overlay {
   position: absolute; inset: 0; pointer-events: none; z-index: 5; overflow: visible;
 }
@@ -205,6 +228,8 @@ body.assign-mode button.assign-btn { background: var(--mod-line); color: var(--b
 #readout .ro-action { font-size: 14px; font-weight: 600; }
 #readout .ro-detail { font-size: 12px; color: var(--text-dim); line-height: 1.5; }
 #readout .ro-detail .watch { color: var(--ok); }
+/* いまの設定では効かないつまみを回したときの理由 */
+#readout .ro-detail .caveat { display: block; color: var(--ng); font-weight: 600; margin-top: 3px; }
 
 /* ---- 鍵盤 ---- */
 #kbWrap { background: var(--kb-bg); border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px 6px; }
@@ -416,4 +441,200 @@ footer .lg-mod { color: var(--mod-line); }
   footer { padding-bottom: calc(104px + env(safe-area-inset-bottom)); }
   #kb { height: 68px; }
   .kb-hint { display: none; }
+}
+
+/* ================= 鍛える（クエスト） ================= */
+
+/* ---- 道のりの画面: クエストに挑戦していない間は、シンセ本体を隠して道のりだけを見せる ---- */
+body.train-home #rackArea, body.train-home #readout, body.train-home #kbWrap, body.train-home footer { display: none; }
+#trainHome { display: flex; flex-direction: column; gap: 14px; padding-bottom: 10px; }
+
+/* いちばん上: いまのランク（シンセのノブの形）と、つぎの一歩。画面でいちばん強いボタンは常に「つづきから」 */
+.th-top {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 20px; align-items: center;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 18px 22px;
+}
+.th-emblem { grid-row: 1 / span 3; width: 104px; height: 104px; position: relative; }
+.th-emblem svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.th-emblem .em-track { stroke: var(--panel-2); fill: none; stroke-linecap: round; }
+.th-emblem .em-value { stroke: var(--rank); fill: none; stroke-linecap: round; }
+.th-emblem .em-face { fill: var(--panel-2); stroke: var(--border); }
+.th-emblem .em-letter {
+  fill: var(--rank); font-family: var(--font-round); font-weight: 800; font-size: 34px;
+  text-anchor: middle; dominant-baseline: central;
+}
+.th-rank { font-family: var(--font-round); font-size: 20px; font-weight: 800; line-height: 1.3; }
+.th-rank b { color: var(--rank); }
+.th-rank-sub { font-size: 12.5px; color: var(--text-dim); line-height: 1.6; }
+.th-rank-sub b { color: var(--text); font-variant-numeric: tabular-nums; }
+.th-go { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 6px; }
+.th-goal { font-size: 13px; color: var(--text-dim); white-space: nowrap; }
+.th-goal b { font-family: var(--font-round); font-size: 22px; color: var(--text); font-variant-numeric: tabular-nums; margin: 0 2px; }
+.th-all { font-family: var(--font-round); font-weight: 800; color: var(--ok); font-size: 15px; }
+
+.btn-primary {
+  background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 12px;
+  padding: 12px 20px; font-family: var(--font-round); font-size: 15px; font-weight: 800; cursor: pointer;
+  display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; text-align: left; line-height: 1.4;
+}
+.btn-primary small { font-size: 12.5px; font-weight: 600; opacity: .88; }
+.btn-primary:hover { filter: brightness(1.08); }
+.btn-primary:focus-visible, .th-cell:focus-visible, .btn-quiet:focus-visible { outline: 2px dashed var(--text); outline-offset: 3px; }
+.btn-quiet {
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
+  padding: 9px 14px; font-size: 13px; cursor: pointer; font-family: inherit;
+}
+.btn-quiet:hover { border-color: var(--accent); }
+.btn-quiet[aria-pressed="true"] { background: var(--accent-dark); color: var(--accent-text); border-color: var(--accent); }
+
+/* 地図: 章ごとの行に、クエストのマスが難しさの順（色の階段）に並ぶ。クリアすると塗りつぶされる */
+.th-map { display: flex; flex-direction: column; gap: 6px; }
+.th-row {
+  display: grid; grid-template-columns: minmax(230px, 330px) minmax(0, 1fr) auto; align-items: center; gap: 8px 18px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px;
+}
+.th-row-name { font-family: var(--font-round); font-size: 14.5px; font-weight: 800; line-height: 1.35; }
+.th-row-name .num { color: var(--accent); margin-right: 7px; font-variant-numeric: tabular-nums; }
+.th-row-name small { display: block; font-family: inherit; font-size: 11px; font-weight: 400; color: var(--text-dim); }
+.th-row-count { font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.th-row.all .th-row-count { color: var(--ok); font-weight: 700; }
+.th-cells { display: flex; flex-wrap: wrap; gap: 7px; }
+.th-cell {
+  width: 38px; height: 38px; border-radius: 10px; border: 2px solid var(--rank); cursor: pointer; padding: 0;
+  background: transparent; color: var(--rank);
+  font-family: var(--font-round); font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums;
+}
+@supports (background: color-mix(in srgb, red 10%, transparent)) {
+  .th-cell { background: color-mix(in srgb, var(--rank) 11%, transparent); }
+}
+.th-cell.done { background: var(--rank); color: var(--rank-ink); }
+/* つぎはここ: マスの外側の輪（色だけに頼らず、形で示す） */
+.th-cell.next { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text); }
+/* 選んでいるマス: 少し持ち上げる */
+.th-cell[aria-pressed="true"] { transform: translateY(-3px); box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
+.th-cell.next[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text), 0 0 0 6px var(--accent); }
+
+.th-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 11.5px; color: var(--text-dim); padding: 0 4px; }
+.th-legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+.rank-badge {
+  display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 7px; border-radius: 7px;
+  background: var(--rank); color: var(--rank-ink); font-family: var(--font-round); font-size: 14px; font-weight: 800; flex: none;
+}
+.rank-badge.sm { min-width: 20px; height: 20px; font-size: 11.5px; padding: 0 5px; border-radius: 5px; }
+.kind-tag {
+  font-size: 11.5px; font-weight: 700; color: var(--rank); border: 1px solid var(--rank); border-radius: 999px;
+  padding: 1px 9px; white-space: nowrap;
+}
+
+/* 選んだクエストの説明と、はじめるボタン */
+.th-detail {
+  background: var(--panel); border: 1px solid var(--border); border-left: 6px solid var(--rank); border-radius: 12px;
+  padding: 14px 18px; display: flex; flex-direction: column; gap: 8px;
+}
+.th-detail-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+.th-detail-title { font-family: var(--font-round); font-size: 17px; font-weight: 800; }
+.th-detail-title .num { color: var(--text-dim); font-weight: 700; margin-right: 8px; font-variant-numeric: tabular-nums; }
+.th-detail-goal { font-size: 13px; color: var(--text-dim); line-height: 1.7; max-width: 62em; }
+.th-detail-state { font-size: 12px; font-weight: 700; color: var(--ok); }
+.th-detail-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 2px; }
+
+/* ---- 挑戦中: いまやること（画面の上に残る帯） ---- */
+#questCoach {
+  position: sticky; top: max(6px, env(safe-area-inset-top)); z-index: 20;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: center;
+  background: var(--panel); border: 1px solid var(--accent); border-radius: 14px; padding: 10px 14px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .18); min-height: 66px;
+}
+#questCoach .coach-title { font-size: 11.5px; color: var(--text-dim); line-height: 1.4; }
+#questCoach .coach-say { font-family: var(--font-round); font-size: 15.5px; font-weight: 800; line-height: 1.5; }
+#questCoach .coach-note { font-size: 12px; color: var(--text-dim); line-height: 1.55; }
+#questCoach .coach-note.ok { color: var(--ok); }
+#questCoach .coach-side { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+.coach-actions { display: flex; gap: 6px; }
+.coach-actions .btn-quiet { padding: 6px 11px; font-size: 12.5px; white-space: nowrap; }
+.coach-dots { display: flex; gap: 5px; }
+.coach-dots i { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--border); display: block; }
+.coach-dots i.done { background: var(--accent); border-color: var(--accent); }
+.coach-dots i.now { border-color: var(--accent); }
+.coach-count { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#questCoach.flash { animation: coach-flash .7s ease-out 1; }
+@keyframes coach-flash { 0% { background: var(--accent-dark); } 100% { background: var(--panel); } }
+
+/* ---- 挑戦中: 手順の一覧（シンセ本体の下） ---- */
+.quest-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-bottom: 4px; }
+.quest-head h2 { margin: 0; font-family: var(--font-round); font-size: 17px; font-weight: 800; }
+.quest-head h2 .num { color: var(--text-dim); margin-right: 8px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.quest-goal { font-size: 13px; color: var(--text-dim); line-height: 1.7; margin: 0 0 4px; max-width: 62em; }
+.quest-intro { font-size: 13px; line-height: 1.75; margin: 0 0 6px; max-width: 62em; }
+.q-steps { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.q-step {
+  display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 2px 10px; padding: 9px 12px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2);
+}
+.q-step .mark {
+  grid-row: 1 / span 2; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--border);
+  display: grid; place-items: center; font-size: 11.5px; font-weight: 800; color: var(--text-dim);
+  font-variant-numeric: tabular-nums; margin-top: 1px;
+}
+.q-step .say { font-size: 13.5px; line-height: 1.6; color: var(--text-dim); }
+.q-step .learned { font-size: 12.5px; color: var(--text-dim); line-height: 1.7; grid-column: 2; }
+.q-step.done .mark { background: var(--ok); border-color: var(--ok); color: var(--panel); }
+.q-step.done .say { color: var(--text); }
+.q-step.now { border-color: var(--accent); background: var(--accent-dark); }
+.q-step.now .mark { border-color: var(--accent); color: var(--accent-text); }
+.q-step.now .say { color: var(--accent-text); font-weight: 700; }
+.q-step.again { border-color: var(--ng); }
+.q-step.again .mark { border-color: var(--ng); color: var(--ng); }
+.quest-note { font-size: 12px; color: var(--text-faint); line-height: 1.6; margin: 8px 0 0; }
+.quest-note.warn { color: var(--ng); font-weight: 600; }
+
+/* クリアの表示とランクアップ */
+.lesson-done .ld-rank { display: inline-flex; align-items: center; gap: 8px; margin: 8px 0 2px; font-family: var(--font-round); font-weight: 800; }
+.lesson-done .ld-rank.up { animation: rank-up .9s cubic-bezier(.2, 1.4, .4, 1) 1; }
+@keyframes rank-up { 0% { transform: scale(.6); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+.lesson-done .ld-insight { max-width: 46em; margin: 0 auto; line-height: 1.8; font-size: 13.5px; }
+
+/* ---- いま触る部品を光らせる（実験・レシピのステップ） ---- */
+.param.quest-focus .knob { animation: quest-focus 1.5s ease-in-out infinite; }
+.param.quest-focus .p-label { color: var(--accent); font-weight: 700; }
+.select-wrap.quest-focus select { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); color: var(--text); }
+button.assign-btn.quest-focus, #kbWrap.quest-focus { animation: quest-focus 1.5s ease-in-out infinite; }
+@keyframes quest-focus {
+  0%, 100% { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
+  50% { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent), 0 0 16px 5px var(--accent); }
+}
+/* かんたん表示で隠れているノブでも、いまのステップで触るものは表示する */
+body.simple .param[data-adv="1"].quest-focus { display: flex; }
+/* 割当モード中は、割当可能なノブの呼吸する光を優先する */
+body.assign-mode .param.quest-focus .knob:not(.assignable) { animation: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .param.quest-focus .knob, button.assign-btn.quest-focus, #kbWrap.quest-focus {
+    animation: none; box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent);
+  }
+  #questCoach.flash, .lesson-done .ld-rank.up { animation: none; }
+  .th-cell[aria-pressed="true"] { transform: none; }
+}
+
+@media (max-width: 900px) {
+  .th-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .th-cells { grid-column: 1 / -1; grid-row: 2; }
+}
+
+@media (max-width: 560px) {
+  .th-top { grid-template-columns: auto minmax(0, 1fr); padding: 14px; gap: 4px 14px; }
+  .th-emblem { width: 76px; height: 76px; grid-row: 1 / span 2; }
+  .th-rank { font-size: 17px; }
+  .th-go { grid-column: 1 / -1; }
+  .th-go .btn-primary { width: 100%; }
+  .btn-primary, .btn-quiet { min-height: 44px; }
+  /* 指で確実に押せる大きさ（44px）にする。1行に7個までで折り返す */
+  .th-cell { width: 44px; height: 44px; font-size: 15px; }
+  .th-cells { gap: 6px; }
+  .th-row { padding: 10px 12px; }
+  #questCoach { padding: 9px 12px; gap: 3px 10px; }
+  #questCoach .coach-say { font-size: 14.5px; }
+  #questCoach .coach-side { align-items: flex-end; }
+  .coach-actions .btn-quiet { min-height: 40px; }
 }

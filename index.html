@@ -12,6 +12,20 @@
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="stylesheet" href="styles.css">
+  <script>
+    // 保存済みの表示（使う／鍛える）と明るさを、最初の描画より前に反映する。
+    // app.js の読み込みを待つと、明るい画面を選んでいても一瞬だけ暗い画面が出てしまう
+    (function () {
+      try {
+        var s = JSON.parse(localStorage.getItem('synth-anatomy-settings-v1') || '{}');
+        var train = s.view === 'make';
+        var theme = train ? (s.themeTrain || 'light') : (s.theme || 'dark');
+        if (theme !== 'light' && theme !== 'dark') theme = train ? 'light' : 'dark';
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.dataset.view = train ? 'make' : 'play';
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <div class="app">
@@ -19,8 +33,8 @@
       <div class="bar-left">
         <div class="brand">シンセマスター</div>
         <span class="view-tabs nav-tabs" id="viewTabs">
-          <button id="viewPlay" type="button">さわる</button>
-          <button id="viewMake" type="button">つくる<span class="tab-sub" id="progressMake"></span></button>
+          <button id="viewPlay" type="button">使う</button>
+          <button id="viewMake" type="button">鍛える<span class="tab-sub" id="progressMake"></span></button>
         </span>
       </div>
       <div class="bar-right">
@@ -38,13 +52,22 @@
     <div id="modeDesc"></div>
 
     <main id="main">
-      <svg id="overlay" aria-hidden="true"></svg>
-
       <div id="introBanner" hidden>
-        <span id="introText">はじめての方へ: まずは「つくる」で、お手本の音を聴いて自分なりに再現してみるのがおすすめです。</span>
-        <button class="text-btn" id="introGo" type="button">つくるを開く</button>
+        <span id="introText">はじめての方へ: 「鍛える」では、つまみを1つ動かすところから順番に、音作りを身につけられます。</span>
+        <button class="text-btn" id="introGo" type="button">鍛えるを開く</button>
         <button class="text-btn" id="introClose" type="button">閉じる</button>
       </div>
+
+      <!-- 鍛えるの最初の画面（道のり）。クエストに挑戦していない間だけ表示し、シンセ本体は隠す -->
+      <section id="trainHome" hidden></section>
+
+      <!-- クエスト挑戦中の「いまやること」。スクロールしても画面の上に残る -->
+      <div id="questCoach" hidden></div>
+
+      <!-- 信号ラックとモジュレーターラック。配線の線（#overlay）はこの枠を基準に描くので、
+           上にある案内やクエストの表示の高さが変わっても線がずれない -->
+      <div id="rackArea">
+      <svg id="overlay" aria-hidden="true"></svg>
 
       <div class="rack" id="signalRack">
         <section class="block" id="block-oscA">
@@ -107,6 +130,7 @@
           </div>
         </section>
       </div>
+      </div>
 
       <section id="lessonPanel" class="block" hidden>
         <div id="lessonBody"></div>
@@ -142,6 +166,8 @@
   <script src="describe-engine.js"></script>
   <script src="recipe-engine.js"></script>
   <script src="content-recipes.js"></script>
+  <script src="quest-engine.js"></script>
+  <script src="content-quests.js"></script>
   <script src="synth-engine.js"></script>
   <script src="viz.js"></script>
   <script src="app.js"></script>

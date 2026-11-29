@@ -1,11 +1,11 @@
 // シンセマスター の Service Worker。
 // ネットワーク優先（常に最新を取得し、成功したらキャッシュを更新）で、
 // オフライン時だけキャッシュから返す。古いバージョンが残り続ける罠を避ける方針。
-const CACHE = 'synth-anatomy-v4';
+const CACHE = 'synth-anatomy-v5';
 const PRECACHE = [
   './', './index.html', './styles.css',
   './content-params.js', './wavetables.js', './mod-engine.js', './describe-engine.js',
-  './recipe-engine.js', './content-recipes.js',
+  './recipe-engine.js', './content-recipes.js', './quest-engine.js', './content-quests.js',
   './synth-engine.js', './viz.js', './app.js',
   './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-512-maskable.png',
 ];

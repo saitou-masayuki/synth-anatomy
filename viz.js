@@ -277,7 +277,12 @@ var Viz = (() => {
     overlay.svg = svg;
     while (svg.firstChild) svg.removeChild(svg.firstChild);
     overlay.env = null; overlay.mod = null; overlay.particle = null; overlay.modPoints = null;
-    const mainRect = document.getElementById('main').getBoundingClientRect();
+    // 座標の基準はラックのまとまり（#rackArea）。#main を基準にすると、ラックより上にある案内や
+    // クエストの表示の高さが変わるたびに線がずれる
+    const mainRect = document.getElementById('rackArea').getBoundingClientRect();
+    // 鍛えるの道のり画面ではラックごと隠している。大きさ0のまま線を引くと全部が原点に重なるので、
+    // 何も描かずに戻る（表示に戻るとき refreshLayout() が描き直す）
+    if (!mainRect.width || !mainRect.height) return;
     svg.setAttribute('width', mainRect.width);
     svg.setAttribute('height', mainRect.height);
     svg.setAttribute('viewBox', `0 0 ${mainRect.width} ${mainRect.height}`);
@@ -484,6 +489,13 @@ var Viz = (() => {
     if (document.hidden) stop(); else start();
   });
 
+  // ラックが隠れている間はキャンバスの大きさが0で、resizeCanvas() は何もせずに戻る。
+  // ラックを表示に戻した直後に呼んで、キャンバスの解像度と配線の線をまとめて合わせ直す
+  function refreshLayout() {
+    for (const name of Object.keys(canvases)) resizeCanvas(name);
+    updateGeometry();
+  }
+
   function init() {
     setupCanvas('osc-wave', 'scope-osc-wave');
     setupCanvas('osc-spec', 'scope-osc-spec');
@@ -493,16 +505,14 @@ var Viz = (() => {
     setupCanvas('meter', 'scope-out-meter');
     setupCanvas('env', 'env-curve');
     updateGeometry();
-    window.addEventListener('resize', () => {
-      for (const name of Object.keys(canvases)) resizeCanvas(name);
-      updateGeometry();
-    });
+    window.addEventListener('resize', refreshLayout);
     start();
   }
 
   return {
     init,
     updateGeometry,
+    refreshLayout,
     snapshotGhosts,
     releaseGhosts,
     captureTargetGhosts,

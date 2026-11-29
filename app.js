@@ -18,8 +18,14 @@ try {
 if (!settings.presets || typeof settings.presets !== 'object' || Array.isArray(settings.presets)) settings.presets = {};
 if (settings.patch !== null && (typeof settings.patch !== 'object' || Array.isArray(settings.patch))) settings.patch = null;
 if (settings.theme !== 'light' && settings.theme !== 'dark') settings.theme = 'dark';
+// 明るさはタブごとに覚える。theme は「使う」の明るさ（既定は暗い機材風）、themeTrain は「鍛える」の
+// 明るさ（既定は明るい教材風）。以前の保存データには themeTrain が無いので、既定の light になる
+if (settings.themeTrain !== 'light' && settings.themeTrain !== 'dark') settings.themeTrain = 'light';
 if (settings.mode !== 'simple' && settings.mode !== 'full') settings.mode = 'simple';
+// view の値は以前のまま（play=使う / make=鍛える）。画面の呼び名だけを変え、保存データの移行を不要にしている
 if (!['play', 'make'].includes(settings.view)) settings.view = 'play';
+// recipesDone は、クエスト（実験・レシピ・再現）の完了記録 { クエストID: true }。
+// 再現クエストのIDは以前の課題（レシピ）のIDと同じなので、以前の進み具合がそのまま数えられる
 if (!settings.recipesDone || typeof settings.recipesDone !== 'object' || Array.isArray(settings.recipesDone)) settings.recipesDone = {};
 if (!settings.onboard || typeof settings.onboard !== 'object' || Array.isArray(settings.onboard)) settings.onboard = {};
 settings.introSeen = settings.introSeen === true;
@@ -377,16 +383,18 @@ function updateReadout(id, prev, next) {
   const d = describeChange(id, prev, next, SynthEngine.getPatch());
   if (!d) return;
   $('roAction').textContent = d.action;
-  $('roDetail').innerHTML = `${escapeHtml(d.effect)}　<span class="watch">見る場所: ${escapeHtml(d.watch)}</span>`;
+  $('roDetail').innerHTML = `${escapeHtml(d.effect)}　<span class="watch">見る場所: ${escapeHtml(d.watch)}</span>`
+    // いまの設定では効かないつまみを回したときは、黙って流さず理由を伝える
+    + (d.caveat ? `<span class="caveat">※ ${escapeHtml(d.caveat)}</span>` : '');
   onboardAfterFirstChange(id);
   flashReadout();
   // ドラッグ中の連続更新はannounceStatus側でまとめ、最後の説明だけを読み上げる
   announceReadout();
 }
 
-// ---------- さわるモードのマイクロオンボーディング ----------
+// ---------- 「使う」のマイクロオンボーディング ----------
 // 初回の導線を説明パネル（readout）が担う: ①初めて鳴らす→ノブへ ②初めて回す→配線へ
-// ③初めて配線→つくるへ。describeChangeの説明は常に優先し、ここでは操作待ちの
+// ③初めて配線→鍛えるへ。describeChangeの説明は常に優先し、ここでは操作待ちの
 // 初期文言の差し替えと、一度きりの追記だけを行う（進み具合はlocalStorageに永続化）
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -414,13 +422,16 @@ function onboardAfterFirstChange(id) {
   }
 }
 
+// 「使う」から「鍛える」への案内（説明パネルの文言）。順番に身につけたい人を道のりへ誘う
+const TRAIN_INVITE = '順番に身につけたいときは、上の「鍛える」でクエストに挑戦してみましょう。';
+
 // 保存済みの進捗から、次に試す操作を説明パネルへ復元する。
 // 後段の完了を優先することで、途中データでも前の案内へ巻き戻さない。
 function restoreOnboardPrompt() {
   if (lesson.view !== 'play') return;
   if (settings.onboard.wired) {
     $('roAction').textContent = '音作りを続けてみよう';
-    $('roDetail').textContent = 'ノブとLFOの配線を自由に試せます。準備ができたら、上の「つくる」で課題にも挑戦してみましょう。';
+    $('roDetail').textContent = `ノブとLFOの配線を自由に試せます。${TRAIN_INVITE}`;
   } else if (settings.onboard.turned) {
     $('roAction').textContent = 'LFO1をノブにつないでみよう';
     $('roDetail').textContent = '「LFO1をノブにつなぐ」を押すと、選んだノブを自動で揺らせます。';
@@ -482,10 +493,12 @@ function assignTo(knobParamId) {
   const dest = ASSIGN_KNOB_TO_DEST[knobParamId];
   if (!dest) return;
   exitAssignMode();
-  const patch = SynthEngine.getPatch();
-  SynthEngine.applyParam('mod1.src', 'lfo1');
-  if (!patch['mod1.amt']) SynthEngine.applyParam('mod1.amt', 0.5);
-  setParam('mod1.dst', dest);
+  // 配線の決まり（変調元=LFO1、深さ0なら0.5）は mod-engine.js の関数に一本化している。
+  // クエストの手本どおりの操作（quest-engine.js）も同じ関数を使うので、画面と内容の検証が食い違わない
+  const changes = modAssignChanges(SynthEngine.getPatch(), dest);
+  SynthEngine.applyParam('mod1.src', changes['mod1.src']);
+  SynthEngine.applyParam('mod1.amt', changes['mod1.amt']);
+  setParam('mod1.dst', changes['mod1.dst']);
   refreshParamVisual('mod1.amt');
   // 同じ変調先を選び直した場合もupdateReadoutのprev===next早期returnに阻まれないよう、
   // 割当の完了は常に直接表示する（割当モードの案内文の残留防止）
@@ -496,12 +509,12 @@ function assignTo(knobParamId) {
   if (dest === 'oscA.wtPos' && SynthEngine.getPatch()['oscA.wave'] !== 'wt.basic') {
     $('roDetail').innerHTML += '　※WT位置の揺れは、波形を「WTベーシック」にすると音に効きます';
   }
-  // 初めて配線できたら、次の行き先（つくる）を一度だけ案内する
+  // 初めて配線できたら、次の行き先（鍛える）を一度だけ案内する
   if (!settings.onboard.wired) {
     settings.onboard.wired = true;
     saveSettings();
     if (lesson.view === 'play') {
-      $('roDetail').innerHTML += '　準備ができたら、上の「つくる」で課題にも挑戦してみましょう';
+      $('roDetail').innerHTML += `　${escapeHtml(TRAIN_INVITE)}`;
     }
   }
   announceReadout();
@@ -509,8 +522,9 @@ function assignTo(knobParamId) {
 
 function unassign() {
   const prev = SynthEngine.getPatch()['mod1.dst'];
-  SynthEngine.applyParam('mod1.src', 'none');
-  setParam('mod1.dst', 'none');
+  const changes = modUnassignChanges();
+  SynthEngine.applyParam('mod1.src', changes['mod1.src']);
+  setParam('mod1.dst', changes['mod1.dst']);
   updateReadout('mod1.dst', prev, 'none');
 }
 
@@ -677,6 +691,7 @@ function noteOn(note) {
   if (r) r.classList.add('on');
   document.body.classList.add('playing');
   onboardOnPlay(note);
+  questOnPlay(); // クエストの「音を鳴らして確かめる」ステップ
 }
 
 function noteOff(note) {
@@ -873,24 +888,40 @@ function setupPresets() {
   });
 }
 
-// ---------- つくる: 診断チャレンジ（お手本の音を、聴いて・触って・答え合わせしながら再現する） ----------
+// ---------- 鍛える: クエスト（実験 → レシピ → 再現 の階段を、章ごとの道のりで進める） ----------
+//
+// 画面は2つ。挑戦していない間は「道のり」（#trainHome。シンセ本体は隠す）、挑戦中は
+// 「いまやること」の帯（#questCoach）＋シンセ本体＋手順や答え合わせ（#lessonPanel）。
+// 進み具合の数・つぎの一歩・地図・ランクは、すべて quest-engine.js の純粋関数に完了記録を渡して作る
 
 const lesson = {
-  view: null,       // play | make（初期化時にapplyViewが設定する）
-  recipe: null,     // 挑戦中のレシピ
-  hints: [],        // 開いたヒント（{label, text}）。一度開いたら閉じずに残す
-  mismatch: null,   // 直近の答え合わせ結果（ズレているブロック名の配列）。未実施ならnull
+  view: null,        // play（使う）| make（鍛える）。初期化時に applyView が設定する
+  quest: null,       // 挑戦中のクエスト（null なら道のりの画面）
+  session: null,     // 実験・レシピの進行（quest-engine.js の session）。再現クエストでは null
+  regressedTo: null, // レシピの最後に「ずれている」と戻されたステップ番号（表示用）
+  lastLearned: null, // 直近に完了したステップの説明（「いまやること」の帯に出す）
+  needPlay: false,   // つまみは合っているが、まだ音を鳴らして確かめていない（帯で「鳴らしましょう」と促す）
+  recipe: null,      // 再現クエストの元になる課題（content-recipes.js）
+  hints: [],         // 開いたヒント（{label, text}）。一度開いたら閉じずに残す
+  mismatch: null,    // 直近の答え合わせ結果（ズレているブロック名の配列）。未実施ならnull
   lastDistance: null, // 直近の答え合わせ時の全体距離（トレンド表示用）
-  trend: null,      // 前回の答え合わせと比べた勢い（closer | farther | same）
-  done: false,
-  idleTimer: null,  // 一定時間操作が無いとヒントをそっと促す
+  trend: null,       // 前回の答え合わせと比べた勢い（closer | farther | same）
+  done: false,       // 挑戦中のクエストをクリアしたか
+  rankUp: null,      // クリアでランクが上がったときの { from, to }
+  selected: null,    // 道のりで選んでいるクエストID（null なら「つぎの一歩」）
+  idleTimer: null,   // 一定時間操作が無いとヒントをそっと促す
 };
 
 const BLOCK_LABELS = { oscA: 'OSC', filter: 'FILTER', ampEnv: 'ENV1', lfo1: 'LFO1', mod: 'MOD', master: 'OUT' };
-const DIFFICULTY_LABELS = { 1: 'やさしい', 2: 'ふつう', 3: 'むずかしい' };
+const KIND_LABELS = { learn: '実験', guide: 'レシピ', challenge: '再現' };
+const KIND_HINTS = {
+  learn: 'つまみを動かして、何が起きるか確かめる',
+  guide: '手順どおりに、1つの音を作る',
+  challenge: 'お手本を耳で聴いて、自分で作る',
+};
 const MODE_DESCRIPTIONS = {
-  play: 'さわる — 自由に音作りをする場所。鍵盤で鳴らしながらノブを回すと、下の説明パネルが解説します',
-  make: 'つくる — お手本の音を聴いて、どうすれば同じ音になるか自分で考えながら作る診断チャレンジ',
+  play: '使う — 自由に音を作って弾く場所。鍵盤で鳴らしながらノブを回すと、下の説明パネルが解説します',
+  make: '鍛える — つまみを1つ動かす実験から、耳で音を再現する課題まで、クエストを順番に進めます',
 };
 // ヒントラダー・近さ枠の対象となる「答え合わせ」ブロック名 → 実ラックのDOM要素id。
 // modには専用のラック区画が無く、配線・深さの操作はLFO1ブロック内で行うため同じ要素にまとめる
@@ -898,15 +929,31 @@ const BLOCK_DOM_ID = { oscA: 'block-oscA', filter: 'block-filter', ampEnv: 'bloc
 const PROXIMITY_RACK_IDS = ['block-oscA', 'block-filter', 'block-amp', 'block-lfo1', 'block-out'];
 const HINT_LABELS = ['聴きどころ', '注目ブロック', '具体的な操作'];
 
-// タブに進捗を表示する（数字だけでも「つくる」の全体量が見える）
-function updateNavProgress() {
-  const doneCount = RECIPES.filter((r) => settings.recipesDone[r.id]).length;
-  $('progressMake').textContent = `${doneCount}/${RECIPES.length}`;
+// 道のり（数・つぎの一歩・地図）とランク。どちらも完了記録だけから毎回計算する
+function pathView() {
+  return questPathView(QUEST_CHAPTERS, QUESTS, settings.recipesDone);
+}
+function playerRank() {
+  return questPlayerRank(QUESTS, RECIPES, settings.recipesDone);
+}
+// クエストID → 地図のマス（{ quest, num, label: '2-3', state }）
+function questCell(questId, view) {
+  for (const row of (view || pathView()).rows) {
+    const cell = row.cells.find((c) => c.quest.id === questId);
+    if (cell) return cell;
+  }
+  return null;
 }
 
-// 初回だけ「つくる」への案内バナーを出す（閉じるか、レシピを1つでも完成したら出さない）
+// タブに進み具合を表示する（数字だけでも「鍛える」の全体量が見える）
+function updateNavProgress() {
+  const view = pathView();
+  $('progressMake').textContent = `${view.done}/${view.total}`;
+}
+
+// 初回だけ「鍛える」への案内バナーを出す（閉じるか、クエストを1つでもクリアしたら出さない）
 function updateIntroBanner() {
-  const anyDone = RECIPES.some((r) => settings.recipesDone[r.id]);
+  const anyDone = pathView().done > 0;
   const wasHidden = $('introBanner').hidden;
   $('introBanner').hidden = !(lesson.view === 'play' && !settings.introSeen && !anyDone);
   // 表示状態が変わった＝レイアウトの高さが変わったので、オーバーレイの配線座標を計算し直す
@@ -928,7 +975,7 @@ function refreshAfterPatchApply() {
   Viz.updateGeometry();
 }
 
-// 発展的パラメーターのうち、挑戦中のレシピが対象とするものは
+// 発展的パラメーターのうち、挑戦中の再現クエストが対象とするものは
 // 「かんたん表示」でも表示する（has-modと同じ仕組み）。挑戦中でなければ全て解除する
 function markLessonRequiredParams(ids) {
   const idSet = new Set(ids || []);
@@ -946,6 +993,33 @@ function lessonRequiredParamIds(target) {
   if (destKnob) ids.add(destKnob);
   return [...ids];
 }
+
+// ---- いま触る部品を光らせる（実験・レシピのステップ） ----
+
+function clearQuestFocus() {
+  for (const node of document.querySelectorAll('.quest-focus')) node.classList.remove('quest-focus');
+}
+
+// いまのステップの focus（つまみのID、'@assign' =「LFO1をノブにつなぐ」ボタン、'@keys' = 鍵盤）を光らせる。
+// かんたん表示で隠れているノブも表示されるので、配線の座標を計算し直す
+function applyQuestFocus() {
+  clearQuestFocus();
+  const q = lesson.quest;
+  if (lesson.view === 'make' && q && lesson.session && !lesson.session.finished) {
+    const step = q.steps[lesson.session.stepIdx];
+    for (const f of (step && step.focus) || []) {
+      const node = f === '@assign' ? $('assignBtn')
+        : f === '@keys' ? $('kbWrap')
+          : document.querySelector(`.param[data-param="${CSS.escape(f)}"]`);
+      if (node) node.classList.add('quest-focus');
+    }
+  }
+  Viz.updateGeometry();
+}
+
+// ---- 試聴（お手本 / いまの音 / 聴き比べ） ----
+// 音を鳴らす・パッチを一時的に差し替える処理は、すべて stopAudition() で止められるようにする
+// （ページを離れる・タブを切り替える・別のクエストを始める、のどれもが stopAudition() を呼ぶ）
 
 // 聴き比べの「お手本→いまの音」連結タイマー。中断漏れがあると、別の操作の最中に
 // 突然2本目の再生が始まってしまうため、stopAudition()で必ず破棄する
@@ -1000,7 +1074,107 @@ function scheduleTargetGhostCapture(audition) {
   };
 }
 
-// ---- モード切替 ----
+// お手本のパッチ。全体の音量（master.gain）は音色ではなく聴きやすさの設定なので、
+// いまの自分の設定に合わせる（お手本だけ急に大きく・小さく聴こえないように）
+function auditionPatch(targetPatch) {
+  return Object.assign({}, targetPatch, { 'master.gain': SynthEngine.getPatch()['master.gain'] });
+}
+
+function auditionTarget(audition, targetPatch) {
+  // 再生中はエンジンのパッチがお手本に一時差し替わるため、ノブ操作をロックする
+  stopAudition();
+  // 一時パッチへ切り替える前に、直前まで作っていた音をデバウンスを待たず保存する
+  persistNow();
+  document.body.classList.add('audition-lock');
+  setAuditionTargetView(true);
+  playAuditionPhrase(audition, {
+    patch: auditionPatch(targetPatch),
+    onNoteOn: scheduleTargetGhostCapture(audition),
+    onDone: () => {
+      cancelTargetGhostCapture();
+      setAuditionTargetView(false);
+      document.body.classList.remove('audition-lock');
+    },
+  });
+}
+
+function auditionCurrent(audition) {
+  stopAudition();
+  playAuditionPhrase(audition);
+  questOnPlay(); // 「いまの音を聴く」も、自分の音を鳴らして確かめたことに数える
+}
+
+// 音色の記憶は数秒しか持たないため、お手本→いまの音を短い間隔で連続再生して
+// 差をその場で聴き比べられるようにする
+function auditionCompare(audition, targetPatch) {
+  stopAudition();
+  persistNow();
+  document.body.classList.add('audition-lock');
+  setAuditionTargetView(true);
+  $('roAction').textContent = 'お手本を再生中…';
+  $('roDetail').textContent = 'つづけて、いまの音が鳴ります。違いを探しながら聴いてみましょう。';
+  announceReadout();
+  playAuditionPhrase(audition, {
+    patch: auditionPatch(targetPatch),
+    onNoteOn: scheduleTargetGhostCapture(audition),
+    onDone: () => {
+      cancelTargetGhostCapture();
+      setAuditionTargetView(false);
+      compareTimer = setTimeout(() => {
+        compareTimer = null;
+        $('roAction').textContent = 'つづけて、いまの音…';
+        announceReadout();
+        playAuditionPhrase(audition, {
+          onDone: () => document.body.classList.remove('audition-lock'),
+        });
+      }, 400);
+    },
+  });
+}
+
+// 挑戦中のクエストの試聴フレーズと、お手本のパッチ。
+// レシピは、手順を終えた完成形がお手本になる（quest-engine.js が手順から導く）。実験にはお手本が無い
+function currentAudition() {
+  const q = lesson.quest;
+  if (!q) return null;
+  if (q.kind === 'challenge') {
+    const r = lesson.recipe;
+    return { audition: r.audition, target: Object.assign(defaultPatch(), r.init, r.target) };
+  }
+  return { audition: q.audition, target: q.kind === 'guide' ? questFinalPatch(q) : null };
+}
+
+// 試聴ボタンの並び。お手本のあるクエスト（レシピ・再現）は3つ、実験は「いまの音を聴く」だけ
+function buildAuditionButtons(audition, targetPatch) {
+  const buttons = [];
+  const add = (cls, label, onClick) => {
+    const b = el('button', cls, label);
+    b.type = 'button';
+    b.addEventListener('click', onClick);
+    buttons.push(b);
+  };
+  if (targetPatch) add('primary', 'お手本を聴く', () => auditionTarget(audition, targetPatch));
+  add(targetPatch ? null : 'primary', 'いまの音を聴く', () => auditionCurrent(audition));
+  if (targetPatch) add(null, '聴き比べ', () => auditionCompare(audition, targetPatch));
+  return buttons;
+}
+
+// ---- タブの切り替えと、画面の出し分け ----
+
+// 道のり・いまやることの帯・シンセ本体の表示を、いまの状態（タブ・挑戦中かどうか）に合わせる
+function syncTrainLayout() {
+  const train = lesson.view === 'make';
+  const home = train && !lesson.quest;
+  const wasHome = document.body.classList.contains('train-home');
+  document.body.classList.toggle('train-home', home);
+  $('trainHome').hidden = !home;
+  $('questCoach').hidden = !(train && lesson.quest);
+  $('lessonPanel').hidden = !(train && lesson.quest);
+  // 道のりの画面ではシンセ本体を隠している。表示に戻した直後は、大きさ0のまま止まっていた
+  // スコープの解像度と配線の線を合わせ直す
+  if (wasHome && !home) Viz.refreshLayout();
+  else Viz.updateGeometry();
+}
 
 function applyView(view) {
   const prev = lesson.view;
@@ -1009,8 +1183,10 @@ function applyView(view) {
   if (prev === 'make') {
     clearProximityFrames();
     markLessonRequiredParams([]);
-    if (lesson.idleTimer) clearTimeout(lesson.idleTimer);
-    Viz.clearTargetGhosts(); // さわるへ移ったらお手本の破線は不要
+    clearQuestFocus();
+    clearTimeout(lesson.idleTimer);
+    clearTimeout(questEvalTimer);
+    Viz.clearTargetGhosts(); // 「使う」へ移ったらお手本の破線は不要
   }
   exitAssignMode();
   lesson.view = view;
@@ -1018,25 +1194,35 @@ function applyView(view) {
   saveSettings();
   for (const [id, v] of [['viewPlay', 'play'], ['viewMake', 'make']]) {
     $(id).classList.toggle('on', view === v);
+    $(id).setAttribute('aria-pressed', String(view === v));
   }
   $('modeDesc').textContent = MODE_DESCRIPTIONS[view] || '';
+  applyThemeForView(); // 明るさはタブごとに覚えている
   updateIntroBanner();
-  $('lessonPanel').hidden = view === 'play';
-  renderLesson(); // renderMakeが挑戦中の状態（発展パラメーター表示等）を正しく反映する
+  syncTrainLayout();
+  renderLesson();
   if (view === 'play') restoreOnboardPrompt();
-  if (view === 'make' && lesson.recipe && !lesson.done) {
-    applyProximityFrames();
-    armStallTimer();
+  if (view === 'make' && lesson.quest && !lesson.done) {
+    if (lesson.recipe) {
+      applyProximityFrames();
+      armStallTimer();
+    } else {
+      applyQuestFocus();
+    }
   }
-  // バナー・レッスンパネルの表示切替でsignalRack/modRackの縦位置がずれるため、
+  // バナー・クエストの表示切替でラックの中身（発展ノブの表示）が変わるため、
   // オーバーレイの配線座標（ENV1→AMP線・LFOモジュレーション線）を計算し直す
   Viz.updateGeometry();
 }
 
 function renderLesson() {
+  renderTrainHome();
+  renderCoach();
   const body = $('lessonBody');
   body.innerHTML = '';
-  if (lesson.view === 'make') renderMake(body);
+  if (lesson.view !== 'make' || !lesson.quest) return;
+  if (lesson.quest.kind === 'challenge') renderChallenge(body);
+  else renderStepQuest(body);
 }
 
 // ---- 近さ枠: targetに関わる実ブロックの縁を、近づくほど太く・強く見せる（色は使わない） ----
@@ -1065,7 +1251,10 @@ function applyProximityFrames() {
 
 function setProximity(blockEl, closeness) {
   blockEl.style.borderWidth = (2 + closeness * 3.5) + 'px';
-  blockEl.style.boxShadow = closeness > 0.5 ? `0 0 ${(6 * closeness).toFixed(1)}px rgba(168,194,255,${(closeness * 0.5).toFixed(2)})` : 'none';
+  // 光の色は基調色（テーマの変数）から作る。濃さだけを近さに合わせて変える
+  blockEl.style.boxShadow = closeness > 0.5
+    ? `0 0 ${(6 * closeness).toFixed(1)}px color-mix(in srgb, var(--accent-soft) ${Math.round(closeness * 50)}%, transparent)`
+    : 'none';
 }
 
 function resetProximity(blockEl) {
@@ -1091,135 +1280,448 @@ function resetStallTimer() {
   armStallTimer();
 }
 
-// ---- 一覧・挑戦画面のレンダリング ----
+// ---- 道のりの画面（ランク・つづきから・地図・選んだクエスト） ----
 
-function renderMake(body) {
-  if (!lesson.recipe) {
-    markLessonRequiredParams([]);
-    clearProximityFrames();
-    const head = el('div', 'lesson-head');
-    head.appendChild(el('h2', null, 'つくる'));
-    head.appendChild(el('span', 'goal', 'お手本の音を聴いて、どうすれば同じ音になるか自分で考えながら作ります。'));
-    body.appendChild(head);
-    const cards = el('div', 'lesson-cards');
-    for (const r of RECIPES.slice().sort((a, b) => a.order - b.order)) {
-      const card = el('button', 'lesson-card');
-      card.type = 'button';
-      card.appendChild(el('div', 'lc-title', r.title));
-      card.appendChild(el('div', 'lc-goal', r.goal));
-      card.appendChild(el('div', 'lc-meta', DIFFICULTY_LABELS[r.difficulty] + (settings.recipesDone[r.id] ? '　完成済み' : '')));
-      card.addEventListener('click', () => startRecipe(r));
-      cards.appendChild(card);
+// ランクの印。シンセのノブの形で、外周の弧が「全クエストの点に対する、いまの点の割合」を示す
+function rankEmblem(rank) {
+  const frac = rank.total > 0 ? rank.points / rank.total : 0;
+  const wrap = el('div', `th-emblem rank-${rank.rank}`);
+  wrap.setAttribute('aria-hidden', 'true');
+  wrap.innerHTML = `
+    <svg viewBox="0 0 72 72">
+      <path class="em-track" d="${arcPath(30, -135, 135)}" stroke-width="6"/>
+      <path class="em-value" d="${arcPath(30, -135, -135 + 270 * frac)}" stroke-width="6"/>
+      <circle class="em-face" cx="36" cy="36" r="21"/>
+      <text class="em-letter" x="36" y="37">${rank.rank}</text>
+    </svg>`;
+  return wrap;
+}
+
+function rankBadge(rankLetter, small) {
+  return el('span', `rank-badge rank-${rankLetter}` + (small ? ' sm' : ''), rankLetter);
+}
+
+function cellStateText(state) {
+  return state === 'done' ? 'クリア済み' : state === 'next' ? 'つぎはここ' : 'まだ';
+}
+
+function renderTrainHome() {
+  const root = $('trainHome');
+  root.innerHTML = '';
+  if (lesson.view !== 'make' || lesson.quest) return;
+  const view = pathView();
+  const rank = playerRank();
+
+  // いちばん上: ランクと、つぎの一歩
+  const top = el('div', 'th-top');
+  top.appendChild(rankEmblem(rank));
+  const rankLine = el('div', `th-rank rank-${rank.rank}`);
+  rankLine.innerHTML = `シンセランク <b>${rank.rank}</b>`;
+  top.appendChild(rankLine);
+  const sub = el('div', 'th-rank-sub');
+  if (rank.rank === 'E') sub.textContent = '最初のクエストをクリアすると、D ランクになります。';
+  else if (rank.next) sub.innerHTML = `つぎの ${rank.next} ランクまで、あと <b>${rank.toNext}</b> ポイント。むずかしいクエストほど、多くたまります。`;
+  else sub.textContent = 'いちばん上のランクに到達しました。';
+  top.appendChild(sub);
+  const go = el('div', 'th-go');
+  if (view.next) {
+    const cell = questCell(view.next.id, view);
+    const info = questInfo(view.next, RECIPES);
+    const btn = el('button', 'btn-primary');
+    btn.type = 'button';
+    btn.id = 'thContinue';
+    btn.appendChild(el('span', null, view.done === 0 ? '▶ はじめる' : '▶ つづきから'));
+    btn.appendChild(el('small', null, `${cell.label} ${KIND_LABELS[view.next.kind]}「${info.title}」`));
+    btn.addEventListener('click', () => startQuest(view.next));
+    go.appendChild(btn);
+  } else {
+    go.appendChild(el('span', 'th-all', '全クエスト達成'));
+  }
+  const goal = el('span', 'th-goal');
+  goal.innerHTML = `ゴールまで <b>${view.done}</b> / ${view.total}`;
+  go.appendChild(goal);
+  top.appendChild(go);
+  root.appendChild(top);
+
+  // 地図: 章ごとの行
+  const selectedId = lesson.selected && questCell(lesson.selected, view)
+    ? lesson.selected
+    : (view.next ? view.next.id : view.rows[0].cells[0].quest.id);
+  const map = el('div', 'th-map');
+  view.rows.forEach((row, i) => {
+    const rowEl = el('div', 'th-row' + (row.total > 0 && row.done === row.total ? ' all' : ''));
+    rowEl.setAttribute('role', 'group');
+    rowEl.setAttribute('aria-label', `第${i + 1}章 ${row.chapter.title}（${row.done}/${row.total} クリア）`);
+    const name = el('div', 'th-row-name');
+    name.appendChild(el('span', 'num', String(i + 1)));
+    name.appendChild(document.createTextNode(row.chapter.title));
+    name.appendChild(el('small', null, row.chapter.sub));
+    rowEl.appendChild(name);
+    const cells = el('div', 'th-cells');
+    for (const cell of row.cells) {
+      const rankLetter = questRank(cell.quest, RECIPES);
+      const info = questInfo(cell.quest, RECIPES);
+      const b = el('button', `th-cell rank-${rankLetter} ${cell.state}`, String(cell.num));
+      b.type = 'button';
+      b.dataset.quest = cell.quest.id;
+      b.title = `${cell.label} ${KIND_LABELS[cell.quest.kind]}「${info.title}」`;
+      b.setAttribute('aria-pressed', String(cell.quest.id === selectedId));
+      b.setAttribute('aria-label',
+        `${cell.label} ${KIND_LABELS[cell.quest.kind]} ${rankLetter}ランク ${info.title}（${cellStateText(cell.state)}）`);
+      b.addEventListener('click', () => selectQuest(cell.quest.id));
+      cells.appendChild(b);
     }
-    body.appendChild(cards);
-    return;
+    rowEl.appendChild(cells);
+    rowEl.appendChild(el('div', 'th-row-count', `${row.done}/${row.total}`));
+    map.appendChild(rowEl);
+  });
+  root.appendChild(map);
+
+  // 色の意味（ランク＝難しさ。種類ごとに決まっている）
+  const legend = el('div', 'th-legend');
+  for (const [letters, kind] of [[['D'], 'learn'], [['C'], 'guide'], [['B', 'A', 'S'], 'challenge']]) {
+    const item = el('span');
+    for (const letter of letters) item.appendChild(rankBadge(letter, true));
+    item.appendChild(document.createTextNode(`${KIND_LABELS[kind]}: ${KIND_HINTS[kind]}`));
+    legend.appendChild(item);
+  }
+  root.appendChild(legend);
+
+  const detail = el('div');
+  detail.id = 'thDetail';
+  root.appendChild(detail);
+  renderQuestDetail(selectedId, view);
+}
+
+// 地図でマスを選ぶ。選んだクエストの説明と「はじめる」ボタンを下に出す
+function selectQuest(questId) {
+  lesson.selected = questId;
+  for (const b of document.querySelectorAll('#trainHome .th-cell')) {
+    b.setAttribute('aria-pressed', String(b.dataset.quest === questId));
+  }
+  renderQuestDetail(questId);
+}
+
+function renderQuestDetail(questId, view) {
+  const box = $('thDetail');
+  if (!box) return;
+  const cell = questCell(questId, view);
+  if (!cell) { box.innerHTML = ''; return; }
+  const q = cell.quest;
+  const info = questInfo(q, RECIPES);
+  const rankLetter = questRank(q, RECIPES);
+  box.className = `th-detail rank-${rankLetter}`;
+  box.innerHTML = '';
+  const head = el('div', 'th-detail-head');
+  head.appendChild(rankBadge(rankLetter));
+  head.appendChild(el('span', 'kind-tag', KIND_LABELS[q.kind]));
+  const title = el('span', 'th-detail-title');
+  title.appendChild(el('span', 'num', cell.label));
+  title.appendChild(document.createTextNode(info.title));
+  head.appendChild(title);
+  if (cell.state === 'done') head.appendChild(el('span', 'th-detail-state', '✓ クリア済み'));
+  else if (cell.state === 'next') head.appendChild(el('span', 'th-detail-state', 'つぎはここ'));
+  box.appendChild(head);
+  box.appendChild(el('div', 'th-detail-goal', `${info.goal}（${KIND_HINTS[q.kind]}）`));
+  const actions = el('div', 'th-detail-actions');
+  const start = el('button', cell.state === 'next' ? 'btn-primary' : 'btn-quiet',
+    cell.state === 'done' ? 'もう一度やる' : 'このクエストをはじめる');
+  start.type = 'button';
+  start.addEventListener('click', () => startQuest(q));
+  actions.appendChild(start);
+  box.appendChild(actions);
+}
+
+// ---- 挑戦中: いまやること（画面の上に残る帯） ----
+
+function renderCoach() {
+  const box = $('questCoach');
+  box.innerHTML = '';
+  const q = lesson.quest;
+  if (lesson.view !== 'make' || !q) return;
+  const cell = questCell(q.id);
+  const info = questInfo(q, RECIPES);
+  const rankLetter = questRank(q, RECIPES);
+  box.className = `rank-${rankLetter}`;
+  box.appendChild(rankBadge(rankLetter));
+
+  const main = el('div', 'coach-main');
+  main.appendChild(el('div', 'coach-title', `${cell ? cell.label + ' ' : ''}${KIND_LABELS[q.kind]}「${info.title}」`));
+  let say;
+  let note;
+  let noteClass = 'coach-note';
+  if (lesson.done) {
+    say = 'クリア！';
+    note = q.kind === 'challenge' ? lesson.recipe.insight : q.insight;
+    noteClass += ' ok';
+  } else if (q.kind === 'challenge') {
+    say = 'お手本を聴いて、同じ音を作りましょう';
+    note = lesson.mismatch === null
+      ? '「お手本を聴く」→ つまみを動かす →「答え合わせ」の順に進めます。'
+      : mismatchText(lesson.mismatch);
+  } else {
+    const step = q.steps[lesson.session.stepIdx];
+    say = step.say;
+    if (lesson.needPlay) {
+      note = 'つまみは合っています。鍵盤か「いまの音を聴く」で、音を鳴らして確かめましょう。';
+      noteClass += ' ok';
+    } else if (lesson.regressedTo !== null) {
+      note = 'お手本とずれているつまみがありました。このステップを、もう一度合わせましょう。';
+    } else if (lesson.lastLearned) {
+      note = `✓ ${lesson.lastLearned}`;
+      noteClass += ' ok';
+    } else {
+      note = q.intro;
+    }
+  }
+  main.appendChild(el('div', 'coach-say', say));
+  main.appendChild(el('div', noteClass, note));
+  box.appendChild(main);
+
+  const side = el('div', 'coach-side');
+  // 試聴ボタンは帯にも置く。手順や答え合わせの欄はシンセ本体の下にあり、スマートフォンでは
+  // ノブを回しながら押しに行けないため
+  const aud = currentAudition();
+  const acts = el('div', 'coach-actions');
+  const addAct = (label, title, onClick) => {
+    const b = el('button', 'btn-quiet', label);
+    b.type = 'button';
+    b.title = title;
+    b.addEventListener('click', onClick);
+    acts.appendChild(b);
+  };
+  if (aud.target) addAct('お手本', 'お手本を聴く', () => auditionTarget(aud.audition, aud.target));
+  addAct('♪ いまの音', 'いまの音を聴く', () => auditionCurrent(aud.audition));
+  side.appendChild(acts);
+  if (lesson.session) {
+    const s = lesson.session;
+    const dots = el('div', 'coach-dots');
+    q.steps.forEach((step, i) => {
+      dots.appendChild(el('i', stepState(s, i)));
+    });
+    side.appendChild(dots);
+    side.appendChild(el('div', 'coach-count',
+      s.finished ? `${q.steps.length} / ${q.steps.length}` : `ステップ ${s.stepIdx + 1} / ${q.steps.length}`));
+  }
+  box.appendChild(side);
+}
+
+// 帯の更新を短い点滅で知らせる（アニメーションを毎回リスタートさせる）
+function flashCoach() {
+  const box = $('questCoach');
+  box.classList.remove('flash');
+  void box.offsetWidth;
+  box.classList.add('flash');
+}
+
+// ステップの表示状態。戻されたあと（stepIdx < reached）は、先のステップも「済み」のまま見せる
+function stepState(session, i) {
+  if (session.finished) return 'done';
+  if (i === session.stepIdx) return 'now';
+  return i < session.reached ? 'done' : 'todo';
+}
+
+// ---- 挑戦中の表示（共通部品） ----
+
+// 見出し: ランク・種類・題名と、道のりへ戻るボタン
+function questHead(q) {
+  const cell = questCell(q.id);
+  const info = questInfo(q, RECIPES);
+  const rankLetter = questRank(q, RECIPES);
+  const head = el('div', `quest-head rank-${rankLetter}`);
+  head.appendChild(rankBadge(rankLetter));
+  head.appendChild(el('span', 'kind-tag', KIND_LABELS[q.kind]));
+  const h2 = el('h2');
+  if (cell) h2.appendChild(el('span', 'num', cell.label));
+  h2.appendChild(document.createTextNode(info.title));
+  head.appendChild(h2);
+  const back = el('button', 'btn-quiet', '道のりへ戻る');
+  back.type = 'button';
+  back.style.marginLeft = 'auto';
+  back.addEventListener('click', exitQuest);
+  head.appendChild(back);
+  return head;
+}
+
+// クリアの表示: 持ち帰る一言・ランクアップ・つぎの行き先
+function questDoneBox(insight) {
+  const wrap = el('div');
+  // クリア後も自由にノブを動かしてよい（できた音はそのまま使える）ため、以後の操作で
+  // 実態と食い違う表示（近さ枠・光らせる部品）は残さない
+  const sweep = el('div', 'sweep-line run');
+  sweep.appendChild(el('div', 'sweep-fill'));
+  wrap.appendChild(sweep);
+
+  const doneBox = el('div', 'lesson-done show');
+  doneBox.appendChild(el('div', 'ld-title', 'クエストクリア'));
+  doneBox.appendChild(el('div', 'ld-insight', insight));
+  if (lesson.rankUp) {
+    const up = el('div', `ld-rank up rank-${lesson.rankUp.to}`);
+    up.appendChild(document.createTextNode('ランクアップ'));
+    up.appendChild(rankBadge(lesson.rankUp.from, true));
+    up.appendChild(document.createTextNode('→'));
+    up.appendChild(rankBadge(lesson.rankUp.to));
+    doneBox.appendChild(up);
+  }
+  const nav = el('div', 'lesson-actions');
+  nav.style.justifyContent = 'center';
+  const view = pathView();
+  if (view.next) {
+    const cell = questCell(view.next.id, view);
+    const nextBtn = el('button', 'primary', `つぎのクエストへ（${cell.label} ${questInfo(view.next, RECIPES).title}）`);
+    nextBtn.type = 'button';
+    nextBtn.addEventListener('click', () => startQuest(view.next));
+    nav.appendChild(nextBtn);
+  }
+  const homeBtn = el('button', null, '道のりへ戻る');
+  homeBtn.type = 'button';
+  homeBtn.addEventListener('click', exitQuest);
+  nav.appendChild(homeBtn);
+  const playBtn = el('button', null, 'この音のまま「使う」へ');
+  playBtn.type = 'button';
+  playBtn.addEventListener('click', () => applyView('play'));
+  nav.appendChild(playBtn);
+  doneBox.appendChild(nav);
+  wrap.appendChild(doneBox);
+  return wrap;
+}
+
+// ---- 実験・レシピ: 手順を1つずつ進める ----
+
+function renderStepQuest(body) {
+  const q = lesson.quest;
+  const s = lesson.session;
+  body.appendChild(questHead(q));
+  body.appendChild(el('p', 'quest-goal', q.goal));
+  body.appendChild(el('p', 'quest-intro', q.intro));
+
+  const targetPatch = currentAudition().target;
+  const actions = el('div', 'lesson-actions');
+  for (const b of buildAuditionButtons(q.audition, targetPatch)) actions.appendChild(b);
+  body.appendChild(actions);
+  if (targetPatch && !s.finished) {
+    body.appendChild(el('div', 'ghost-note',
+      '点線＝お手本のスナップショット。「お手本を聴く」と波形・スペクトルに焼き付き、自分の音と重ねて見比べられます。'));
   }
 
+  if (s.finished) body.appendChild(questDoneBox(q.insight));
+
+  const list = el('ol', 'q-steps');
+  q.steps.forEach((step, i) => {
+    const state = stepState(s, i);
+    const li = el('li', `q-step ${state}` + (state === 'now' && lesson.regressedTo === i ? ' again' : ''));
+    if (state === 'now') li.setAttribute('aria-current', 'step');
+    li.appendChild(el('span', 'mark', state === 'done' ? '✓' : String(i + 1)));
+    li.appendChild(el('div', 'say', step.say));
+    if (state === 'done') li.appendChild(el('div', 'learned', step.learned));
+    list.appendChild(li);
+  });
+  body.appendChild(list);
+  if (!s.finished) {
+    body.appendChild(el('p', 'quest-note',
+      'つまみを動かして手を止めると、できたかどうかを自動で確かめます。光っている部品が、いま触るところです。'));
+  }
+}
+
+// つまみを動かしている最中に表示を切り替えると、指の下で画面が動いて操作しづらい。
+// 手が止まってから（少し待ってから）判定する
+let questEvalTimer = null;
+function scheduleQuestEval(delayMs) {
+  clearTimeout(questEvalTimer);
+  questEvalTimer = setTimeout(evaluateQuest, delayMs);
+}
+
+function evaluateQuest() {
+  questEvalTimer = null;
+  const q = lesson.quest;
+  if (lesson.view !== 'make' || !q || !lesson.session || lesson.session.finished) return;
+  // お手本の再生中は、エンジンのパッチが一時的にお手本へ差し替わっている。自分の音ではないので判定しない
+  // （再生が終わってから、次にノブを動かしたとき・音を鳴らしたときに判定される）
+  if (SynthEngine.auditioning) return;
+  // 音が鳴っている最中（鍵盤を押さえたまま・試聴フレーズの再生中）なら「鳴らして確かめた」に数える。
+  // 鍵盤を押さえたまま次のステップへ進んだときに、押し直しを求めないため
+  if (SynthEngine.playing) lesson.session = questSessionEvent(lesson.session, 'play');
+  const patch = SynthEngine.getPatch();
+  const r = questSessionAdvance(q, lesson.session, patch);
+  lesson.session = r.session;
+  const needPlay = !r.session.finished && stepWaitsForSound(q.steps[r.session.stepIdx], patch, r.session.events);
+  if (r.completed.length === 0 && r.regressedTo === null) {
+    // ステップは進まなかったが、「あとは鳴らすだけ」の状態に入った・抜けたときは帯の文言だけ更新する
+    if (needPlay !== lesson.needPlay) {
+      lesson.needPlay = needPlay;
+      renderCoach();
+    }
+    return;
+  }
+  lesson.needPlay = needPlay;
+
+  const lastStep = q.steps[r.completed[r.completed.length - 1]];
+  if (lastStep) {
+    lesson.lastLearned = lastStep.learned;
+    if (lastStep.watch) Viz.pulseScope(lastStep.watch); // 説明の「どこを見るか」に合わせて表示を光らせる
+  }
+  lesson.regressedTo = r.regressedTo;
+  if (r.session.finished) {
+    completeQuest();
+  }
+  applyQuestFocus();
+  renderLesson();
+  flashCoach();
+  if (r.session.finished) {
+    announceStatus(`クエストクリア。${q.insight}`);
+  } else if (r.regressedTo !== null) {
+    announceStatus(`お手本とずれているつまみがありました。ステップ${r.regressedTo + 1}をもう一度合わせましょう。${q.steps[r.regressedTo].say}`);
+  } else {
+    announceStatus(`できました。${lastStep.learned}。つぎ: ${q.steps[r.session.stepIdx].say}`);
+  }
+}
+
+// つまみの条件はすべて満たしていて、あとは音を鳴らして確かめるだけの状態か
+function stepWaitsForSound(step, patch, events) {
+  const paramConds = questParamConds(step);
+  return paramConds.length > 0
+    && step.done.some((c) => c.ev)
+    && paramConds.every((c) => questCondMet(c, patch))
+    && !questStepMet(step, patch, events);
+}
+
+// 鍵盤や「いまの音を聴く」で、自分の音を鳴らした（「鳴らして確かめる」ステップの完了条件）
+function questOnPlay() {
+  if (lesson.view !== 'make' || !lesson.quest || !lesson.session || lesson.session.finished) return;
+  if (SynthEngine.auditioning) return; // お手本の再生は、自分で鳴らしたことに数えない
+  lesson.session = questSessionEvent(lesson.session, 'play');
+  // 鳴らした瞬間に表示を切り替えず、音を聴く間を少し置いてから進める
+  scheduleQuestEval(900);
+}
+
+// クリアの記録。ランクが上がったら、クリアの表示で知らせる
+function completeQuest() {
+  const before = playerRank().rank;
+  settings.recipesDone[lesson.quest.id] = true;
+  const after = playerRank().rank;
+  lesson.rankUp = before !== after ? { from: before, to: after } : null;
+  lesson.done = true;
+  saveSettings();
+  updateNavProgress();
+  clearProximityFrames();
+  markLessonRequiredParams([]);
+  if (lesson.idleTimer) clearTimeout(lesson.idleTimer);
+}
+
+// ---- 再現: お手本を耳で聴いて、答え合わせとヒントを頼りに自分で作る ----
+
+function renderChallenge(body) {
   const r = lesson.recipe;
-  const targetFull = Object.assign(defaultPatch(), r.init, r.target);
-  const head = el('div', 'lesson-head');
-  head.appendChild(el('h2', null, r.title));
-  head.appendChild(el('span', 'goal', r.goal));
-  body.appendChild(head);
+  const targetFull = currentAudition().target;
+  body.appendChild(questHead(lesson.quest));
+  body.appendChild(el('p', 'quest-goal', r.goal));
 
   const actions = el('div', 'lesson-actions');
-  const btnTarget = el('button', 'primary', 'お手本を聴く');
-  btnTarget.type = 'button';
-  btnTarget.addEventListener('click', () => {
-    // 再生中はエンジンのパッチがお手本に一時差し替わるため、ノブ操作をロックする
-    stopAudition();
-    // 一時パッチへ切り替える前に、直前まで作っていた音をデバウンスを待たず保存する
-    persistNow();
-    document.body.classList.add('audition-lock');
-    setAuditionTargetView(true);
-    playAuditionPhrase(r.audition, {
-      patch: targetFull,
-      onNoteOn: scheduleTargetGhostCapture(r.audition),
-      onDone: () => {
-        cancelTargetGhostCapture();
-        setAuditionTargetView(false);
-        document.body.classList.remove('audition-lock');
-      },
-    });
-  });
-  const btnCurrent = el('button', null, 'いまの音を聴く');
-  btnCurrent.type = 'button';
-  btnCurrent.addEventListener('click', () => { stopAudition(); playAuditionPhrase(r.audition); });
-  // 音色の記憶は数秒しか持たないため、お手本→いまの音を短い間隔で連続再生して
-  // 差をその場で聴き比べられるようにする
-  const btnCompare = el('button', null, '聴き比べ');
-  btnCompare.type = 'button';
-  btnCompare.addEventListener('click', () => {
-    stopAudition();
-    persistNow();
-    document.body.classList.add('audition-lock');
-    setAuditionTargetView(true);
-    $('roAction').textContent = 'お手本を再生中…';
-    $('roDetail').textContent = 'つづけて、いまの音が鳴ります。違いを探しながら聴いてみましょう。';
-    announceReadout();
-    playAuditionPhrase(r.audition, {
-      patch: targetFull,
-      onNoteOn: scheduleTargetGhostCapture(r.audition),
-      onDone: () => {
-        cancelTargetGhostCapture();
-        setAuditionTargetView(false);
-        compareTimer = setTimeout(() => {
-          compareTimer = null;
-          $('roAction').textContent = 'つづけて、いまの音…';
-          announceReadout();
-          playAuditionPhrase(r.audition, {
-            onDone: () => document.body.classList.remove('audition-lock'),
-          });
-        }, 400);
-      },
-    });
-  });
-  const btnBack = el('button', null, '一覧へ戻る');
-  btnBack.type = 'button';
-  btnBack.addEventListener('click', () => {
-    stopAudition();
-    Viz.clearTargetGhosts();
-    clearProximityFrames();
-    markLessonRequiredParams([]);
-    if (lesson.idleTimer) clearTimeout(lesson.idleTimer);
-    lesson.recipe = null;
-    renderLesson();
-  });
-  actions.appendChild(btnTarget);
-  actions.appendChild(btnCurrent);
-  actions.appendChild(btnCompare);
-  actions.appendChild(btnBack);
+  for (const b of buildAuditionButtons(r.audition, targetFull)) actions.appendChild(b);
   body.appendChild(actions);
 
   if (lesson.done) {
-    // 完成後も自由にノブを動かしてよい（できた音はそのまま使える）ため、
-    // ここで近さ枠・要求パラメーター表示は解除する。答え合わせの結果は
-    // 「できあがり」の見出しで既に伝わっているので、以後の操作で古い
-    // 「ズレなし」表示が実態と食い違ったまま残ることのないよう表示しない
-    clearProximityFrames();
-    markLessonRequiredParams([]);
-    const sweep = el('div', 'sweep-line run');
-    sweep.appendChild(el('div', 'sweep-fill'));
-    body.appendChild(sweep);
-
-    const doneBox = el('div', 'lesson-done show');
-    doneBox.appendChild(el('div', 'ld-title', 'できあがり'));
-    doneBox.appendChild(el('div', null, r.insight));
-    const nav = el('div', 'lesson-actions');
-    nav.style.justifyContent = 'center';
-    const nextRecipe = RECIPES.slice().sort((a, b) => a.order - b.order).find((x) => !settings.recipesDone[x.id] && x.id !== r.id);
-    if (nextRecipe) {
-      const nextBtn = el('button', 'primary', `次の課題へ（${nextRecipe.title}）`);
-      nextBtn.type = 'button';
-      nextBtn.addEventListener('click', () => startRecipe(nextRecipe));
-      nav.appendChild(nextBtn);
-    }
-    const playBtn = el('button', null, 'さわるで続ける');
-    playBtn.type = 'button';
-    playBtn.addEventListener('click', () => applyView('play'));
-    nav.appendChild(playBtn);
-    doneBox.appendChild(nav);
-    body.appendChild(doneBox);
+    body.appendChild(questDoneBox(r.insight));
     return;
   }
 
@@ -1320,44 +1822,95 @@ function doCheck() {
     : (lesson.lastDistance - dist > 0.02 ? 'closer' : (dist - lesson.lastDistance > 0.02 ? 'farther' : 'same'));
   lesson.lastDistance = dist;
   lesson.mismatch = off;
-  if (off.length === 0) {
-    lesson.done = true;
-    settings.recipesDone[lesson.recipe.id] = true;
-    saveSettings();
-    updateNavProgress();
-    if (lesson.idleTimer) clearTimeout(lesson.idleTimer);
-  }
+  if (off.length === 0) completeQuest();
   renderLesson();
+  if (off.length === 0) flashCoach();
   announceStatus(off.length === 0
-    ? `答え合わせ。できあがり。${lesson.recipe.insight}`
+    ? `答え合わせ。クエストクリア。${lesson.recipe.insight}`
     : `答え合わせ。${mismatchText(off)}`);
 }
 
-function startRecipe(r) {
+// ---- クエストの開始と終了 ----
+
+function startQuest(q) {
   stopAudition();
-  Viz.clearTargetGhosts(); // 前の課題のお手本が残っていると混ざって見えるため消す
-  SynthEngine.applyPatch(Object.assign(defaultPatch(), r.init));
-  refreshAfterPatchApply();
-  lesson.recipe = r;
+  clearTimeout(questEvalTimer);
+  Viz.clearTargetGhosts(); // 前のクエストのお手本が残っていると混ざって見えるため消す
+  clearProximityFrames();
+  markLessonRequiredParams([]);
+  const recipe = q.kind === 'challenge' ? RECIPES.find((r) => r.id === q.recipe) : null;
+  if (q.kind === 'challenge' && !recipe) return; // 内容の不整合（テストが検出する）。画面を壊さない
+  const init = (recipe ? recipe.init : q.init) || {};
+  const patch = Object.assign(defaultPatch(), init);
+  // 全体の音量は音色ではなく聴きやすさの設定。クエストを始めるたびに既定へ戻すと、
+  // 自分で合わせた音量が毎回変わってしまうので、クエストが指定しない限り引き継ぐ
+  if (!('master.gain' in init)) patch['master.gain'] = SynthEngine.getPatch()['master.gain'];
+  SynthEngine.applyPatch(patch);
+
+  lesson.quest = q;
+  lesson.recipe = recipe;
+  lesson.session = recipe ? null : questSessionStart(q);
+  lesson.regressedTo = null;
+  lesson.lastLearned = null;
+  lesson.needPlay = false;
   lesson.hints = [];
   lesson.mismatch = null;
   lesson.lastDistance = null;
   lesson.trend = null;
   lesson.done = false;
+  lesson.rankUp = null;
+  lesson.selected = null;
+
+  syncTrainLayout(); // 先にシンセ本体を表示してから、ノブの見た目と配線の線を合わせる
+  refreshAfterPatchApply();
   renderLesson();
-  applyProximityFrames();
-  armStallTimer();
-  $('roAction').textContent = `「${r.title}」を開始`;
-  $('roDetail').textContent = 'お手本を聴いて、どこがどう違うか自分の耳で確かめてみましょう。';
-  announceReadout();
+  if (recipe) {
+    applyProximityFrames();
+    armStallTimer();
+  } else {
+    applyQuestFocus();
+  }
+  window.scrollTo(0, 0);
+  const info = questInfo(q, RECIPES);
+  $('roAction').textContent = `${KIND_LABELS[q.kind]}「${info.title}」を開始`;
+  $('roDetail').textContent = recipe
+    ? 'お手本を聴いて、どこがどう違うか自分の耳で確かめてみましょう。'
+    : '画面の上の「いまやること」を、1つずつ進めます。光っている部品が、いま触るところです。';
+  announceStatus(`${KIND_LABELS[q.kind]}「${info.title}」を開始。${recipe ? 'お手本を聴いて、同じ音を作りましょう。' : q.steps[0].say}`);
 }
 
-// ノブが動くたびに呼ばれる。答え合わせやヒントの内容はここでは変えず、
-// 近さ枠（実ブロックの縁の強調）だけをその場で更新する
+// 道のりの画面へ戻る。作った音はそのまま残る（「使う」でも続けて触れる）
+function exitQuest() {
+  stopAudition();
+  clearTimeout(questEvalTimer);
+  Viz.clearTargetGhosts();
+  clearProximityFrames();
+  markLessonRequiredParams([]);
+  clearQuestFocus();
+  if (lesson.idleTimer) clearTimeout(lesson.idleTimer);
+  lesson.quest = null;
+  lesson.recipe = null;
+  lesson.session = null;
+  lesson.done = false;
+  lesson.rankUp = null;
+  lesson.selected = null;
+  syncTrainLayout();
+  renderLesson();
+  window.scrollTo(0, 0);
+  const next = $('thContinue');
+  if (next) next.focus({ preventScroll: true });
+}
+
+// ノブが動くたびに呼ばれる。再現は答え合わせやヒントの内容を変えず、近さ枠（実ブロックの縁の強調）
+// だけをその場で更新する。実験・レシピは、手が止まってからステップの完了を確かめる
 function lessonOnParamChange() {
-  if (lesson.view !== 'make' || !lesson.recipe || lesson.done) return;
-  resetStallTimer();
-  applyProximityFrames();
+  if (lesson.view !== 'make' || !lesson.quest || lesson.done) return;
+  if (lesson.recipe) {
+    resetStallTimer();
+    applyProximityFrames();
+  } else {
+    scheduleQuestEval(350);
+  }
 }
 
 // ---------- 表示モード（シンプル/フル）とテーマ ----------
@@ -1371,10 +1924,23 @@ function applyMode(mode) {
   saveSettings();
 }
 
-function applyTheme(theme) {
-  settings.theme = theme;
-  document.documentElement.dataset.theme = theme;
+// 明るさはタブごとに覚える（使う = settings.theme / 鍛える = settings.themeTrain）。
+// 既定は「使う」が暗い機材風、「鍛える」が明るい教材風で、どちらのタブにいるかがひと目で分かる
+function applyThemeForView() {
+  const root = document.documentElement;
+  root.dataset.theme = lesson.view === 'make' ? settings.themeTrain : settings.theme;
+  root.dataset.view = lesson.view;
   Viz.invalidateThemeCache(); // スコープ描画色のキャッシュを新テーマで引き直させる
+  // ホーム画面に追加したとき、端末の上端（ステータスバー）の色も画面に合わせる
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', getComputedStyle(root).getPropertyValue('--bg').trim());
+}
+
+// いま開いているタブの明るさだけを切り替える
+function toggleTheme() {
+  const key = lesson.view === 'make' ? 'themeTrain' : 'theme';
+  settings[key] = settings[key] === 'dark' ? 'light' : 'dark';
+  applyThemeForView();
   saveSettings();
 }
 
@@ -1442,7 +2008,7 @@ document.addEventListener('pointerdown', (e) => {
 
 $('modeSimple').addEventListener('click', () => applyMode('simple'));
 $('modeFull').addEventListener('click', () => applyMode('full'));
-$('themeBtn').addEventListener('click', () => applyTheme(settings.theme === 'dark' ? 'light' : 'dark'));
+$('themeBtn').addEventListener('click', toggleTheme);
 $('viewPlay').addEventListener('click', () => applyView('play'));
 $('viewMake').addEventListener('click', () => applyView('make'));
 $('introGo').addEventListener('click', () => {
@@ -1458,8 +2024,7 @@ $('introClose').addEventListener('click', () => {
 updateNavProgress();
 
 applyMode(settings.mode);
-applyTheme(settings.theme);
-applyView(settings.view);
+applyView(settings.view); // タブに合わせた明るさ（applyThemeForView）もここで反映される
 Viz.init();
 updateModRing();
 
