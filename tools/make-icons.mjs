@@ -5,10 +5,17 @@
 //
 // 絵柄は、アプリの OSC A にある「テーブル」の表示と同じ（全フレームを奥へ重ねて並べ、今の位置を明るく描く）。
 // 波の形・置き場所は wavetables.js の関数を、色は styles.css の暗い画面の変数を、そのまま使う。
-// 線の太さだけはアイコン用に太くしている（タブのアイコンは 32px 以下まで縮むので、画面の 1〜2px の線では消える）。
+// アイコン用に変えているのは4つ: 線を太くする（タブのアイコンは 32px 以下まで縮むので、画面の 1〜2px の線では消える）／
+// 地を、表示の暗い緑ではなくアプリの背景の紺にする（マニフェストの background_color と同じ）／
+// 奥のフレームほど地の色に近づける／明るい線のまわりをにじませる。
 // 雰囲気は Serum 2 の立体表示（緑の線を奥へ重ね、選んでいる1枚を明るく描く）に寄せた。ロゴや文字は写していない。
 // 2026-11-29 に、本人が3案（この重なり／見出しの帯と緑の表示つき／表示の中にノコギリ1本）から、この絵柄を選んだ。
+//
+// 絵を変えたら、書き出しのあとに表示される名前（icon-192.png?v=… など）を、manifest.webmanifest・index.html・sw.js に
+// 書き写す。?v= のあとは、ファイルの中身から作る目印。Chrome は、マニフェストのアイコンの URL が前と同じだと、
+// 入れてあるアプリのアイコンを取り直さないので、絵と一緒に URL も変える。書き忘れは test/assets.test.mjs が検出する。
 
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,22 +42,24 @@ const SUPERSAMPLE = 4;       // 何倍の大きさで描いてから縮めるか
 const WAVE_POINTS = 256;     // 波1本を描く点の数（アプリの表示と同じ）
 const SAFE_RADIUS = 0.4;     // maskable: 端末が丸や角丸に切り抜いても残る、中央の円（直径80%）
 const MASKABLE_SCALE = 0.76; // maskable: 絵をその円の中へ縮める割合
-const SAFE_TOLERANCE = 8;    // 円の外で「地と同じ色」とみなす差（256段階。にじみの裾は見えないので許す）
+const SAFE_TOLERANCE = 8;    // 円の外で「地と同じ色」とみなす差（256段階のうち。にじみの裾は、この差より薄ければ許す）
 
 // ---- アプリと同じ波・置き場所・色 ----
 
 const wt = createContext({});
 runInContext(readFileSync(join(ROOT, 'wavetables.js'), 'utf8'), wt);
 
-// styles.css の暗い画面の変数を読む（アプリの色を変えたら、作り直すだけでアイコンも合う）
+// styles.css の暗い画面の変数を読む（アプリの色を変えたら、作り直すだけでアイコンも合う）。
+// 注釈の中に残した古い色は読まない。同じ名前が2回あれば、あとに書いたほうを使う（CSS と同じ決まり）
 function themeColors() {
-  const css = readFileSync(join(ROOT, 'styles.css'), 'utf8');
-  const dark = css.match(/:root\[data-theme="dark"\]\s*\{([\s\S]*?)\n\}/);
+  const css = readFileSync(join(ROOT, 'styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const dark = css.match(/:root\[data-theme=["']dark["']\]\s*\{([^}]*)\}/);
   if (!dark) throw new Error('styles.css に暗い画面の変数（:root[data-theme="dark"]）が見つからない');
   const pick = (name) => {
-    const m = dark[1].match(new RegExp('(?<![\\w-])' + name + ':\\s*#([0-9A-Fa-f]{6})\\b'));
-    if (!m) throw new Error(`styles.css に ${name}（6桁の色）が見つからない`);
-    return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16) / 255);
+    const found = [...dark[1].matchAll(new RegExp('(?<![\\w-])' + name + '\\s*:\\s*#([0-9A-Fa-f]{6})\\b', 'g'))];
+    if (!found.length) throw new Error(`styles.css に ${name}（6桁の色）が見つからない`);
+    const value = found[found.length - 1][1];
+    return [0, 2, 4].map((i) => parseInt(value.slice(i, i + 2), 16) / 255);
   };
   return { bg: pick('--bg'), wave: pick('--scope-wave'), frame: pick('--wt-frame') };
 }
@@ -179,7 +188,8 @@ function render(size, { maskable = false, artless = false } = {}) {
   return downsample(img, size);
 }
 
-// maskable: 中央の円の外に、地と違う色の点が無いことを確かめてから返す（切り抜かれても絵が欠けない）
+// maskable: 中央の円の外に、絵が出ていないことを確かめてから返す（切り抜かれても絵が欠けない）。
+// 「出ていない」= 地の色との差が SAFE_TOLERANCE 以下。線や塗りは円の中に収め、目に見えないにじみの裾だけを許す
 function renderMaskable(size) {
   const art = render(size, { maskable: true });
   const plain = render(size, { maskable: true, artless: true });
@@ -264,26 +274,32 @@ function encodePng({ size, data }) {
 
 // ---- 実行 ----
 
+// 参照に付ける目印（ファイルの中身が変われば、必ず変わる）
+function iconVersion(png) {
+  return createHash('sha256').update(png).digest('hex').slice(0, 8);
+}
+
 function main() {
   const args = process.argv.slice(2);
   const at = args.indexOf('--out');
+  const out = at >= 0 ? args[at + 1] : null;
   const extra = args.filter((_, i) => at < 0 || (i !== at && i !== at + 1));
-  if (extra.length || (at >= 0 && !args[at + 1])) {
+  // 「--」で始まる値は、指定の書きまちがいとみなす（そういう名前のフォルダーへ出すときは ./--名前 と書く）
+  if (extra.length || (at >= 0 && (!out || out.startsWith('--')))) {
     console.error('使い方: node tools/make-icons.mjs [--out <フォルダー>]');
     process.exit(1);
   }
-  const outDir = at >= 0 ? resolve(args[at + 1]) : ROOT;
-  mkdirSync(outDir, { recursive: true });
+  const outDir = out ? resolve(out) : ROOT;
+  // 3枚とも描き終えて、点検も通ってから書き出す（途中で止まって、新しい絵と古い絵が混ざった状態を残さない）
   const files = [
-    ['icon-192.png', () => render(192)],
-    ['icon-512.png', () => render(512)],
-    ['icon-512-maskable.png', () => renderMaskable(512)],
-  ];
-  for (const [name, make] of files) {
-    const png = encodePng(make());
-    writeFileSync(join(outDir, name), png);
-    console.log(`${name}  ${png.length} バイト`);
-  }
+    ['icon-192.png', render(192)],
+    ['icon-512.png', render(512)],
+    ['icon-512-maskable.png', renderMaskable(512)],
+  ].map(([name, image]) => [name, encodePng(image)]);
+  mkdirSync(outDir, { recursive: true });
+  for (const [name, png] of files) writeFileSync(join(outDir, name), png);
+  console.log('書き出した。manifest.webmanifest・index.html・sw.js には、この名前で書く:');
+  for (const [name, png] of files) console.log(`  ${name}?v=${iconVersion(png)}  （${png.length} バイト）`);
 }
 
 main();
