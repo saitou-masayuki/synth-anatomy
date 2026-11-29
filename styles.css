@@ -559,6 +559,25 @@ body.audition-target .quest-target { display: none; }
 .coach-details p { margin: 6px 0; }
 .coach-progress { gap: 10px; }
 .coach-more { padding: 4px 9px; font-size: 12px; }
+/* 「聞く」と「説明」は、並べてひとまとまりにする */
+.coach-tools { display: inline-flex; gap: 6px; }
+/* Claude に聞く: 帯の中の欄。開いたときだけ出る。
+   答えの欄は高さを決めておく（答えが流れてくるたびに帯が伸びると、下のシンセが動いて読みにくい） */
+.coach-ask { grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: 8px; }
+.ask-form { display: flex; gap: 6px; align-items: stretch; }
+.ask-input {
+  flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--panel-2); color: var(--text); font-family: inherit;
+  font-size: 16px; /* 16px より小さいと、iPhone は入力のたびに画面を拡大する */
+}
+.ask-input::placeholder { color: var(--text-faint); opacity: 1; }
+.ask-input:focus-visible { outline: 2px dashed var(--text); outline-offset: 2px; }
+.ask-input:disabled { opacity: .55; }
+.ask-answer {
+  margin: 8px 0 2px; height: 6.4em; overflow-y: auto; font-size: 13.5px; line-height: 1.6;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.ask-answer.note { color: var(--text-dim); }
 #questCoach .coach-side { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
 .coach-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .coach-actions .btn-quiet { padding: 6px 11px; font-size: 12.5px; white-space: nowrap; }

@@ -1511,6 +1511,7 @@ function syncTrainLayout() {
   document.body.classList.toggle('train-home', home);
   $('trainHome').hidden = !home;
   $('questCoach').hidden = !(train && lesson.quest);
+  askSync(); // クエストが替わった・道のりへ戻った・「使う」へ移ったら、「聞く」の欄を片付ける
   $('readout').hidden = train;
   // 挑戦中のクエストで触るノブは、かんたん表示でも出しておく（クエストを抜けたら元の表示に戻す）
   markLessonRequiredParams(questVisibleParamIds());
@@ -1833,7 +1834,10 @@ function syncStepChips(step, chips) {
 function renderCoach() {
   const box = $('questCoach');
   const focusKey = captureFocus(box);
-  box.innerHTML = '';
+  // 「聞く」の欄（ask.panel）は消さずに残し、ほかの部品はその手前に入れ直す。
+  // 欄まで作り直すと、入力中の文字・変換中の日本語・流れている途中の答えが消える
+  for (const node of [...box.childNodes]) if (node !== ask.panel) node.remove();
+  const put = (node) => box.insertBefore(node, ask.panel);
   const q = lesson.quest;
   if (lesson.view !== 'make' || !q) return;
   const cell = questCell(q.id);
@@ -1842,7 +1846,7 @@ function renderCoach() {
   box.className = `rank-${rank}`;
   const badge = rankBadge(rank);
   badge.setAttribute('aria-label', KIND_LABELS[q.kind] + ' ' + rank);
-  box.appendChild(badge);
+  put(badge);
   const main = el('div', 'coach-main');
   main.appendChild(el('h2', 'coach-title', `${cell.label} ${info.title}`));
   const step = lesson.session && q.steps[lesson.session.stepIdx];
@@ -1893,7 +1897,7 @@ function renderCoach() {
     row.appendChild(document.createTextNode('　' + hint.text));
     details.appendChild(row);
   }
-  box.appendChild(main);
+  put(main);
 
   const side = el('div', 'coach-side');
   const acts = el('div', 'coach-actions');
@@ -1941,6 +1945,16 @@ function renderCoach() {
     progress.appendChild(dots);
     progress.appendChild(el('span', 'sr-only', `ステップ ${Math.min(s.stepIdx + 1, q.steps.length)} / ${q.steps.length}`));
   }
+  // 「聞く」（Claude に質問する欄を開く）と「説明」は、並べてひとまとまりにする
+  const tools = el('span', 'coach-tools');
+  const askBtn = el('button', 'btn-quiet coach-more', '聞く');
+  askBtn.id = 'coachAskBtn';
+  askBtn.type = 'button';
+  askBtn.setAttribute('aria-label', '聞く（Claude に質問する）');
+  askBtn.setAttribute('aria-controls', 'coachAsk');
+  askBtn.setAttribute('aria-expanded', String(ask.open));
+  askBtn.addEventListener('click', toggleAsk);
+  tools.appendChild(askBtn);
   const more = el('button', 'btn-quiet coach-more', '説明');
   more.id = 'coachMore';
   more.type = 'button';
@@ -1960,10 +1974,11 @@ function renderCoach() {
     Viz.updateGeometry();
   });
   showDetails();
-  progress.appendChild(more);
+  tools.appendChild(more);
+  progress.appendChild(tools);
   side.appendChild(progress);
-  box.appendChild(side);
-  box.appendChild(details);
+  put(side);
+  put(details);
   syncLoopButton();
   if (chips) syncStepChips(step, chips);
   restoreFocus(box, focusKey);
@@ -2293,6 +2308,252 @@ function lessonOnParamChange() {
     scheduleQuestEval(350);
   }
 }
+
+// ---------- Claude に聞く（分からない言葉や、今の画面で起きていることを聞く） ----------
+//
+// 帯の「聞く」で開く欄。質問は、同じ場所の中継（/api/ask。functions/api/ask.js）を通って Claude へ届く。
+// 画面には API の鍵を置かない。中継が無い場所（手元の確認用サーバーなど）・未設定・オフライン・回数の上限は、
+// 欄の中の短い文で知らせる（黙って失敗しない）。
+//
+// 入力欄と答えの欄は、帯の描き直し（renderCoach）のたびに作り直さず、同じ要素を使い続ける。
+// 作り直すと、入力中の文字・変換中の日本語・流れている途中の答えが消える。
+// 文章の組み立てと応答の読み取りは ask-engine.js（純粋関数。テスト済み）。
+const ASK_ENDPOINT = 'api/ask';
+
+const ask = {
+  panel: null, form: null, input: null, send: null, answer: null,
+  open: false,
+  questId: null,    // この欄を使っているクエスト。替わったら、中身を消して閉じる
+  status: null,     // 使えるか: null（未確認）| 'checking' | 'ready' | 'limit' | 'unavailable' | 'offline'
+  busy: false,      // 答えを待っている・流れている
+  composing: false, // 日本語入力の変換中
+  abort: null,      // 今の通信を止めるための AbortController
+};
+
+function buildAskPanel() {
+  const panel = el('div', 'coach-ask');
+  panel.id = 'coachAsk';
+  panel.hidden = true;
+  const form = el('form', 'ask-form');
+  const input = el('input', 'ask-input');
+  input.id = 'askInput';
+  input.type = 'text';
+  input.maxLength = ASK_Q_MAX;
+  input.autocomplete = 'off';
+  input.enterKeyHint = 'send';
+  input.setAttribute('aria-label', 'Claude に質問');
+  const send = el('button', 'btn-go', '送る');
+  send.id = 'askSend';
+  send.type = 'submit';
+  const answer = el('p', 'ask-answer');
+  answer.id = 'askAnswer';
+  form.appendChild(input);
+  form.appendChild(send);
+  panel.appendChild(form);
+  panel.appendChild(answer);
+  $('questCoach').appendChild(panel);
+  Object.assign(ask, { panel, form, input, send, answer });
+
+  // 送信は form の submit で受ける（Enter でも「送る」でも同じ道を通る）。
+  // 日本語入力の変換を確定する Enter では送らない。Safari は確定の Enter より先に compositionend を出すので、
+  // 「変換が終わった」は少し遅らせて受け取る
+  input.addEventListener('compositionstart', () => { ask.composing = true; });
+  input.addEventListener('compositionend', () => { setTimeout(() => { ask.composing = false; }, 0); });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!ask.busy && !ask.composing) askSubmit();
+  });
+  // 答えが流れている間、ボタンは「止める」になる（その間は type を button にするので、Enter では止まらない）
+  send.addEventListener('click', () => { if (ask.busy) askStop(); });
+  // つながり直したら確かめ直し、切れたらすぐ知らせる
+  window.addEventListener('offline', () => { if (ask.open && !ask.busy) askSetStatus('offline'); });
+  window.addEventListener('online', () => {
+    if (!ask.open || ask.status !== 'offline') return;
+    ask.status = null;
+    askShow('', false);
+    askRender();
+    askCheck();
+  });
+}
+
+// 今の画面の状態（ask-engine.js の askContextText / askPlaceholder へ渡す）。
+// ノブの値は自分の音から取る。お手本の試聴中は音源の値がお手本に、見本の最中は実演の値に差し替わっているので、
+// 自分の音（SynthEngine.ownPatch。見本の最中は、始める前に控えた demo.restore）を使う。
+// お手本の値・まだ開いていないヒントは、ここでは渡すが、askContextText が読まない（test/ask-engine.test.mjs）
+function askState() {
+  const q = lesson.quest;
+  if (lesson.view !== 'make' || !q) return null;
+  const cell = questCell(q.id);
+  return {
+    label: cell ? cell.label : '',
+    title: questInfo(q, RECIPES).title,
+    kindLabel: KIND_LABELS[q.kind],
+    quest: q,
+    recipe: lesson.recipe,
+    session: lesson.session,
+    lastStep: lesson.lastStep,
+    hideNote: lesson.regressedTo !== null,
+    hints: lesson.hints,
+    mismatch: lesson.mismatch ? lesson.mismatch.map((block) => BLOCK_LABELS[block]) : null,
+    stray: lesson.stray.length ? strayNames() : [],
+    done: lesson.done,
+    patch: demo.restore || SynthEngine.ownPatch,
+  };
+}
+
+// 答えの欄に文字を出す。必ず文字として描く（Claude の答えを HTML として解釈させない）。
+// note は、答えではない知らせ（使えない理由・待っている印）
+function askShow(text, note) {
+  ask.answer.textContent = text;
+  ask.answer.classList.toggle('note', !!note);
+}
+
+// 欄の部品を、今の状態に合わせる
+function askRender() {
+  const blocked = ask.status === 'unavailable' || ask.status === 'offline' || ask.status === 'limit';
+  ask.send.textContent = ask.busy ? '止める' : '送る';
+  ask.send.type = ask.busy ? 'button' : 'submit';
+  ask.send.disabled = blocked && !ask.busy;
+  const hadFocus = document.activeElement === ask.input;
+  ask.input.disabled = blocked;
+  ask.input.placeholder = askPlaceholder(askState());
+  // 使えないと分かって入力欄を止めたとき、フォーカスが行き場を失わないよう「聞く」のボタンへ戻す
+  if (hadFocus && blocked && $('coachAskBtn')) $('coachAskBtn').focus({ preventScroll: true });
+}
+
+function askSetStatus(status) {
+  ask.status = status;
+  if (status !== 'ready' && !ask.busy) {
+    const text = askMessage(status);
+    askShow(text, true);
+    announceStatus(text);
+  }
+  askRender();
+}
+
+// 使えるかどうかを確かめる（費用はかからない）。使えると分かったあとは、開くたびには確かめない
+async function askCheck() {
+  if (ask.status === 'ready' || ask.status === 'checking') return;
+  if (navigator.onLine === false) {
+    askSetStatus('offline');
+    return;
+  }
+  ask.status = 'checking';
+  let status;
+  try {
+    const res = await fetch(ASK_ENDPOINT, { cache: 'no-store', headers: { Accept: 'application/json' } });
+    status = askStatusOf(res.status, res.headers.get('Content-Type'), await res.text());
+  } catch (err) {
+    status = navigator.onLine === false ? 'offline' : 'unavailable';
+  }
+  if (ask.status !== 'checking') return; // 待っている間に、欄が片付けられた・別の結果が入った
+  askSetStatus(status);
+}
+
+function toggleAsk() {
+  ask.open = !ask.open;
+  ask.panel.hidden = !ask.open;
+  const button = $('coachAskBtn');
+  if (button) button.setAttribute('aria-expanded', String(ask.open));
+  Viz.updateGeometry(); // 帯の高さが変わる
+  if (!ask.open) return;
+  askRender();
+  askCheck();
+  if (!ask.input.disabled) ask.input.focus({ preventScroll: true });
+}
+
+function askStop() {
+  if (ask.abort) ask.abort.abort();
+}
+
+// 質問を送り、流れてくる答えを、届いた順に欄へ出す
+async function askSubmit() {
+  const q = askCleanQuestion(ask.input.value);
+  if (!q || ask.busy) return;
+  if (navigator.onLine === false) {
+    askSetStatus('offline');
+    return;
+  }
+  const controller = new AbortController();
+  ask.abort = controller;
+  ask.busy = true;
+  askShow('…', true);
+  askRender();
+  let state = askApply(null, null);
+  let stopped = false;
+  try {
+    const res = await fetch(ASK_ENDPOINT, {
+      method: 'POST', cache: 'no-store', signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ q, ctx: askContextText(askState()) }),
+    });
+    const type = res.headers.get('Content-Type');
+    if (!askIsStream(res.status, type) || !res.body) {
+      state = askApply(state, { error: askPostFailure(res.status, type, await res.text()) });
+    } else {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let carry = '';
+      while (!state.done && !state.error) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const fed = askFeed(carry, decoder.decode(value, { stream: true }));
+        carry = fed.carry;
+        for (const event of fed.events) state = askApply(state, event);
+        if (state.text && ask.abort === controller) askShow(state.text, false);
+      }
+      reader.cancel().catch(() => {});
+      state = askFinish(state);
+    }
+  } catch (err) {
+    stopped = controller.signal.aborted; // 「止める」を押した・クエストを替えた
+    if (!stopped) {
+      const kind = navigator.onLine === false ? 'offline' : (state.text ? 'broken' : 'unavailable');
+      state = { text: state.text, done: false, cut: false, error: kind };
+    }
+  }
+  if (ask.abort !== controller) return; // クエストが替わって欄が片付けられた。この答えは、もう出さない
+  ask.abort = null;
+  ask.busy = false;
+
+  let text = state.text;
+  let note = false;
+  if (!stopped && state.error) {
+    // 断られたとき・答えの文字が無いときは、理由だけを出す。途中まで届いていたら、その下に理由を足す
+    const reason = askMessage(state.error);
+    note = state.error === 'refusal' || !state.text;
+    text = note ? reason : state.text + '\n' + reason;
+  } else if (!stopped && state.cut) {
+    text += '…';
+  }
+  askShow(text, note);
+  if (state.error === 'limit' || state.error === 'offline') ask.status = state.error;
+  else if (state.error === 'unavailable') ask.status = null; // 次に開いたとき、もう一度確かめる
+  if (!stopped && !state.error) ask.input.value = '';
+  askRender();
+  if (text) announceStatus(text);
+}
+
+// クエストが替わった・道のりへ戻った・「使う」へ移ったときは、通信を止めて欄を片付ける（syncTrainLayout が呼ぶ）
+function askSync() {
+  const id = lesson.view === 'make' && lesson.quest ? lesson.quest.id : null;
+  if (id === ask.questId) return;
+  ask.questId = id;
+  if (ask.abort) {
+    const controller = ask.abort;
+    ask.abort = null;
+    controller.abort();
+  }
+  ask.busy = false;
+  ask.open = false;
+  ask.panel.hidden = true;
+  ask.input.value = '';
+  askShow('', false);
+  if (ask.status !== 'ready') ask.status = null;
+  askRender();
+}
+
+buildAskPanel();
 
 // ---------- 表示モード（シンプル/フル）とテーマ ----------
 
