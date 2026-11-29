@@ -370,3 +370,39 @@ test('高さの合計は、課題ごとの許容幅で比べる（チューニ�
   assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': -92 }), []);
   assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': -90 }), ['oscA']);
 });
+
+test('高さの合否は合計で決める: 同じだけずれた音は、どのノブで作っても同じ結果になる（半音-1 と ファイン-100）', () => {
+  // ノブごとに比べると、半音1つのずれ（回転量 1/24）は許容幅の内側、ファイン100セントのずれは外側になり、
+  // 同じ高さの音なのに合否が分かれていた（Codex の監査の指摘）
+  const full = recipeFullTarget({ init: {}, target: { 'oscA.wave': 'square' } });
+  const judge = (overrides) => plain(recipeJudgeAll(Object.assign(defaultPatch(), { 'oscA.wave': 'square' }, overrides), full));
+  assert.deepEqual(judge({ 'oscA.semi': -1 }), ['oscA'], '半音1つ低い音が合格している');
+  assert.deepEqual(judge({ 'oscA.fine': -100 }), ['oscA']);
+  assert.deepEqual(judge({ 'oscA.semi': 1 }), ['oscA'], '半音1つ高い音が合格している');
+  assert.deepEqual(judge({ 'oscA.octave': 1, 'oscA.semi': -11 }), ['oscA'], '別のノブの組み合わせで作った、半音1つ高い音が合格している');
+  // 許容幅（既定は ±12セント）の内側は、どのノブで作っても合格
+  assert.deepEqual(judge({ 'oscA.fine': 12 }), []);
+  assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': -90 }), []);
+  assert.deepEqual(judge({ 'oscA.fine': 13 }), ['oscA']);
+  assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': -87 }), ['oscA']);
+});
+
+test('高さの近さも合計で決まる: 同じだけずれた音は同じ近さ、ずれが小さいほど近い', () => {
+  const full = recipeFullTarget({ init: {}, target: { 'oscA.wave': 'square' } });
+  const near = (overrides) => recipeBlockCloseness(Object.assign(defaultPatch(), { 'oscA.wave': 'square' }, overrides), full, 'oscA');
+  assert.equal(near({ 'oscA.semi': -1 }), near({ 'oscA.fine': -100 }));
+  assert.equal(near({ 'oscA.octave': 1 }), near({ 'oscA.semi': 12 }));
+  assert.ok(near({ 'oscA.fine': -30 }) > near({ 'oscA.fine': -60 }));
+  assert.ok(near({ 'oscA.fine': -60 }) > near({ 'oscA.semi': -1 }));
+  assert.equal(near({}), 1);
+  assert.equal(near({ 'oscA.octave': -1, 'oscA.semi': 12 }), 1);
+});
+
+test('高さの言い換えは、お手本のファインが端に近くても、ずれを許容幅の内側に丸め込まない', () => {
+  // お手本のファインが +95 のとき、+20セント高い音を「端（+100）で止める」と、差が5セントになって合格してしまう
+  const full = recipeFullTarget({ init: {}, target: { 'oscA.fine': 95 } });
+  const judge = (overrides) => plain(recipeJudgeAll(Object.assign(defaultPatch(), overrides), full));
+  assert.deepEqual(judge({ 'oscA.fine': 95 }), []);
+  assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': 15 }), ['oscA']);
+  assert.deepEqual(judge({ 'oscA.semi': 1, 'oscA.fine': -5 }), []);
+});

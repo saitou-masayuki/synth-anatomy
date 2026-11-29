@@ -78,7 +78,8 @@ function recipeRouteActive(patch) {
 //   5. LFOのサインと三角は、どちらもなめらかな往復で、耳では聴き分けにくい
 //   6. 深さの向き（プラス・マイナス）は、ノコギリ以外では揺れの始まりの位置がずれるだけ。LFOは鍵盤を
 //      押しても最初から揺れ直さないので、音の違いにならない（ノコギリだけは、上がる・下がるが入れ替わる）
-//   7. 音の高さは、オクターブ・半音・ファインの合計で決まる（オクターブ -1 と 半音 -12 は同じ高さ）
+//   7. 音の高さは、オクターブ・半音・ファインの合計で決まる（オクターブ -1 と 半音 -12 は同じ高さ）。
+//      合否も近さも合計で決める（合計がずれているときは、ずれの大きさをファインに寄せて表す）
 // tol は、高さの合計を比べるときの許容幅（つまみの回転量。ファインなら 0.04 で±8セント）
 function recipeEquivalentPatch(patch, target, tol) {
   let out = patch;
@@ -121,10 +122,21 @@ function recipeEquivalentPatch(patch, target, tol) {
     const cents = (p) => p['oscA.octave'] * 1200 + p['oscA.semi'] * 100 + p['oscA.fine'];
     const fine = paramById('oscA.fine');
     const allowed = (tol === undefined ? RECIPE_DEFAULT_TOL : tol) * (fine.max - fine.min);
-    if (Math.abs(cents(out) - cents(target)) <= allowed + 1e-9) {
-      set('oscA.octave', target['oscA.octave']);
-      set('oscA.semi', target['oscA.semi']);
+    const diff = cents(out) - cents(target);
+    // 高さは合計で比べる。オクターブと半音はお手本と同じ書き方に直し、合計のずれをファイン1つに寄せて表す。
+    // こうすると、同じだけずれた音は、どのノブで作っても同じ合否・同じ近さになる
+    // （ノブごとに比べると、半音1つのずれは許容幅の内側、ファイン100セントのずれは外側になり、合否が分かれる）
+    set('oscA.octave', target['oscA.octave']);
+    set('oscA.semi', target['oscA.semi']);
+    if (Math.abs(diff) <= allowed + 1e-9) {
       set('oscA.fine', target['oscA.fine']);
+    } else {
+      // ファインの端を超えるずれは、端で止める。お手本のファインが端に近いと、止めた値が許容幅に入ってしまうので、
+      // お手本から遠いほうの向きへ寄せる
+      const toward = clampParam('oscA.fine', target['oscA.fine'] + diff);
+      const away = clampParam('oscA.fine', target['oscA.fine'] - diff);
+      const far = (v) => Math.abs(v - target['oscA.fine']);
+      set('oscA.fine', far(toward) >= far(away) ? toward : away);
     }
   }
   return out;

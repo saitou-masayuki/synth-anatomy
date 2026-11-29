@@ -716,6 +716,25 @@ test('「話し中の音」のお手本は、決まり（400Hz±20Hzを、0.5秒
   assert.equal(full['mod1.amt'], 1, '深さ100%で、休む側の音量が0になる');
   const hz = noteHz(r.audition.notes[0]) * Math.pow(2, full['oscA.octave'] + full['oscA.semi'] / 12);
   assert.ok(Math.abs(hz - 400) <= 20, `お手本のフレーズの高さ ${hz.toFixed(0)}Hz が、400Hz±20Hz の外`);
+  // 合格の境目でも、「鳴って、休む」と言える音になっている（既定の許容誤差だと、休む側に音量が1割残る深さ88%や、
+  // 0.36秒ごとに切り替わる1.4Hzが通っていた。Codex の監査の指摘）
+  const edge = (id, sign) => ctx.denormParam(id, ctx.normParam(id, full[id]) + sign * r.tol);
+  assert.ok(1 - edge('mod1.amt', -1) <= 0.07, `合格の境目の深さ ${edge('mod1.amt', -1).toFixed(2)} では、休む側の音量が残りすぎる`);
+  for (const sign of [-1, 1]) {
+    const half = 0.5 / edge('lfo1.rateHz', sign);
+    assert.ok(half > 0.4 && half < 0.62, `合格の境目の速さでは、鳴る・休むが ${half.toFixed(2)} 秒ずつになる`);
+  }
+});
+
+test('再現のお手本は、課題に出てこないノブを開始状態（init）で動かしておかない', () => {
+  // 課題に出てこないブロックがズレたときのヒントは「ダブルクリックで元に戻す」。戻る先は音源の最初の値なので、
+  // 開始状態で動かしてあるノブは、ヒントのとおりにしても直らない（Codex の監査の指摘。全体の音量は答え合わせに入らない）
+  for (const r of RECIPES) {
+    for (const id of Object.keys(r.init)) {
+      if (id === 'master.gain') continue;
+      assert.ok(id in r.target, `${r.id}: ${id} を開始状態で動かしているが、課題（target）に出てこない`);
+    }
+  }
 });
 
 test('「はじける音」のお手本は、公開されている作り方（矩形・サステイン0・ごく短いディケイ）のとおり', () => {
@@ -744,6 +763,15 @@ test('「高速アルペジオ」の完成形は、弾いた鍵盤の音と、�
   const centerCents = final['oscA.octave'] * 1200 + final['oscA.semi'] * 100 + final['oscA.fine'];
   assert.equal(centerCents - half, 0, '低い方の音が、弾いた鍵盤の高さになっていない');
   assert.equal(centerCents + half, 1200);
+  // 「2音の間は1オクターブ」と説明するので、つなぐ手順が深さも見る。合格の境目でも、間隔は半音1つ以内のずれ
+  // （つなぐだけで進めると、深さ38%＝912セントでも「ちょうど1オクターブ」と出ていた。Codex の監査の指摘）
+  const wire = q.steps.find((step) => step.done.some((c) => c.id === 'mod1.dst'));
+  const depth = wire.done.find((c) => c.id === 'mod1.amt');
+  assert.ok(depth && depth.op === 'near' && depth.value === 0.5, 'つなぐ手順が、深さを見ていない');
+  for (const sign of [-1, 1]) {
+    const amt = ctx.denormParam('mod1.amt', ctx.normParam('mod1.amt', depth.value) + sign * depth.tol);
+    assert.ok(Math.abs(amt * PITCH_RANGE * 2 - 1200) < 100, `合格の境目の深さ ${amt.toFixed(2)} では、間隔が ${(amt * PITCH_RANGE * 2).toFixed(0)} セントになる`);
+  }
   // 速さの手順は、合格の境目でも1秒に35回以上の切り替え（説明の「約40回」と言える範囲）
   const rate = q.steps.find((step) => step.done.some((c) => c.id === 'lfo1.rateHz')).done.find((c) => c.id === 'lfo1.rateHz');
   const edge = ctx.denormParam('lfo1.rateHz', ctx.normParam('lfo1.rateHz', rate.value) - rate.tol);
@@ -757,6 +785,15 @@ test('「動くアルペジオ」の完成形は、説明のとおり（カッ�
   assert.equal(final['mod1.dst'], 'filter.cutoff');
   assert.equal(Math.abs(final['mod1.amt']) * CUTOFF_RANGE, 2400, 'カットオフの動く幅が、上下に2オクターブずつではない');
   assert.equal(final['ampEnv.sustain'], 0);
+  // 「上下に2オクターブずつ動きます」と説明するので、つなぐ手順が深さも見る（深さ0%のままでは進めない）
+  const wire = q.steps.find((step) => step.done.some((c) => c.id === 'mod1.dst'));
+  const depth = wire.done.find((c) => c.id === 'mod1.amt');
+  assert.ok(depth && depth.op === 'near' && depth.value === 0.5, 'つなぐ手順が、深さを見ていない');
+  const low = ctx.denormParam('mod1.amt', ctx.normParam('mod1.amt', depth.value) - depth.tol);
+  assert.ok(low * CUTOFF_RANGE > 2000, `合格の境目の深さ ${low.toFixed(2)} では、動く幅が ${(low * CUTOFF_RANGE).toFixed(0)} セントしかない`);
+  // 「押さえていても、すぐに消える」と説明するので、サステインは消えたと言える範囲（2%以下）まで下げる
+  const sustain = q.steps.find((step) => step.done.some((c) => c.id === 'ampEnv.sustain')).done.find((c) => c.id === 'ampEnv.sustain');
+  assert.ok(sustain.value === 0 && sustain.tol <= 0.02);
   const rate = q.steps.find((step) => step.done.some((c) => c.id === 'lfo1.rateHz')).done.find((c) => c.id === 'lfo1.rateHz');
   for (const sign of [-1, 1]) {
     const edge = ctx.denormParam('lfo1.rateHz', ctx.normParam('lfo1.rateHz', rate.value) + sign * rate.tol);

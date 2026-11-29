@@ -387,6 +387,12 @@ function announceStatus(message) {
   }, 300);
 }
 
+// 待っている読み上げを取り消す。クエストを抜けたあとに、前の画面の案内（「見本を再生します」など）が読まれないようにする
+function cancelAnnounce() {
+  clearTimeout(srAnnounceTimer);
+  srAnnounceTimer = null;
+}
+
 function announceReadout() {
   const action = $('roAction').textContent.trim();
   const detail = $('roDetail').textContent.trim();
@@ -770,6 +776,9 @@ function setupKeyboardInput() {
     if (attr === null || attr === undefined) return;
     e.preventDefault();
     const note = Number(attr);
+    // お手本・見本の再生中は、エンジンの音が一時的に差し替わっている。そのまま鳴らすと、お手本の音色で
+    // 別の高さが鳴ってしまう。先に再生を止めて自分の音へ戻してから、押された鍵を鳴らす
+    if (document.body.classList.contains('audition-lock')) stopByUser();
     pointerHeld.set(e.pointerId, note);
     noteOn(note);
   });
@@ -807,19 +816,23 @@ function setupKeyboardInput() {
     // お手本・見本の再生中なら、それも止める（自動で鳴り始めた音を、キーボードだけで止められるようにする）
     if (e.code === 'Escape') {
       exitAssignMode();
-      if (SynthEngine.auditioning || demo.running) stopByUser();
+      // 聴き比べの後半（自分の音の番）は、エンジンの音が差し替わっていない。auditionKind でも見る
+      if (auditionKind || SynthEngine.auditioning || demo.running) stopByUser();
       return;
     }
     const t = e.target;
     if (t && t.tagName && /^(SELECT|INPUT|TEXTAREA)$/.test(t.tagName)) return;
-    // keyupは下の別リスナーで常に受け、試聴開始前から押されていたキーも解放できるようにする
-    if (document.body.classList.contains('audition-lock')) return;
     // 鍛えるの道のりの画面では、シンセ本体と鍵盤を隠している。見えない鍵盤がPCキーで鳴らないようにする
     if (document.body.classList.contains('train-home')) return;
-    if (e.code === 'KeyZ') { pcBase = Math.max(24, pcBase - 12); return; }
-    if (e.code === 'KeyX') { pcBase = Math.min(84, pcBase + 12); return; }
+    const locked = document.body.classList.contains('audition-lock');
+    // keyupは下の別リスナーで常に受け、試聴開始前から押されていたキーも解放できるようにする
+    if (e.code === 'KeyZ') { if (!locked) pcBase = Math.max(24, pcBase - 12); return; }
+    if (e.code === 'KeyX') { if (!locked) pcBase = Math.min(84, pcBase + 12); return; }
     const offset = PC_KEYMAP[e.code];
     if (offset === undefined || pcHeld.has(e.code)) return;
+    // お手本・見本の再生中に弾いたら、先に再生を止めて自分の音へ戻してから鳴らす（画面の鍵盤と同じ決まり。
+    // 止めずに鳴らすと、お手本の音色で鳴ってしまう）
+    if (locked) stopByUser();
     const note = pcBase + offset;
     pcHeld.set(e.code, note);
     noteOn(note);
@@ -1144,6 +1157,8 @@ function playAuditionPhrase(audition, opts) {
 
 // いま鳴らしている試聴の種類（'target' = 手本 / 'compare' = 聴き比べ）。鳴っている間、帯のボタンを「止める」に替える
 let auditionKind = null;
+// 「今の音」のフレーズが鳴り終わる時刻（performance.now() の値）。鳴っている間は、自動の見本を始めない
+let ownPhraseUntil = 0;
 
 // 試聴（お手本/いまの音）・くり返し・見本を中断し、UIロックも解除する
 function stopAudition() {
@@ -1154,6 +1169,7 @@ function stopAudition() {
   setAuditionTargetView(false);
   loopOn = false;
   auditionKind = null;
+  ownPhraseUntil = 0;
   SynthEngine.stopPhrase();
   stopDemo(); // 見本が書き換えたパッチも、ここで元へ戻す
   setAuditionLock(false);
@@ -1191,7 +1207,7 @@ function noteFlow(event) {
 // 再現では、次に押すボタンを1つだけ目立たせる（手本 → 聴き比べ → 答え合わせ → ヒント）。
 // 押すボタンが無いときは、ノブを触る番。お手本で動かすブロックの枠を、少しの間だけ光らせて知らせる
 function syncFlowButtons() {
-  const next = lesson.recipe && lesson.flow && !lesson.done
+  const next = lesson.view === 'make' && lesson.recipe && lesson.flow && !lesson.done
     ? questFlowNext(lesson.flow, HINT_LABELS.length - lesson.hints.length) : undefined;
   for (const [id, key] of [['coachTarget', 'target'], ['coachCompare', 'compare'], ['coachCheck', 'check'], ['coachHint', 'hint']]) {
     const b = $(id);
@@ -1255,7 +1271,10 @@ function auditionTarget(audition, targetPatch, onEnd) {
 function auditionCurrent(audition) {
   stopAudition();
   // 「いまの音を聴く」も、自分の音を鳴らして確かめたことに数える（音声が使えず再生が始まらなかったときは数えない）
-  if (playAuditionPhrase(audition) !== undefined) questOnPlay();
+  const total = playAuditionPhrase(audition);
+  if (total === undefined) return;
+  ownPhraseUntil = performance.now() + total; // 余韻まで含めた長さ
+  questOnPlay();
 }
 
 // 音色の記憶は数秒しか持たないため、お手本→いまの音を短い間隔で連続再生して
@@ -1282,6 +1301,7 @@ function auditionCompare(audition, targetPatch) {
           onDone: () => {
             setAuditionLock(false);
             auditionKind = null;
+            noteFlow('compare'); // 自分の音まで聴き終えたときに「聴き比べた」と数える（途中で止めたら数えない）
             syncAuditionButtons();
           },
         });
@@ -1290,7 +1310,7 @@ function auditionCompare(audition, targetPatch) {
   });
   if (started === undefined) { stopAudition(); return; } // 音声が使えない環境で、ロックだけが残らないようにする
   auditionKind = 'compare';
-  noteFlow('compare');
+  noteFlow('target'); // お手本は聴き始めた
   syncAuditionButtons();
 }
 
@@ -1599,9 +1619,10 @@ function scheduleAutoDemo(delayMs, tries) {
     if (document.hidden || SynthEngine.auditioning || demo.running) return;
     // ループで聴いている・つなぎ先を選んでいる途中の人には割り込まない（「見本」を押せば、いつでも出る）
     if (loopOn || document.body.classList.contains('assign-mode')) { skipAutoDemoForStep(); return; }
-    // 鍵盤を押さえている・ノブをつかんでいる間は、離すまで少し待つ（待っても離さなければ、出さない）
-    if (noteRefs.size > 0 || activeKnobDrags.size > 0) {
-      if ((tries || 0) >= 8) skipAutoDemoForStep();
+    // 鍵盤を押さえている・ノブをつかんでいる・「今の音」のフレーズが鳴っている間は、終わるまで待つ
+    // （見本は、鳴っている音を止めて始まる。聴いている途中の音を切らない）。10秒待っても終わらなければ、出さない
+    if (noteRefs.size > 0 || activeKnobDrags.size > 0 || performance.now() < ownPhraseUntil) {
+      if ((tries || 0) >= 20) skipAutoDemoForStep();
       else scheduleAutoDemo(500, (tries || 0) + 1);
       return;
     }
@@ -1646,6 +1667,7 @@ function applyView(view) {
   const prev = lesson.view;
   if (prev === view) return;
   stopAudition();
+  cancelAnnounce();
   if (prev === 'make') {
     clearProximityFrames();
     clearJudgeMarks();
@@ -2040,8 +2062,9 @@ function renderCoach() {
       details.appendChild(el('p', null, lesson.lastStep ? lesson.lastStep.learned : q.intro));
     }
   }
-  // 再現では、事実が答えの手がかりになるので、クリアするまで出さない（決まりは questShowsFact）
-  if (used && used.fact && questShowsFact(q, lesson.done)) {
+  // 再現では、事実が答えの手がかりになるので、クリアするまで出さない（決まりは questShowsFact）。
+  // クリアしたあとは、上の見える行に出しているので、ここには重ねて出さない
+  if (used && used.fact && !lesson.done && questShowsFact(q, false)) {
     const row = el('p', 'used-fact');
     row.appendChild(el('b', null, used.tag));
     row.appendChild(document.createTextNode('　' + used.fact));
@@ -2079,12 +2102,14 @@ function renderCoach() {
     // 再現は、進む順（手本 → 聴き比べ → 答え合わせ → ヒント）に並べ、次に押すものを1つだけ目立たせる（syncFlowButtons）
     flowSteps.push(addAct('coachCompare', '聴き比べ', playOrStop('compare', () => auditionCompare(aud.audition, aud.target))));
     if (!lesson.done) {
+      // 手本・聴き比べが鳴っている間に押されたら、先に止める（聴き比べの後半は、エンジンの音が差し替わって
+      // いないので、auditionKind でも見る。止めないと、結果を出したあとも音が鳴り続ける）
       flowSteps.push(addAct('coachCheck', '答え合わせ', () => {
-        if (SynthEngine.auditioning) stopAudition();
+        if (auditionKind || SynthEngine.auditioning) stopAudition();
         doCheck();
       }));
       const hint = addAct('coachHint', 'ヒント', () => {
-        if (SynthEngine.auditioning) stopAudition();
+        if (auditionKind || SynthEngine.auditioning) stopAudition();
         revealNextHint();
       });
       hint.disabled = lesson.hints.length >= HINT_LABELS.length;
@@ -2500,6 +2525,7 @@ function startQuest(q) {
 // 道のりの画面へ戻る。作った音はそのまま残る（「使う」でも続けて触れる）
 function exitQuest() {
   stopAudition();
+  cancelAnnounce();
   exitAssignMode();
   cancelQuestEval();
   Viz.clearTargetGhosts();
@@ -2528,16 +2554,19 @@ function exitQuest() {
 // ノブが動くたびに呼ばれる。再現は答え合わせやヒントの内容を変えず、近さ枠（実ブロックの縁の強調）
 // だけをその場で更新する。実験・レシピは、手が止まってからステップの完了を確かめる
 function lessonOnParamChange(id) {
-  if (lesson.view !== 'make' || !lesson.quest || lesson.done) return;
+  if (!lesson.quest || lesson.done) return;
   if (lesson.recipe) {
-    applyProximityFrames();
+    // 挑戦が続いている間は、「使う」で音を変えたときも、印と聴き比べの記録を古くする
+    // （「鍛える」へ戻ったときに、変える前の答え合わせの印がそのまま出ないように）
     staleJudgeMark(id); // 動かしたブロックの印は古くなる
     noteFlow('change'); // 次に押すのは「聴き比べ」
-  } else {
-    skipAutoDemoForStep(); // 自分で触り始めた人には、自動の見本を出さない
-    refreshStepChips();
-    scheduleQuestEval(350);
+    if (lesson.view === 'make') applyProximityFrames();
+    return;
   }
+  if (lesson.view !== 'make') return;
+  skipAutoDemoForStep(); // 自分で触り始めた人には、自動の見本を出さない
+  refreshStepChips();
+  scheduleQuestEval(350);
 }
 
 // ---------- 表示モード（シンプル/フル）とテーマ ----------

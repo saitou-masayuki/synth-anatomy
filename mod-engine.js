@@ -32,6 +32,31 @@ function lfoValue(shape, t, rateHz) {
   }
 }
 
+// 音源でLFOの矩形・ノコギリを鳴らすための、倍音の係数（PeriodicWave 用。real = cos、imag = sin）。
+// ブラウザの発振器の矩形・ノコギリは、角の跳ね（ギブス現象）の頂点が1になるように全体を縮めてあり、平らな部分は
+// ±0.85ほどしか無い（Chrome で実測）。表示と内容は上の式（±1）で計算しているので、そのまま使うと、音だけ揺れ幅が
+// 15%小さくなる（深さ50%の矩形でピッチを揺らしても、2音の間が1オクターブにならない）。
+// そこで、±1の矩形・ノコギリを自前の係数で作り、正規化を止めて鳴らす（synth-engine.js）。
+// 角の跳ねは、高い倍音を滑らかに絞って（ランチョスのシグマ係数）1%ほどに抑える。
+// サイン・三角は発振器がそのまま±1で鳴らし、S&Hは発振器を使わないので、null を返す
+function lfoWaveCoeffs(shape, harmonics) {
+  if (shape !== 'square' && shape !== 'saw') return null;
+  const real = new Array(harmonics + 1).fill(0);
+  const imag = new Array(harmonics + 1).fill(0);
+  for (let n = 1; n <= harmonics; n++) {
+    const x = Math.PI * n / (harmonics + 1);
+    const sigma = Math.sin(x) / x;
+    if (shape === 'square') {
+      // 前半+1・後半-1 = (4/π) Σ sin(2π n φ) / n（n は奇数）
+      if (n % 2 === 1) imag[n] = (4 / (Math.PI * n)) * sigma;
+    } else {
+      // 0から+1へ上がり、-1へ落ちて0へ戻る = (2/π) Σ (-1)^(n+1) sin(2π n φ) / n
+      imag[n] = (2 / (Math.PI * n)) * (n % 2 === 1 ? 1 : -1) * sigma;
+    }
+  }
+  return { real, imag };
+}
+
 // ADSRエンベロープの瞬時値（0..1）。
 // tOn=ノートオンからの経過秒、tOff=ノートオフからの経過秒（押下中はnull）。
 // アタックは直線、ディケイ/リリースは指数収束（synth-engineのsetTargetAtTimeと同じ形）。

@@ -303,7 +303,7 @@ var QUESTS = [
     ],
     insight: '音作りは「どの素材を、どの高さで鳴らすか」から始まる。',
     usedIn: 'ファミコンのパルス波',
-    usedFact: 'ファミコンのパルス波は、幅を12.5%・25%・50%・75%から選べます。矩形は幅50%のパルスで、メロディは主にこの音で鳴らしました。',
+    usedFact: 'ファミコンのパルス波は、幅を12.5%・25%・50%・75%から選べます。矩形は、幅50%のパルスです。メロディは、主にパルス波で鳴らしました。',
     refs: [
       'https://www.nesdev.org/wiki/APU_Pulse',
       'https://ja.wikipedia.org/wiki/ファミリーコンピュータ',
@@ -981,7 +981,7 @@ var QUESTS = [
     id: 'lfo-arp', chapter: 'lfo', kind: 'guide',
     title: '高速アルペジオ',
     goal: '2つの高さをすばやく切り替えて、音が重なって鳴っているように聴かせる',
-    intro: '昔のゲーム機は、同時に鳴らせる音が少ししかありません。そこで、和音の音をすばやく順番に鳴らして、和音の代わりにしました。LFO1の矩形の揺れで、同じ仕組みを作ります。',
+    intro: '昔のゲーム機は、同時に鳴らせる音が少ししかありません。そこで、和音の音をすばやく順番に鳴らして、和音の代わりにしました。LFO1の矩形の揺れを使って、2つの音で同じことをします。',
     audition: { notes: [48, 53, 55, 48], dur: 0.8 },
     init: {},
     steps: [
@@ -994,8 +994,10 @@ var QUESTS = [
       },
       {
         say: '「LFO1をノブにつなぐ」→光ったOSC Aの「ファイン」をクリックして、弾こう',
-        focus: ['@assign', 'oscA.fine'],
-        done: [{ id: 'mod1.src', op: 'is', value: 'lfo1' }, { id: 'mod1.dst', op: 'is', value: 'oscA.pitch' }, { ev: 'play' }],
+        // 深さ50%（つないだ直後の値）も条件にする。このあと「2音の間はちょうど1オクターブ」と説明するので、
+        // 深さがずれたままでは進めない（許容幅は狭く、48〜52%。間隔は1152〜1248セント）
+        focus: ['@assign', 'oscA.fine', 'mod1.amt'],
+        done: [{ id: 'mod1.src', op: 'is', value: 'lfo1' }, { id: 'mod1.dst', op: 'is', value: 'oscA.pitch' }, { id: 'mod1.amt', op: 'near', value: 0.5, tol: 0.01 }, { ev: 'play' }],
         learned: 'LFO1が音の高さを揺らし始めました。深さ50%なので、上下に半オクターブずつ、滑らかに行き来しています。',
         watch: 'oscA',
       },
@@ -1018,7 +1020,7 @@ var QUESTS = [
         // 許容幅を狭くする（既定の幅だと14Hzでも通り、「1秒に約40回」と言えない）。18Hz以上で、1秒に36回以上
         focus: ['lfo1.rateHz'],
         done: [{ id: 'lfo1.rateHz', op: 'near', value: 20, tol: 0.02 }, { ev: 'play' }],
-        learned: '2つの音が細かく入れ替わり、重なって鳴っているように聴こえます。切り替えは1秒に約40回。本物のゲーム機では、最速で1秒に50〜60回です。',
+        learned: '2つの音が細かく入れ替わり、重なって鳴っているように聴こえます。切り替えは1秒に約40回。本物のゲーム機で、画面の1コマごとに音を切り替えると、1秒に50〜60回です。',
         watch: 'oscA',
       },
       {
@@ -1249,8 +1251,10 @@ var QUESTS = [
       },
       {
         say: '揺れ: 「LFO1をノブにつなぐ」→光った「カットオフ」をクリックして、弾こう',
-        focus: ['@assign', 'filter.cutoff'],
-        done: [{ id: 'mod1.src', op: 'is', value: 'lfo1' }, { id: 'mod1.dst', op: 'is', value: 'filter.cutoff' }, { ev: 'play' }],
+        // 深さ50%（つないだ直後の値）も条件にする。「上下に2オクターブずつ」と説明するので、深さ0%のままでは進めない
+        // （許容幅は46〜54%。動く幅は上下に2208〜2592セント）
+        focus: ['@assign', 'filter.cutoff', 'mod1.amt'],
+        done: [{ id: 'mod1.src', op: 'is', value: 'lfo1' }, { id: 'mod1.dst', op: 'is', value: 'filter.cutoff' }, { id: 'mod1.amt', op: 'near', value: 0.5, tol: 0.02 }, { ev: 'play' }],
         learned: '明るさが、1秒に2回のテンポで開いたり閉じたりし始めました。深さ50%で、カットオフは上下に2オクターブずつ動きます。',
         watch: 'filter',
       },
@@ -1264,8 +1268,9 @@ var QUESTS = [
       },
       {
         say: '時間: ENV1の「サステイン」を0%にして、鍵盤を続けて弾こう',
+        // 許容幅を狭くする（既定の幅だと6%でも通り、押さえ続けると音が残る。2%以下なら、消えたと言える）
         focus: ['ampEnv.sustain'],
-        done: [{ id: 'ampEnv.sustain', op: 'near', value: 0 }, { ev: 'play' }],
+        done: [{ id: 'ampEnv.sustain', op: 'near', value: 0, tol: 0.02 }, { ev: 'play' }],
         learned: '押さえていても、すぐに消える短い音になりました。LFO1は止まらずに動いているので、弾くたびに明るさの違う音が鳴ります。',
         watch: 'ampEnv',
       },

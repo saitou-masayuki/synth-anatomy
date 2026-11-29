@@ -450,7 +450,8 @@ function questAutoTarget(quest, rules) {
 // 今のステップで、見本を自動で出すか。毎日使う人の邪魔にならないよう、出すのは必要なときだけにする。
 // auto = { cleared: 開く前からクリア済みだったか, skipped: この挑戦で自動の見本を止めたか,
 //          shown: この挑戦で自動の見本を出したステップ番号の配列 }
-//   クリア済みのやり直し・止めたあと・見せたステップ・戻されたステップ・実演する動きが無いステップでは出さない
+//   クリア済みのやり直し・止めたあと・見せたステップ・戻されたステップ・実演する動きが無いステップ・
+//   ノブがもう合っているステップでは出さない
 function questAutoDemo(quest, session, auto, patch, rules) {
   const rule = (rules || QUEST_AUTO)[quest.kind];
   const mode = rule ? rule.demo : 'off';
@@ -460,7 +461,10 @@ function questAutoDemo(quest, session, auto, patch, rules) {
   if ((auto.shown || []).includes(session.stepIdx)) return false;
   if (mode === 'first' && session.stepIdx !== 0) return false;
   const step = (quest.steps || [])[session.stepIdx];
-  return !!step && questStepDemoIds(step, patch).length > 0;
+  if (!step || questStepDemoIds(step, patch).length === 0) return false;
+  // ノブがもう合格の範囲に入っている（あとは鳴らすだけ）なら出さない。手本の値とぴったり同じでなくても、
+  // 合っているノブをロックして少しだけ動かして見せる意味は無い
+  return !questParamConds(step).every((c) => questCondMet(c, patch));
 }
 
 // 再現の進み方: 手本 → 聴き比べ →（ノブ）→ 聴き比べ → 答え合わせ → ヒント →（ノブ）→ …

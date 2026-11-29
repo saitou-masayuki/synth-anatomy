@@ -272,7 +272,11 @@ var Viz = (() => {
   function drawEnvCurve(mirror) {
     const c = canvases.env;
     if (!c) return;
-    const patch = SynthEngine.getPatch();
+    // お手本の試聴中は、自分の設定で描く。エンジンの値で描くと、お手本のENV1の形（＝アタック・ディケイ・サステイン・
+    // リリースの答え）が見えてしまう。現在位置の点も、お手本の音の時刻で動くので、試聴の間は出さない
+    // （テーブルの表示と同じ決まり。見本＝アプリの実演では、エンジンの値がそのまま自分の音なので、形も点も動く）
+    const auditioning = SynthEngine.auditioning;
+    const patch = SynthEngine.ownPatch;
     const adsr = {
       attack: patch['ampEnv.attack'], decay: patch['ampEnv.decay'],
       sustain: patch['ampEnv.sustain'], release: patch['ampEnv.release'],
@@ -315,7 +319,7 @@ var Viz = (() => {
     g.lineTo(xOf(segA + segD + segS), c.h);
     g.stroke();
     // 現在位置ドット（controlTickのミラー時刻から算出 = 音と同期）
-    if (mirror && mirror.envT !== null) {
+    if (!auditioning && mirror && mirror.envT !== null) {
       let t;
       if (mirror.envOffT === null) {
         t = mirror.envT <= adsr.attack

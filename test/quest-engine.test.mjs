@@ -821,3 +821,26 @@ test('使われている所: 事実の文は、実験・レシピではいつで
   assert.equal(ctx.questShowsFact({ kind: 'challenge' }, false), false);
   assert.equal(ctx.questShowsFact({ kind: 'challenge' }, true), true);
 });
+
+test('見本を自動で出さない: ノブがもう合格の範囲に入っているステップ（手本の値とぴったり同じでなくても）', () => {
+  // 「1kHzくらい」の手順で、もう 1.05kHz に合っている。実演する動き（1kHz へ動かす）はあるが、
+  // 合っているノブをロックして少しだけ動かして見せる意味は無い（Codex の監査の指摘）
+  const second = { stepIdx: 1, reached: 1, events: {}, finished: false };
+  const rules = { guide: { demo: 'each' } };
+  const inRange = patchWith({ 'oscA.wave': 'square', 'filter.cutoff': 1050 });
+  assert.ok(plain(ctx.questStepDemoIds(GUIDE.steps[1], inRange)).length > 0, '前提: 実演する動きはある');
+  assert.equal(ctx.questAutoDemo(GUIDE, second, FRESH, inRange, rules), false);
+  assert.equal(ctx.questAutoDemo(GUIDE, second, FRESH, patchWith({ 'oscA.wave': 'square', 'filter.cutoff': 4000 }), rules), true);
+});
+
+test('最初に鳴らすものの既定の決まり: 実験は各ステップの頭で見本、レシピは開いたときに完成形の音（本人が選んだ範囲）', () => {
+  // 決まりを渡さずに判定する（既定の QUEST_AUTO がそのまま使われる経路）。値を変えたら、ここが落ちる
+  const second = { stepIdx: 1, reached: 1, events: {}, finished: false };
+  assert.equal(ctx.questAutoDemo(LEARN, second, FRESH, patchWith({ 'filter.cutoff': 300 })), true, '実験の2つめのステップで、見本が自動で出ない');
+  assert.equal(ctx.questAutoDemo(GUIDE, questSessionStart(), FRESH, patchWith({})), false, 'レシピで、手順の見本が自動で出ている');
+  assert.equal(ctx.questAutoTarget({ kind: 'guide' }), true, 'レシピを開いたときに、完成形の音が鳴らない');
+  assert.equal(ctx.questAutoTarget({ kind: 'learn' }), false);
+  assert.equal(ctx.QUEST_AUTO.learn.demo, 'each');
+  assert.equal(ctx.QUEST_AUTO.guide.demo, 'off');
+  assert.equal(ctx.QUEST_AUTO.guide.target, true);
+});
