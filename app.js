@@ -1740,7 +1740,6 @@ const HAS_COLOR_MIX = typeof CSS !== 'undefined' && CSS.supports
   && CSS.supports('color', 'color-mix(in srgb, red 50%, transparent)');
 
 function setProximity(blockEl, closeness) {
-  blockEl.classList.add('prox'); // お手本と比べているブロック（「ノブを触る番」の合図も、ここに出す）
   blockEl.style.borderWidth = (2 + closeness * 3.5) + 'px';
   // 光の色は基調色（テーマの変数）から作る。濃さだけを近さに合わせて変える
   const glow = HAS_COLOR_MIX
@@ -1752,7 +1751,6 @@ function setProximity(blockEl, closeness) {
 }
 
 function resetProximity(blockEl) {
-  blockEl.classList.remove('prox');
   blockEl.style.borderWidth = '';
   blockEl.style.boxShadow = '';
 }
