@@ -47,22 +47,33 @@ function recipeFullTarget(recipe) {
   return full;
 }
 
-// 同じ音とみなす、WT位置のずれの上限（つまみの回転量）。隣の波形が混ざる量から決めている:
+// 同じ音とみなす、WT位置のずれの上限（WTベーシックでの、つまみの回転量）。隣の波形が混ざる量から決めている:
 // 2%のずれなら、隣の波形は元の1割以下の大きさ（等パワーの混合で sin(0.06×π/2) ≒ 0.09）。
-// ほかのつまみの許容幅（6%）をそのまま使うと、隣の波形が3割近く混ざった別の音まで通してしまう
+// ほかのつまみの許容幅（6%）をそのまま使うと、隣の波形が3割近く混ざった別の音まで通してしまう。
+// フレームの数が違うテーブルでも同じ厳しさになるよう、判定は「フレーム何枚ぶんのずれか」に直して行う
+// （ベーシックは4枚なので、2% = フレーム0.06枚ぶん。recipeWtSameFrames）
 var RECIPE_WT_SAME_TOL = 0.02;
 
-// LFOの揺れが実際に音へ届いているか（つながっていて、深さが0でない）
+function recipeWtSameFrames() {
+  return (RECIPE_WT_SAME_TOL + RECIPE_TOL_EPSILON) * (WAVETABLES['wt.basic'].frames.length - 1);
+}
+
+// LFOの揺れが実際に音へ届いているか（つながっていて、深さが0でない）。
+// WT位置へのつなぎは、波形がウェーブテーブルのときだけ音に効く（基本波形のままつないでも、音は揺れない）
 function recipeRouteActive(patch) {
-  return patch['mod1.src'] === 'lfo1' && !!patch['mod1.dst'] && patch['mod1.dst'] !== 'none' && !!patch['mod1.amt'];
+  if (patch['mod1.src'] !== 'lfo1' || !patch['mod1.dst'] || patch['mod1.dst'] === 'none' || !patch['mod1.amt']) return false;
+  return patch['mod1.dst'] !== 'oscA.wtPos' || wtIsTable(patch['oscA.wave']);
 }
 
 // 音に出ない違いを、お手本と同じ書き方に直したパッチを返す（元のパッチは書き換えない）。
 // 「同じ音なのに不正解」を作らないための決まりで、どれも音源の実装（synth-engine.js）に基づく:
-//   1. 「WTベーシック」は wavetables.js の並び（サイン→三角→ノコギリ→矩形）の表なので、WT位置が各波形の
-//      ちょうど上にあれば、クラシック波形を選んだのと同じ音になる（WT位置をLFOで揺らしている間は別の音）
-//   2. クラシック波形のとき、WT位置は音に出ない
-//   3. LFOがどこにもつながっていない（または深さ0）とき、LFOの波形・速さ・深さは音に出ない
+//   1. ウェーブテーブルには、基本波形と同じ形のフレームがある（wavetables.js の frameNames）。「WTベーシック」は
+//      全フレーム（サイン→三角→ノコギリ→矩形）、「WTパルス」は先頭（幅50%＝矩形）、「WT倍音」は先頭（1本＝サイン）。
+//      WT位置がそのフレームのちょうど上にあれば、基本波形を選んだのと同じ音になる
+//      （WT位置をLFOで揺らしている間は別の音）
+//   2. 基本波形のとき、WT位置は音に出ない
+//   3. LFOがどこにもつながっていない（または深さ0、または基本波形のままWT位置につないでいる）とき、
+//      LFOの波形・速さ・深さ・つなぎ先は音に出ない
 //   4. サステインが100%のとき、ディケイは音に出ない（下がっていく先が無い）
 //   5. LFOのサインと三角は、どちらもなめらかな往復で、耳では聴き分けにくい
 //   6. 深さの向き（プラス・マイナス）は、ノコギリ以外では揺れの始まりの位置がずれるだけ。LFOは鍵盤を
@@ -76,20 +87,15 @@ function recipeEquivalentPatch(patch, target, tol) {
     out[id] = v;
   };
   const want = target['oscA.wave'];
-  const classicTarget = !!want && want !== 'wt.basic';
+  // お手本が基本波形（ウェーブテーブルではない）のときだけ、波形とWT位置を言い換える
+  const classicTarget = !!want && !wtIsTable(want);
 
-  if (classicTarget && patch['oscA.wave'] === 'wt.basic') {
+  if (classicTarget && wtIsTable(patch['oscA.wave'])) {
     const moving = patch['mod1.src'] === 'lfo1' && patch['mod1.dst'] === 'oscA.wtPos' && !!patch['mod1.amt'];
-    if (!moving) {
-      const frameNames = WAVETABLES['wt.basic'].frameNames;
-      const x = patch['oscA.wtPos'] * (frameNames.length - 1);
-      const idx = Math.round(x);
-      if (Math.abs(x - idx) / (frameNames.length - 1) <= RECIPE_WT_SAME_TOL + RECIPE_TOL_EPSILON) {
-        set('oscA.wave', frameNames[idx]);
-      }
-    }
+    const same = moving ? null : wtClassicAt(patch['oscA.wave'], patch['oscA.wtPos'], recipeWtSameFrames());
+    if (same) set('oscA.wave', same);
   }
-  if (classicTarget && out['oscA.wave'] !== 'wt.basic' && 'oscA.wtPos' in target) {
+  if (classicTarget && !wtIsTable(out['oscA.wave']) && 'oscA.wtPos' in target) {
     set('oscA.wtPos', target['oscA.wtPos']);
   }
   // お手本が配線の全部（つなぎ元・つなぎ先・深さ）を書いているときだけ判断する。一部しか書いていない

@@ -219,6 +219,54 @@ test('言い換えは元のパッチを書き換えない', () => {
   assert.equal(patch['oscA.wave'], 'wt.basic');
 });
 
+// ---- ウェーブテーブルが4種類になったあとの決まり（2026-11-29・段階1） ----
+// 「同じ音とみなす」のは、位置が「基本波形と同じ形のフレーム」のちょうど上にあるときだけ。
+// ベーシックは全フレームが基本波形。新しいテーブルは、パルスの幅50%（＝矩形）と、倍音1本（＝サイン）だけ
+
+test('お手本が矩形のとき、WTパルスのWT位置0%（幅50%＝矩形と同じ音）で答えてもズレにしない', () => {
+  const answer = (pos) => Object.assign(defaultPatch(), { 'oscA.wave': 'wt.pulse', 'oscA.wtPos': pos, 'oscA.octave': -1 });
+  assert.deepEqual(plain(recipeJudgeAll(answer(0), SQUARE_TARGET)), []);
+  // 少しでも進めば、幅の細いパルスが混ざった別の音
+  assert.deepEqual(plain(recipeJudgeAll(answer(0.05), SQUARE_TARGET)), ['oscA']);
+  assert.deepEqual(plain(recipeJudgeAll(answer(1), SQUARE_TARGET)), ['oscA']);
+});
+
+test('お手本がサインのとき、WT倍音のWT位置0%（倍音1本＝サインと同じ音）で答えてもズレにしない', () => {
+  const answer = (pos) => Object.assign(defaultPatch(), { 'oscA.wave': 'wt.harm', 'oscA.wtPos': pos });
+  assert.deepEqual(plain(recipeJudgeAll(answer(0), { 'oscA.wave': 'sine' })), []);
+  assert.deepEqual(plain(recipeJudgeAll(answer(0.2), { 'oscA.wave': 'sine' })), ['oscA']);
+  // 母音の表には、基本波形と同じ形のフレームが無い
+  const vowel = Object.assign(defaultPatch(), { 'oscA.wave': 'wt.vowel', 'oscA.wtPos': 0 });
+  assert.deepEqual(plain(recipeJudgeAll(vowel, { 'oscA.wave': 'sine' })), ['oscA']);
+});
+
+test('お手本が新しいテーブルのとき、WT位置が違えばズレ（基本波形のお手本のように、位置を無視しない）', () => {
+  const target = { 'oscA.wave': 'wt.pulse', 'oscA.wtPos': 0.75 };
+  const answer = (wave, pos) => Object.assign(defaultPatch(), { 'oscA.wave': wave, 'oscA.wtPos': pos });
+  assert.deepEqual(plain(recipeJudgeAll(answer('wt.pulse', 0.75), target)), []);
+  assert.deepEqual(plain(recipeJudgeAll(answer('wt.pulse', 0.2), target)), ['oscA']);
+  // テーブルが違えば別の音
+  assert.deepEqual(plain(recipeJudgeAll(answer('wt.basic', 0.75), target)), ['oscA']);
+  assert.deepEqual(plain(recipeJudgeAll(answer('square', 0.75), target)), ['oscA']);
+});
+
+test('基本波形のままLFO1をWT位置につないでも音は揺れないので、つなぎのズレにしない', () => {
+  // WT位置への揺れは、波形がウェーブテーブルのときだけ音に効く。矩形のお手本に、矩形＋「WT位置へのつなぎ」で
+  // 答えた音は、お手本と同じ音（Codex の監査の指摘）
+  const full = recipeFullTarget({ init: {}, target: SQUARE_TARGET });
+  const wired = (wave, pos) => Object.assign(defaultPatch(), {
+    'oscA.wave': wave, 'oscA.wtPos': pos, 'oscA.octave': -1,
+    'mod1.src': 'lfo1', 'mod1.dst': 'oscA.wtPos', 'mod1.amt': 0.5,
+  });
+  assert.deepEqual(plain(recipeJudgeAll(wired('square', 0), full)), []);
+  assert.deepEqual(plain(recipeJudgeAll(wired('square', 0.6), full)), []);
+  // ウェーブテーブルなら位置が実際に動くので、別の音（素材もつなぎもズレ）
+  assert.deepEqual(plain(recipeJudgeAll(wired('wt.pulse', 0), full)).sort(), ['mod', 'oscA']);
+  // 音に効くつなぎ（カットオフ）は、基本波形でもズレのまま
+  const cutoff = Object.assign(wired('square', 0), { 'mod1.dst': 'filter.cutoff' });
+  assert.deepEqual(plain(recipeJudgeAll(cutoff, full)), ['mod']);
+});
+
 // ---- お手本の全体と突き合わせる（課題に出てこないつまみも、お手本と同じでなければ別の音） ----
 
 const PLUCK = {

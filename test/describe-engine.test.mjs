@@ -3,9 +3,9 @@ import { createContext, runInContext } from 'node:vm';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-// describe-engine.js は content-params.js を参照するため、同じ vm で評価する
+// describe-engine.js は content-params.js と wavetables.js（ウェーブテーブルかどうか・倍音の量）を参照するため、同じ vm で評価する
 const ctx = createContext({});
-for (const file of ['../content-params.js', '../describe-engine.js']) {
+for (const file of ['../content-params.js', '../wavetables.js', '../describe-engine.js']) {
   runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
 }
 const { PARAMS, describeChange, describeDestName, joinSentences, defaultPatch } = ctx;
@@ -237,4 +237,72 @@ test('深さを0%にしたときは「揺れ幅が小さくなる」ではなく
   const d = describeChange('mod1.amt', 0.4, 0, patch);
   assert.match(d.effect, /止まります/);
   assert.doesNotMatch(d.effect, /小さくなります/);
+});
+
+// ---- ウェーブテーブルが4種類になっても、説明が実際の音と食い違わない（2026-11-29・段階1） ----
+
+const NEW_TABLES = ['wt.pulse', 'wt.harm', 'wt.vowel'];
+
+test('WT位置: どのウェーブテーブルでも効くので、理由を添えない', () => {
+  for (const wave of NEW_TABLES) {
+    const p = patchWith({ 'oscA.wave': wave, 'oscA.wtPos': 0.6 });
+    assert.equal(describeChange('oscA.wtPos', 0, 0.6, p).caveat, null, wave);
+  }
+});
+
+test('WT位置: 基本波形のときの理由は「ウェーブテーブルではない」と伝える（ベーシックだけが効くとは言わない）', () => {
+  const caveat = describeChange('oscA.wtPos', 0, 0.6, patchWith({ 'oscA.wtPos': 0.6 })).caveat;
+  assert.match(caveat, /ウェーブテーブルではない/);
+  assert.doesNotMatch(caveat, /「WTベーシック」ではない/);
+});
+
+test('LFO1をWT位置につないだとき: どのウェーブテーブルでも揺れるので、理由を添えない', () => {
+  for (const wave of NEW_TABLES) {
+    const p = patchWith({ 'oscA.wave': wave, 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.wtPos', 'mod1.amt': 0.5, 'lfo1.rateHz': 8 });
+    assert.equal(describeChange('lfo1.rateHz', 2, 8, p).caveat, null, wave);
+    assert.equal(describeChange('lfo1.shape', 'sine', 'square', p).caveat, null, wave);
+    assert.equal(describeChange('mod1.amt', 0.2, 0.5, p).caveat, null, wave);
+  }
+  // 基本波形のままなら揺れない。理由は「ウェーブテーブルではない」
+  const saw = patchWith({ 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.wtPos', 'mod1.amt': 0.5 });
+  assert.match(describeChange('mod1.amt', 0.2, 0.5, saw).caveat, /ウェーブテーブルではない/);
+});
+
+test('波形をどのウェーブテーブルにしても、WT位置ノブへ誘導される', () => {
+  for (const wave of NEW_TABLES) {
+    const d = describeChange('oscA.wave', 'saw', wave, patchWith({ 'oscA.wave': wave }));
+    assert.match(d.effect + d.watch, /WT位置/, wave);
+  }
+});
+
+test('WT位置の説明は、選んでいるテーブルで「何の間を動くか」を言う', () => {
+  const effect = (wave) => describeChange('oscA.wtPos', 0, 0.6, patchWith({ 'oscA.wave': wave, 'oscA.wtPos': 0.6 })).effect;
+  assert.match(effect('wt.basic'), /サイン→三角→ノコギリ→矩形/);
+  assert.match(effect('wt.pulse'), /パルスの幅/);
+  assert.doesNotMatch(effect('wt.pulse'), /サイン→三角/);
+  assert.match(effect('wt.harm'), /倍音1本→8本/);
+  assert.match(effect('wt.vowel'), /い→え→あ→お→う/);
+});
+
+test('フィルター: 倍音の表の先頭（倍音1本＝サイン）は、倍音の無い素材として理由を添える', () => {
+  const first = patchWith({ 'oscA.wave': 'wt.harm', 'oscA.wtPos': 0, 'filter.cutoff': 800 });
+  assert.match(describeChange('filter.cutoff', 8000, 800, first).caveat, /倍音/);
+  // 少し進めば2本目の倍音が入るので、付けない（ベーシックの「10%未満」をそのまま当てはめない）
+  const second = patchWith({ 'oscA.wave': 'wt.harm', 'oscA.wtPos': 0.05, 'filter.cutoff': 800 });
+  assert.equal(describeChange('filter.cutoff', 8000, 800, second).caveat, null);
+});
+
+test('フィルター: パルスと母音の表は、先頭でも倍音が多いので理由を添えない', () => {
+  for (const wave of ['wt.pulse', 'wt.vowel']) {
+    const p = patchWith({ 'oscA.wave': wave, 'oscA.wtPos': 0, 'filter.cutoff': 800 });
+    assert.equal(describeChange('filter.cutoff', 8000, 800, p).caveat, null, wave);
+    assert.equal(describeChange('filter.reso', 0.1, 0.6, p).caveat, null, wave);
+  }
+});
+
+test('フィルター: ベーシックの境目は、以前と同じ WT位置10%（10%未満は倍音の無い素材）', () => {
+  const at = (pos) => describeChange('filter.cutoff', 8000, 800, patchWith({ 'oscA.wave': 'wt.basic', 'oscA.wtPos': pos, 'filter.cutoff': 800 })).caveat;
+  assert.match(at(0.099), /倍音/);
+  assert.equal(at(0.1), null);
+  assert.equal(at(0.2), null);
 });

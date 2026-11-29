@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 // クエストの内容（章・手順・説明）が、この音源で本当に成り立つかを機械検証する。
 // 「コンテンツの数値の矛盾はテストが検出する」のがこのプロジェクトの運用方針
 const ctx = createContext({});
-for (const file of ['../content-params.js', '../mod-engine.js', '../recipe-engine.js', '../content-recipes.js',
+for (const file of ['../content-params.js', '../wavetables.js', '../mod-engine.js', '../recipe-engine.js', '../content-recipes.js',
   '../quest-engine.js', '../content-quests.js']) {
   runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
 }
@@ -20,6 +20,14 @@ function plain(x) {
 }
 
 const KIND_ORDER = { learn: 0, guide: 1, challenge: 2 };
+// 道のりの順に進めたとき、ランクが上がる位置（設計書の表と同じ内容。実物から計算した値を写す）
+const EXPECTED_RANK_UPS = [
+  'E→D 1本目 1-1 osc-hello 1点',
+  'D→C 10本目 2-2 filter-reso 15点',
+  'C→B 20本目 3-6 round-bass 35点',
+  'B→A 30本目 4-10 siren 59点',
+  'A→S 40本目 5-9 talking-bass 90点',
+];
 const STEP_QUESTS = () => QUESTS.filter((q) => q.kind === 'learn' || q.kind === 'guide');
 const where = (q, i) => `${q.id} ステップ${i + 1}`;
 // 画面に直接のつまみが無いパラメーター（「LFO1をノブにつなぐ」ボタンで操作する）
@@ -286,9 +294,31 @@ test('レシピの完成形は、開始時の音からじゅうぶん離れて�
 // ---- この音源で本当に聴こえる状態か ----
 // 一般論では正しくても、このアプリでは音が変わらない組み合わせがある（設計書「この音源で本当に起きること」）。
 // 手本どおりに進めた各ステップの完了時のパッチ（学ぶ人が結果を聴く状態）を点検する。
-// 境目（サステイン70%超・カットオフ6kHz超・WT位置15%未満）は、説明パネルの「効かない理由」
-// （describe-engine.js の describeCaveat。99%以上・8kHz超・10%未満）より、わざと厳しくしてある。
+// 境目（サステイン70%超・カットオフ6kHz超・ベーシックのWT位置15%未満にあたる倍音の量）は、説明パネルの「効かない理由」
+// （describe-engine.js の describeCaveat。99%以上・8kHz超・10%未満にあたる量）より、わざと厳しくしてある。
 // こちらは、教える手順が「はっきり聴こえる」かを見るので、怪しい範囲も問題にする。そろえようとして緩めないこと
+
+// 「倍音がほとんど無い」とみなす境目。ベーシックのWT位置15%のときの倍音の量より少なければ、倍音の無い素材。
+// ベーシックでは、以前と同じ「WT位置15%未満」。ほかのテーブルは、テーブルの中身で決まる
+const THIN_BASIC_POS = 0.15;
+
+// LFO1がWT位置を揺らしているか
+function wtMoving(patch) {
+  return resolveModRoutes(patch).some((r) => r.dst === 'oscA.wtPos');
+}
+
+// 2つの音色（倍音ごとの大きさ）の違い。0 = 同じ、1 = まったく別
+function timbreDistance(a, b) {
+  const sa = ctx.wtSpectrumAt(a['oscA.wave'], a['oscA.wtPos']);
+  const sb = ctx.wtSpectrumAt(b['oscA.wave'], b['oscA.wtPos']);
+  let diff = 0, na = 0, nb = 0;
+  for (let n = 1; n < sa.length; n++) {
+    diff += (sa[n] - sb[n]) ** 2;
+    na += sa[n] ** 2;
+    nb += sb[n] ** 2;
+  }
+  return Math.sqrt(diff) / Math.sqrt(Math.max(na, nb));
+}
 
 // before = そのステップの開始時のパッチ（省略可）。「揺れていたものを止める」ステップかどうかの判断に使う
 function audibilityProblems(step, after, before) {
@@ -299,7 +329,7 @@ function audibilityProblems(step, after, before) {
   const route = routes[0] || null;
   const type = after['filter.type'];
   const cutoff = after['filter.cutoff'];
-  const noHarmonics = after['oscA.wave'] === 'sine' || (after['oscA.wave'] === 'wt.basic' && after['oscA.wtPos'] < 0.15);
+  const noHarmonics = ctx.wtHarmonicRatio(after['oscA.wave'], after['oscA.wtPos']) < ctx.wtHarmonicRatio('wt.basic', THIN_BASIC_POS);
 
   if (!touches('oscA.level') && after['oscA.level'] < 0.3) problems.push('OSCのレベルが小さすぎて聴こえない');
   if (!touches('master.gain') && after['master.gain'] < 0.15) problems.push('全体の音量が小さすぎて聴こえない');
@@ -310,7 +340,14 @@ function audibilityProblems(step, after, before) {
   if (touches('filter.cutoff', 'filter.type', 'filter.reso') && noHarmonics) {
     problems.push('倍音の無い波形なので、フィルターを動かしても音色がほとんど変わらない');
   }
-  if (touches('oscA.wtPos') && after['oscA.wave'] !== 'wt.basic') problems.push('波形がWTベーシックでないので、WT位置は音に効かない');
+  if (touches('oscA.wtPos') && !ctx.wtIsTable(after['oscA.wave'])) problems.push('波形がウェーブテーブルでないので、WT位置は音に効かない');
+  // 波形やWT位置を変えるステップは、変える前と後で、鳴る音の倍音の並びが実際に変わること。
+  // たとえばWT位置0%のままベーシックから倍音の表へ替えても、どちらもサインで、音は変わらない
+  // （LFOがWT位置を揺らしている間は、音色が動き続けているので比べない）
+  if (before && touches('oscA.wave', 'oscA.wtPos') && !wtMoving(after) && !wtMoving(before)
+    && timbreDistance(before, after) < 0.1) {
+    problems.push('波形やWT位置を変えても、音色がほとんど変わらない');
+  }
   if (touches('ampEnv.decay') && after['ampEnv.sustain'] > 0.7) problems.push('サステインが高すぎて、ディケイの変化が聴こえない');
   if (touches('lfo1.shape', 'lfo1.rateHz', 'mod1.amt', 'mod1.dst')) {
     const unwiring = step.done.some((c) => c.id === 'mod1.dst' && c.value === 'none');
@@ -326,7 +363,7 @@ function audibilityProblems(step, after, before) {
       problems.push('カットオフが高すぎて、LFOで揺らしても明るさの変化がほとんど聴こえない');
     }
     if (route.dst === 'filter.cutoff' && noHarmonics) problems.push('倍音の無い波形なので、カットオフを揺らしても音色が変わらない');
-    if (route.dst === 'oscA.wtPos' && after['oscA.wave'] !== 'wt.basic') problems.push('波形がWTベーシックでないので、WT位置を揺らしても音が変わらない');
+    if (route.dst === 'oscA.wtPos' && !ctx.wtIsTable(after['oscA.wave'])) problems.push('波形がウェーブテーブルでないので、WT位置を揺らしても音が変わらない');
   }
   return problems;
 }
@@ -393,6 +430,23 @@ test('聴こえる状態の点検は、音に効かない組み合わせを実�
   assert.deepEqual(audibilityProblems(reso, Object.assign({}, base, { 'filter.reso': 0.6, 'filter.cutoff': 1200 })), []);
   const wt = { done: [{ id: 'oscA.wtPos', op: 'gte', value: 0.6 }] };
   assert.ok(audibilityProblems(wt, Object.assign({}, base, { 'oscA.wtPos': 0.6 })).length > 0, 'ノコギリ波のままのWT位置を見逃した');
+  // どのウェーブテーブルでもWT位置は効く。ベーシックだけが効く、とは判定しない
+  for (const wave of ['wt.basic', 'wt.pulse', 'wt.harm', 'wt.vowel']) {
+    const from = Object.assign({}, base, { 'oscA.wave': wave, 'oscA.wtPos': 0 });
+    assert.deepEqual(audibilityProblems(wt, Object.assign({}, from, { 'oscA.wtPos': 0.6 }), from), [], `${wave} のWT位置を、効かないと誤って判定した`);
+  }
+  // 波形を替えても音色が変わらない組み合わせ（WT位置0%のベーシック → 倍音の表は、どちらもサイン）
+  const toHarm = { done: [{ id: 'oscA.wave', op: 'is', value: 'wt.harm' }] };
+  const basicSine = Object.assign({}, base, { 'oscA.wave': 'wt.basic', 'oscA.wtPos': 0 });
+  assert.ok(audibilityProblems(toHarm, Object.assign({}, basicSine, { 'oscA.wave': 'wt.harm' }), basicSine).length > 0,
+    'サインからサインへの切り替えを見逃した');
+  const basicMid = Object.assign({}, basicSine, { 'oscA.wtPos': 0.5 });
+  assert.deepEqual(audibilityProblems(toHarm, Object.assign({}, basicMid, { 'oscA.wave': 'wt.harm' }), basicMid), []);
+  // 倍音の表の先頭（倍音1本）は、サインと同じく、フィルターを動かしても音色が変わらない
+  const cut = { done: [{ id: 'filter.cutoff', op: 'lte', value: 800 }] };
+  assert.ok(audibilityProblems(cut, Object.assign({}, base, { 'oscA.wave': 'wt.harm', 'oscA.wtPos': 0, 'filter.cutoff': 800 })).length > 0,
+    '倍音1本の素材へのフィルターを見逃した');
+  assert.deepEqual(audibilityProblems(cut, Object.assign({}, base, { 'oscA.wave': 'wt.pulse', 'oscA.wtPos': 0, 'filter.cutoff': 800 })), []);
   const rate = { done: [{ id: 'lfo1.rateHz', op: 'gte', value: 8 }] };
   assert.ok(audibilityProblems(rate, Object.assign({}, base, { 'lfo1.rateHz': 8 })).length > 0, '配線なしのLFOの速さを見逃した');
   const hp = { done: [{ id: 'filter.type', op: 'is', value: 'hp12' }] };
@@ -508,4 +562,72 @@ test('画面と教材の表記を漢字にそろえる', () => {
 test('画面に常設する本文の文字数を抑える', () => {
   const count = visibleHtmlText().replace(/\s/g, '').length;
   assert.ok(count > 0 && count <= 334, String(count));
+});
+
+// ---- ウェーブテーブルを増やした段階のクエスト（2026-11-29・段階1） ----
+
+test('どのウェーブテーブルも、実験かレシピの手順で選び、再現のお手本でも使う', () => {
+  // テーブルを足したのに、どのクエストでも触らないまま、ということを防ぐ
+  const stepWaves = new Set();
+  for (const q of STEP_QUESTS()) {
+    for (const step of q.steps) {
+      for (const c of paramConds(step)) if (c.id === 'oscA.wave') stepWaves.add(c.value);
+    }
+  }
+  const targetWaves = new Set(RECIPES.map((r) => ctx.recipeFullTarget(r)['oscA.wave']));
+  for (const id of Object.keys(ctx.WAVETABLES)) {
+    assert.ok(stepWaves.has(id), `${id}: 実験・レシピの手順に出てこない`);
+  }
+  // 再現は、新しいテーブルのうち少なくとも1つを使う（全部を再現にすると、基本のクエストが薄まる）
+  assert.ok(['wt.pulse', 'wt.harm', 'wt.vowel'].some((id) => targetWaves.has(id)), '新しいテーブルを使う再現が無い');
+});
+
+test('LFO1でWT位置を揺らす手順は、新しいテーブルでも用意してある', () => {
+  const found = STEP_QUESTS().some((q) => questWalk(q).some(({ after }) =>
+    wtMoving(after) && ['wt.pulse', 'wt.harm', 'wt.vowel'].includes(after['oscA.wave'])));
+  assert.ok(found, '新しいテーブルのWT位置をLFO1で揺らす手順が無い');
+});
+
+test('ランクが上がる位置は、設計書（docs/design.md「データと判定」）の表と同じ', () => {
+  // クエストを足したり並べ替えたりすると、ここが変わる。変わったら、設計書の表も書き直す
+  const order = questPathView(QUEST_CHAPTERS, QUESTS, {}).rows.reduce((all, row) => all.concat(row.cells), []);
+  const done = {};
+  const ups = [];
+  let prev = 'E';
+  order.forEach((cell, i) => {
+    done[cell.quest.id] = true;
+    const r = ctx.questPlayerRank(QUESTS, RECIPES, done);
+    if (r.rank !== prev) {
+      ups.push(`${prev}→${r.rank} ${i + 1}本目 ${cell.label} ${cell.quest.id} ${r.points}点`);
+      prev = r.rank;
+    }
+  });
+  assert.equal(order.length, 41);
+  assert.equal(ctx.questPlayerRank(QUESTS, RECIPES, done).total, 95);
+  assert.deepEqual(ups, EXPECTED_RANK_UPS);
+});
+
+test('WT位置を「〜まで回す」手順は、合格の境目で止めても、見本が止まる位置とほぼ同じ音色になっている', () => {
+  // 境目を広く取りすぎると、説明（「サインになりました」「幅が10分の1に」）と、実際に鳴っている音が食い違う。
+  // たとえば倍音の表の5%は、2本目の倍音がまだ15%ほど残っている（Codex の監査の指摘）
+  for (const q of STEP_QUESTS()) {
+    questWalk(q).forEach(({ after }, i) => {
+      if (wtMoving(after) || !ctx.wtIsTable(after['oscA.wave'])) return;
+      for (const c of paramConds(q.steps[i])) {
+        if (c.id !== 'oscA.wtPos' || (c.op !== 'lte' && c.op !== 'gte') || c.show === undefined) continue;
+        const edge = Object.assign({}, after, { 'oscA.wtPos': c.value });
+        const shown = Object.assign({}, after, { 'oscA.wtPos': c.show });
+        assert.ok(timbreDistance(edge, shown) < 0.12,
+          `${where(q, i)}: 境目（${c.value}）と見本の位置（${c.show}）で、音色が ${timbreDistance(edge, shown).toFixed(2)} 違う`);
+      }
+    });
+  }
+});
+
+test('「細いピコピコ音」のお手本は、幅20%のフレームのちょうど上にある', () => {
+  const full = ctx.recipeFullTarget(RECIPES.find((r) => r.id === 'thin-pulse'));
+  const table = ctx.WAVETABLES[full['oscA.wave']];
+  const x = full['oscA.wtPos'] * (table.frames.length - 1);
+  assert.equal(x, Math.round(x), 'フレームの途中（2枚を混ぜた音）になっている');
+  assert.equal(table.frameLabels[x], '20%');
 });

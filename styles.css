@@ -24,6 +24,7 @@
   --mod-line: #A98BFF;         /* 揺れ（LFO・つなぎ）の色 */
   --env-line: #3AA0FF;         /* エンベロープの色 */
   --scope-wave: #8EDB4B; --scope-spec: #45C9D6; --scope-ghost: #5B6B7A;
+  --wt-frame: #47804A;         /* ウェーブテーブルの表示: 今の位置ではないフレーム（波形の緑を暗くした線） */
   --scope-target: #F2B84B;     /* お手本ゴースト（お手本の音の破線） */
   --scope-bg: #11242A; --scope-bg-2: #1B3A38; --scope-grid: #29433F;   /* 波形の表示: 暗い緑 */
   --env-bg: #0E2440; --env-bg-2: #143A63;                             /* エンベロープの表示: 濃い青 */
@@ -42,6 +43,7 @@
   --ok: #2E7D32; --ng: #B55A1D;
   --audio-line: #2E7D32; --mod-line: #6D4BD1; --env-line: #1F6FD0;
   --scope-wave: #2E7D32; --scope-spec: #0F7C8A; --scope-ghost: #AEB9C4;
+  --wt-frame: #9CC8A0;
   --scope-target: #B87A12;
   --scope-bg: #F3F8F3; --scope-bg-2: #E6F2E7; --scope-grid: #D7E5D9;
   --env-bg: #EEF5FD; --env-bg-2: #DCEBFB;
@@ -208,12 +210,21 @@ body.assign-mode .knob.assignable { opacity: 1; cursor: pointer; animation: brea
   width: 100%; height: clamp(64px, 6vw, 168px); min-width: 0;
 }
 .scope-label { font-size: 9px; color: var(--text-faint); letter-spacing: 0.5px; margin-bottom: 3px; display: flex; justify-content: space-between; }
-.scopes canvas.pulse, .env-canvas-wrap canvas.pulse { animation: scope-pulse 0.6s ease-out 2; }
+.scopes canvas.pulse, .env-canvas-wrap canvas.pulse, .wt-view canvas.pulse { animation: scope-pulse 0.6s ease-out 2; }
 @keyframes scope-pulse { 0% { border-color: var(--accent); box-shadow: 0 0 8px var(--accent); } 100% { border-color: var(--border); box-shadow: none; } }
 /* ドラッグ中: 触っているノブに対応するスコープを強調し、「触った→ここが変わる」を結びつける */
-.scopes canvas.active, .env-canvas-wrap canvas.active { border-color: var(--accent); box-shadow: 0 0 7px 1px var(--accent-dark); }
+.scopes canvas.active, .env-canvas-wrap canvas.active, .wt-view canvas.active { border-color: var(--accent); box-shadow: 0 0 7px 1px var(--accent-dark); }
 /* お手本再生中: いまスコープに映っているのはお手本の音であることを枠色で示す */
 body.audition-target .scopes canvas { border-color: var(--scope-target); }
+
+/* ---- ウェーブテーブルの表示（OSC A。全フレームを奥へ重ねて並べ、今の位置を明るく描く） ----
+   お手本の再生中も自分の設定を描く（お手本のテーブルと位置は見せない）ので、上の枠の色の決まりには入れない */
+.wt-view { display: flex; flex-direction: column; min-width: 0; }
+.wt-view canvas {
+  background: linear-gradient(165deg, var(--scope-bg-2), var(--scope-bg)); border: 1px solid var(--border); border-radius: 6px;
+  width: 100%; height: clamp(76px, 7vw, 190px); min-width: 0;
+}
+.wt-view #wtFrameLabel { color: var(--text-dim); font-variant-numeric: tabular-nums; }
 
 /* ---- モジュレーターラック ---- */
 #modRack .block { flex-direction: row; align-items: flex-start; gap: 14px; }

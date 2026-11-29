@@ -67,6 +67,9 @@
         <section class="block" id="block-oscA">
           <h3 class="block-title">OSC A <span class="tip">音の素材を作る</span></h3>
           <div class="controls" id="controls-oscA"></div>
+          <!-- ウェーブテーブルの形（全フレームと今の位置）。波形がウェーブテーブルのときだけ出す（viz.js が切り替える）。
+               出口の表示と横に並べると小さくて読めないので、箱の横幅いっぱいの段にする -->
+          <div class="wt-view" id="wtScope" hidden><div class="scope-label"><span>テーブル</span><span id="wtFrameLabel"></span></div><canvas id="scope-osc-wt"></canvas></div>
           <div class="scopes">
             <div class="scope"><div class="scope-label">OSC出口: 波形</div><canvas id="scope-osc-wave"></canvas></div>
             <div class="scope"><div class="scope-label">スペクトル</div><canvas id="scope-osc-spec"></canvas></div>

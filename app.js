@@ -183,7 +183,7 @@ function setParam(id, value) {
     updateModRing();          // has-modクラス（非表示ノブの強制表示）を先に反映してから
     Viz.updateGeometry();     // 配線ジオメトリを計算する（非表示要素は座標が全て0になるため）
   } else if (id === 'filter.cutoff' || id === 'oscA.wtPos' || id === 'oscA.level' || id === 'oscA.fine'
-      || id === 'oscA.wave') { // waveはWT位置リングの表示条件（wt.basicのときだけ音に効く）に関わる
+      || id === 'oscA.wave') { // waveはWT位置リングの表示条件（ウェーブテーブルのときだけ音に効く）に関わる
     updateModRing();
   }
   saveSettings();
@@ -523,8 +523,8 @@ function assignTo(knobParamId) {
   const d = describeChange('mod1.dst', 'none', dest, SynthEngine.getPatch());
   $('roAction').textContent = `LFO1 を「${describeDestName(dest)}」につなぎました`;
   if (d) $('roDetail').innerHTML = `${escapeHtml(d.effect)}　<span class="watch">見る場所: ${escapeHtml(d.watch)}</span>`;
-  if (dest === 'oscA.wtPos' && SynthEngine.getPatch()['oscA.wave'] !== 'wt.basic') {
-    $('roDetail').innerHTML += '　※WT位置の揺れは、波形を「WTベーシック」にすると音に効きます';
+  if (dest === 'oscA.wtPos' && !wtIsTable(SynthEngine.getPatch()['oscA.wave'])) {
+    $('roDetail').innerHTML += '　※WT位置の揺れは、波形を「WTベーシック」などのウェーブテーブルにすると音に効きます';
   }
   // 初めて配線できたら、次の行き先（鍛える）を一度だけ案内する
   if (!settings.onboard.wired) {
@@ -581,6 +581,7 @@ function renderAssigned() {
 // ---------- モッドリング（割当先ノブの外周に揺れの範囲と現在位置を表示） ----------
 
 let activeModKnob = null; // { knobParamId, route }
+let modDotHidden = false; // お手本の試聴中、外周の点を隠しているか
 
 function updateModRing() {
   for (const k of knobEls.values()) {
@@ -589,6 +590,7 @@ function updateModRing() {
     k.wrap.classList.remove('has-mod');
   }
   activeModKnob = null;
+  modDotHidden = false;
   const patch = SynthEngine.getPatch();
   // シンプルモードで隠れる発展ノブでも、LFO1をつないでいる間は表示する
   // （非表示のままだと変調線が座標0,0へ描かれ、揺れの確認もできないため）。
@@ -601,10 +603,10 @@ function updateModRing() {
   const knobParamId = DEST_TO_ASSIGN_KNOB[route.dst] || route.dst;
   const k = knobEls.get(knobParamId);
   if (!k) return;
-  // WT位置変調は wave=wt.basic のときだけ音に効く（audioDriveTickと同じ条件）。
+  // WT位置変調は、波形がウェーブテーブルのときだけ音に効く（audioDriveTickと同じ条件）。
   // 効いていないのにリングと現在位置ドットを描くと「音も揺れているはず」と誤解させる
   // ため描画は抑制する（has-modは残し、配線の存在と解除操作は維持する）
-  if (route.dst === 'oscA.wtPos' && patch['oscA.wave'] !== 'wt.basic') return;
+  if (route.dst === 'oscA.wtPos' && !wtIsTable(patch['oscA.wave'])) return;
   const bounds = modRingBounds(route, patch);
   if (!bounds) return;
   k.modRing.setAttribute('d', arcPath(32, angleOf(bounds.lo), angleOf(bounds.hi)));
@@ -644,6 +646,14 @@ Viz.onMirror = (mirror) => {
   if (!mirror || !activeModKnob) return;
   const k = knobEls.get(activeModKnob.knobParamId);
   if (!k) return;
+  // お手本の試聴中は、エンジンの値が一時的にお手本へ差し替わっている。その値で点を動かすと、お手本のノブの位置や
+  // 揺れ幅（＝答え）が見えてしまうので、試聴の間は点を隠す（テーブルの表示が自分の設定で描くのと同じ決まり）
+  const hide = SynthEngine.auditioning;
+  if (hide !== modDotHidden) {
+    modDotHidden = hide;
+    k.modDot.setAttribute('visibility', hide ? 'hidden' : 'visible');
+  }
+  if (hide) return;
   const route = activeModKnob.route;
   const patch = SynthEngine.getPatch();
   const contrib = modContribution(route, mirror.lfoVal);
