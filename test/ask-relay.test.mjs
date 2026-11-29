@@ -3,7 +3,7 @@ import { createContext, runInContext } from 'node:vm';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ASK_MODEL, ASK_API_URL, ASK_API_VERSION, ASK_LIMITS, ASK_BUDGET, ASK_SYSTEM_PROMPT,
+  ASK_MODEL, ASK_API_URL, ASK_API_VERSION, ASK_LIMITS, ASK_PRICE, ASK_SYSTEM_PROMPT,
   askByteLength, askWorstCaseUsd, askDayKey, askIpBucket, askPersonId, askOriginAllowed,
   askParseBody, askUserMessage, askUpstreamBody, askSseToNdjson, askLimitsFromEnv, handleAsk,
 } from '../functions/_lib/ask-relay.js';
@@ -63,7 +63,7 @@ async function readLines(stream) {
 
 const textDelta = (text, index = 0) => ({ type: 'content_block_delta', index, delta: { type: 'text_delta', text } });
 const stopWith = (reason) => ({ type: 'message_delta', delta: { stop_reason: reason, stop_sequence: null }, usage: { output_tokens: 12 } });
-const START = { type: 'message_start', message: { id: 'msg_test', type: 'message', role: 'assistant', content: [], model: 'claude-haiku-5-5', stop_reason: null, usage: { input_tokens: 25, output_tokens: 1 } } };
+const START = { type: 'message_start', message: { id: 'msg_test', type: 'message', role: 'assistant', content: [], model: 'claude-opus-5-5', stop_reason: null, usage: { input_tokens: 25, output_tokens: 1 } } };
 const HELLO = [
   START,
   { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
@@ -105,11 +105,17 @@ function get(opts = {}) {
 
 const QUESTION = { q: 'カットオフとは？', ctx: 'クエスト: 2-1 カットオフで削る（実験）' };
 
+// 回数の制限は、付けていなければ無い。数える道を通すテストでは、環境変数で付ける
+const LIMIT = { day: 45, person: 15 };
+
 async function setup(envOverrides = {}) {
   const db = await openD1();
   const upstream = fakeUpstream();
   const background = [];
-  const env = { ANTHROPIC_API_KEY: KEY, ASK_DB: db, ...envOverrides };
+  const env = {
+    ANTHROPIC_API_KEY: KEY, ASK_DB: db,
+    ASK_DAILY_LIMIT: String(LIMIT.day), ASK_PER_PERSON_LIMIT: String(LIMIT.person), ...envOverrides,
+  };
   const deps = { fetch: upstream, now: () => NOW, waitUntil: (p) => background.push(p) };
   return { db, upstream, env, deps, background };
 }
@@ -122,26 +128,22 @@ const dbTest = (name, options, fn) => {
   return test(name, { ...extra, skip: haveDb ? false : 'node:sqlite が無い（Node.js 22.13 以上で動く）' }, run);
 };
 
-// ---------- 費用の上限（月2ドル）の根拠 ----------
+// ---------- 1問の費用の上限の根拠 ----------
 
-test('モデルは Claude Haiku 5.5 に固定し、料金は公式の料金表（2026-11-29 に確認）の値を使う', () => {
-  assert.equal(ASK_MODEL, 'claude-haiku-5-5');
+test('モデルは Claude Opus 5.5 に固定し、料金は公式の料金表（2026-11-30 に確認）の値を使う', () => {
+  assert.equal(ASK_MODEL, 'claude-opus-5-5');
   assert.equal(ASK_API_URL, 'https://api.anthropic.com/v1/messages');
   assert.equal(ASK_API_VERSION, '2026-10-21');
-  assert.equal(ASK_BUDGET.inputUsdPerMTok, 0.10);
-  assert.equal(ASK_BUDGET.outputUsdPerMTok, 0.50);
-  assert.equal(ASK_BUDGET.monthlyUsd, 2);
+  assert.deepEqual({ ...ASK_PRICE }, { inputUsdPerMTok: 4, outputUsdPerMTok: 20, overheadTokens: 50 });
 });
 
-test('1日の上限まで毎日・最悪の大きさで使われても、月の費用は2ドルを超えない', () => {
+test('1問の費用は、何を書かれても9セントを超えない（回数に制限が無くても、1回で大きくは使われない）', () => {
   // 1トークンは必ず1バイト以上の文字に当たるので、「入力のトークン数 ≦ 入力のバイト数 + 枠組みの分」が成り立つ。
   // 入力はバイト数で上限を決めてあるから、利用者が何を書いても、この計算より高くはならない
   const perQuestion = askWorstCaseUsd();
-  const month = ASK_LIMITS.perDay * 31 * perQuestion;
-  assert.ok(month <= ASK_BUDGET.monthlyUsd, `最悪の月額 ${month.toFixed(3)} ドルが、上限 ${ASK_BUDGET.monthlyUsd} ドルを超えている`);
-  // 上限を1つ上げると超えるほど詰めてはいない（数字を変えたときに、余裕がどれだけあるかを読めるようにする）
-  assert.ok(month > ASK_BUDGET.monthlyUsd * 0.5, '余裕が大きすぎる。1日の回数を増やせる');
-  assert.ok(perQuestion < 0.002, `1問あたりの最悪の費用 ${perQuestion} ドル`);
+  assert.ok(perQuestion <= 0.09, `1問あたりの最悪の費用 ${perQuestion} ドル`);
+  // 数字を変えたときに、上の上限が大きすぎて見張りにならなくなっていないか
+  assert.ok(perQuestion > 0.045, `上限に対して余裕が大きすぎる（${perQuestion} ドル）。上の値を下げる`);
 });
 
 test('最悪の費用の計算には、システムの指示・質問・画面の状態・囲みの文字・出力の上限が全部入っている', () => {
@@ -152,8 +154,8 @@ test('最悪の費用の計算には、システムの指示・質問・画面�
   }
   const wrapper = askByteLength(askUserMessage('', ''));
   assert.ok(wrapper > 0);
-  const input = ASK_LIMITS.systemBytes + ASK_LIMITS.questionBytes + ASK_LIMITS.contextBytes + wrapper + ASK_BUDGET.overheadTokens;
-  const expected = (input * ASK_BUDGET.inputUsdPerMTok + ASK_LIMITS.maxTokens * ASK_BUDGET.outputUsdPerMTok) / 1e6;
+  const input = ASK_LIMITS.systemBytes + ASK_LIMITS.questionBytes + ASK_LIMITS.contextBytes + wrapper + ASK_PRICE.overheadTokens;
+  const expected = (input * ASK_PRICE.inputUsdPerMTok + ASK_LIMITS.maxTokens * ASK_PRICE.outputUsdPerMTok) / 1e6;
   assert.ok(Math.abs(base - expected) < 1e-12);
 });
 
@@ -208,6 +210,49 @@ test('システムの指示は、用途と言葉の決まりを書いている',
     assert.ok(ASK_SYSTEM_PROMPT.includes(name), `ボタンの名前「${name}」が無い`);
   }
   assert.ok(!/つまみ/.test(ASK_SYSTEM_PROMPT), '回す部品は「ノブ」と書く');
+});
+
+const engine = createContext({});
+for (const file of ['../content-params.js', '../wavetables.js', '../mod-engine.js']) {
+  runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), engine);
+}
+
+test('システムの指示に書いた「向き」は、この音源で本当に起きることと合っている', () => {
+  const says = (text) => assert.ok(ASK_SYSTEM_PROMPT.includes(text), `システムの指示に「${text}」が無い`);
+  const { PARAMS, lfoValue, envHeldValue } = engine;
+  const param = (id) => PARAMS.find((p) => p.id === id);
+  // LFO1 のノコギリは、上がってから一気に戻る形だけ。下がる音は、深さをマイナスにして作る
+  says('ノコギリは、プラスなら上がってすぐ戻る、マイナスなら下がってすぐ戻る');
+  const saw = Array.from({ length: 20 }, (_, i) => lfoValue('saw', i / 20, 1));
+  const rises = saw.slice(1).filter((v, i) => v > saw[i]).length;
+  assert.equal(rises, 18, 'ノコギリは、1周のうち1回だけ落ちて、あとは上がり続ける');
+  assert.ok(param('mod1.amt').min < 0, '深さはマイナスにできる');
+  assert.ok(!param('lfo1.shape').values.some((v) => /下/.test(v.name)), '下がる形の波形が増えたら、指示の「別に無い」を直す');
+  // 矩形は2つの値だけ、S&H は1周ごとに値が変わる
+  says('矩形は2つの値を行き来し、S&H はでたらめに切り替わる');
+  assert.deepEqual([...new Set(saw.map((_, i) => lfoValue('square', i / 20, 1)))].sort(), [-1, 1]);
+  assert.ok(new Set([0, 1, 2, 3, 4, 5].map((n) => lfoValue('sh', n + 0.5, 1))).size > 3);
+  // サステインが高いと、押している間の音量はディケイで変わらない。0% なら、ディケイが長いほど長く残る
+  says('サステインが高い（40%以上）と、押している間は鳴り続ける');
+  says('サステインが低い（40%未満）なら、弾いたあとの余韻の長さはディケイで決まり');
+  const held = (sustain, decay) => envHeldValue({ attack: 0.005, decay, sustain }, 1.2);
+  assert.ok(Math.abs(held(0.8, 0.1) - held(0.8, 0.3)) < 0.02, 'サステイン80%では、ディケイを変えても押している間の音量は同じ');
+  assert.ok(held(0, 2) > held(0, 0.2) + 0.1, 'サステイン0%では、ディケイが長いほど音が残る');
+  // フィルターの向き（音源は Web Audio の標準のフィルター。種類の名前と向きの対応だけをここで固定する）
+  says('ローパスは高い音を削る。カットオフを下げるほど暗く丸い、上げるほど明るい');
+  says('ハイパスは低い音を削る。カットオフを上げるほど低音が抜けて軽く薄い、下げると低音が戻る');
+  says('バンドパスはカットオフの付近だけを残す');
+  assert.deepEqual(Array.from(param('filter.type').values, (v) => v.name).sort(), ['ハイパス', 'バンドパス', 'ローパス'].sort());
+});
+
+test('システムの指示は、再現の答えを言わせない決まりを書いている', () => {
+  for (const text of ['聞かれても言わない', '役目で言う', '推測で勧めず', 'ズレていないブロックは、直す所に挙げない', '片方だけのこともある', '原因と言い切れるノブだけ']) {
+    assert.ok(ASK_SYSTEM_PROMPT.includes(text), `システムの指示に「${text}」が無い`);
+  }
+  // つなぎ先の言い換えは、画面のつなぎ先と1対1（つなぎ先が増えたら、言い換えも足す）
+  const roles = ['音の高さを動かすノブ', '音の大きさを決めるノブ', '明るさを動かすノブ', '音色そのものを変えるノブ'];
+  for (const role of roles) assert.ok(ASK_SYSTEM_PROMPT.includes(`「${role}」`), `つなぎ先の言い換え「${role}」が無い`);
+  assert.equal(params.MOD_DESTS.length, roles.length, 'つなぎ先の数と、言い換えの数が合わない');
 });
 
 // ---------- 日付・人の見分け方 ----------
@@ -363,11 +408,13 @@ test('検査を通った質問と画面の状態は、必ず費用の計算に�
 
 test('Claude API へ送る内容は、モデル・出力の上限・システムの指示を中継が決める（利用者は変えられない）', () => {
   const body = askUpstreamBody('カットオフとは？', 'クエスト: 2-1');
-  assert.equal(body.model, 'claude-haiku-5-5');
+  assert.equal(body.model, 'claude-opus-5-5');
   assert.equal(body.max_tokens, ASK_LIMITS.maxTokens);
   assert.equal(body.stream, true);
   assert.equal(body.system, ASK_SYSTEM_PROMPT);
-  assert.deepEqual(body.thinking, { type: 'disabled' }, '出力の上限をすべて答えに使う（考える分で答えが切れない）');
+  assert.deepEqual(body.output_config, { effort: 'low' }, '短い答えなので、考える量を少なくして早く返す');
+  assert.ok(!('thinking' in body), 'Claude Opus 5.5 は、考える部分を止められない（disabled を送ると 400）');
+  assert.ok(body.max_tokens >= 1200, '考える部分も出力の上限に数えるので、考えた分で答えが切れない大きさにする');
   assert.equal(body.messages.length, 1);
   assert.equal(body.messages[0].role, 'user');
   assert.equal(body.messages[0].content, askUserMessage('カットオフとは？', 'クエスト: 2-1'));
@@ -375,7 +422,7 @@ test('Claude API へ送る内容は、モデル・出力の上限・システム
   for (const key of ['temperature', 'top_p', 'top_k', 'tools', 'tool_choice', 'cache_control']) {
     assert.ok(!(key in body), `${key} を送っている`);
   }
-  assert.deepEqual(Object.keys(body).sort(), ['max_tokens', 'messages', 'model', 'stream', 'system', 'thinking']);
+  assert.deepEqual(Object.keys(body).sort(), ['max_tokens', 'messages', 'model', 'output_config', 'stream', 'system']);
 });
 
 // ---------- Claude API の応答（SSE）を、文字だけの行に直す ----------
@@ -553,29 +600,42 @@ test('改行が CR だけで、終わりの合図のあとも接続が開いた�
 
 // ---------- 1日の回数の設定 ----------
 
-test('1日の回数は、決めた値が既定。環境変数で変えられるが、おかしな値は無視する', () => {
-  assert.deepEqual(askLimitsFromEnv({}), { perDay: 45, perPerson: 15 });
-  assert.deepEqual(askLimitsFromEnv({ ASK_DAILY_LIMIT: '100', ASK_PER_PERSON_LIMIT: '30' }), { perDay: 100, perPerson: 30 });
-  assert.deepEqual(askLimitsFromEnv({ ASK_DAILY_LIMIT: '0' }), { perDay: 0, perPerson: 15 }, '0 は「止める」');
-  for (const bad of ['', 'abc', '-1', '1.5', '1e9', '99999999', ' 10 ', '10x', null, undefined, 10.5, NaN]) {
-    assert.deepEqual(askLimitsFromEnv({ ASK_DAILY_LIMIT: bad, ASK_PER_PERSON_LIMIT: bad }), { perDay: 45, perPerson: 15 }, String(bad));
+test('回数の制限は、付けていなければ無い。環境変数で付けられる', () => {
+  for (const env of [{}, undefined, null, { ASK_DAILY_LIMIT: undefined, ASK_PER_PERSON_LIMIT: null }]) {
+    assert.deepEqual(askLimitsFromEnv(env), { perDay: null, perPerson: null });
   }
-  assert.deepEqual(askLimitsFromEnv({ ASK_DAILY_LIMIT: 20 }), { perDay: 20, perPerson: 15 }, '数値でも受ける');
+  assert.deepEqual(askLimitsFromEnv({ ASK_DAILY_LIMIT: '100', ASK_PER_PERSON_LIMIT: '30' }), { perDay: 100, perPerson: 30 });
+  assert.deepEqual(askLimitsFromEnv({ ASK_DAILY_LIMIT: '100' }), { perDay: 100, perPerson: null }, '片方だけでも付けられる');
+  assert.deepEqual(askLimitsFromEnv({ ASK_PER_PERSON_LIMIT: '30' }), { perDay: null, perPerson: 30 });
+  assert.deepEqual(askLimitsFromEnv({ ASK_DAILY_LIMIT: '0' }), { perDay: 0, perPerson: null }, '0 は「止める」');
+  assert.deepEqual(askLimitsFromEnv({ ASK_DAILY_LIMIT: 20 }), { perDay: 20, perPerson: null }, '数値でも受ける');
+});
+
+test('付けた制限が読めない値のときは、「制限なし」ではなく「止める」として扱う（打ち間違いで制限が外れないように）', () => {
+  for (const bad of ['', 'abc', '-1', '1.5', '1e9', '9999999', ' 10 ', '10x', '１０', 10.5, -1, NaN, Infinity, true, {}, []]) {
+    assert.deepEqual(askLimitsFromEnv({ ASK_DAILY_LIMIT: bad }), { perDay: 0, perPerson: null }, String(bad));
+    assert.deepEqual(askLimitsFromEnv({ ASK_PER_PERSON_LIMIT: bad }), { perDay: null, perPerson: 0 }, String(bad));
+  }
 });
 
 // ---------- 入口（handleAsk）: 設定の有無 ----------
 
-test('鍵かデータベースが未設定なら、何も数えず・Claude も呼ばずに「未設定」を返す', async () => {
+test('鍵が無い・制限を付けたのに数える場所が無いときは、何も数えず・Claude も呼ばずに「未設定」を返す', async () => {
   const upstream = fakeUpstream();
   const deps = { fetch: upstream, now: () => NOW };
   const db = await openD1();
   const cases = [
     {},
-    { ANTHROPIC_API_KEY: KEY },
+    { ANTHROPIC_API_KEY: '' },
+    { ANTHROPIC_API_KEY: 'short' },
     { ANTHROPIC_API_KEY: '', ASK_DB: db },
-    { ANTHROPIC_API_KEY: 'short', ASK_DB: db },
-    { ANTHROPIC_API_KEY: KEY, ASK_DB: {} },
-    { ANTHROPIC_API_KEY: KEY, ASK_DB: 'not-a-db' },
+    { ANTHROPIC_API_KEY: 'short', ASK_DB: db, ASK_DAILY_LIMIT: '10' },
+    // 回数の制限を付けたのに、数える場所が無い・使えない
+    { ANTHROPIC_API_KEY: KEY, ASK_DAILY_LIMIT: '10' },
+    { ANTHROPIC_API_KEY: KEY, ASK_PER_PERSON_LIMIT: '10' },
+    { ANTHROPIC_API_KEY: KEY, ASK_DAILY_LIMIT: 'abc' },
+    { ANTHROPIC_API_KEY: KEY, ASK_DAILY_LIMIT: '10', ASK_DB: {} },
+    { ANTHROPIC_API_KEY: KEY, ASK_PER_PERSON_LIMIT: '10', ASK_DB: 'not-a-db' },
   ];
   for (const env of cases) {
     for (const request of [get(), post(QUESTION)]) {
@@ -587,6 +647,57 @@ test('鍵かデータベースが未設定なら、何も数えず・Claude も�
   assert.equal(upstream.calls.length, 0);
   if (db) assert.equal(db.calls.length, 0, '未設定のときはデータベースに触らない');
 });
+
+// ---------- 入口: 回数の制限が無いとき（既定） ----------
+
+test('回数の制限を付けていなければ、データベースが無くても、同じ人に何回でも答える', async () => {
+  const upstream = fakeUpstream();
+  const env = { ANTHROPIC_API_KEY: KEY };
+  const deps = { fetch: upstream, now: () => NOW, waitUntil: () => { throw new Error('数えていないのに、あとの処理を頼んでいる'); } };
+  for (let i = 0; i < 60; i++) {
+    const res = await handleAsk(post(QUESTION), env, deps);
+    assert.equal(res.status, 200, `${i + 1} 回目`);
+    assert.deepEqual((await readLines(res.body)).at(-1), { done: true });
+  }
+  assert.equal(upstream.calls.length, 60);
+  const status = await handleAsk(get(), env, deps);
+  assert.equal(status.status, 200);
+  assert.deepEqual(await status.json(), { ask: 1, ok: true });
+});
+
+dbTest('回数の制限を付けていなければ、データベースがつないであっても触らない（人の記録を残さない・失敗しても止まらない）', async () => {
+  const { db, upstream, deps } = await setup();
+  const env = { ANTHROPIC_API_KEY: KEY, ASK_DB: db };
+  db.failWith('D1_ERROR: storage is unavailable', 99);
+  for (let i = 0; i < 3; i++) {
+    const res = await handleAsk(post(QUESTION), env, deps);
+    assert.equal(res.status, 200);
+    await res.body.cancel();
+  }
+  assert.equal((await handleAsk(get(), env, deps)).status, 200);
+  assert.equal(upstream.calls.length, 3);
+  assert.equal(db.calls.length, 0, 'データベースに触っている');
+  assert.equal(db.hasTable(), false);
+});
+
+test('回数の制限が無くても、ほかの守り（出どころ・形・大きさ）は変わらない', async () => {
+  const upstream = fakeUpstream();
+  const env = { ANTHROPIC_API_KEY: KEY };
+  const deps = { fetch: upstream, now: () => NOW };
+  const cases = [
+    [post(QUESTION, { headers: { Origin: null } }), 403],
+    [post(QUESTION, { headers: { Origin: 'https://evil.example' } }), 403],
+    [post(QUESTION, { headers: { 'Content-Type': 'text/plain' } }), 415],
+    [post('x'.repeat(ASK_LIMITS.bodyBytes + 1)), 413],
+    [post({ q: 'a', model: 'claude-fable-5-2' }), 400],
+    [post({ q: 'あ'.repeat(ASK_LIMITS.questionChars + 1) }), 400],
+    [get({ headers: { 'Sec-Fetch-Site': 'cross-site' } }), 403],
+  ];
+  for (const [request, status] of cases) assert.equal((await handleAsk(request, env, deps)).status, status);
+  assert.equal(upstream.calls.length, 0, '断ったのに Claude を呼んでいる');
+});
+
+// ---------- 入口: 確認（GET）と、受ける種類 ----------
 
 dbTest('設定が済んでいれば、GET は「使える」を返す（費用はかからない）', async () => {
   const { db, upstream, env, deps } = await setup();
@@ -761,7 +872,7 @@ dbTest('形のおかしい質問・長すぎる質問は断る。数えないし
 
 dbTest('1人（同じ IP）は、1日の上限までしか聞けない。上限を超えた分は全体の回数に数えない', async () => {
   const { db, upstream, env, deps } = await setup();
-  for (let i = 0; i < ASK_LIMITS.perPersonPerDay; i++) {
+  for (let i = 0; i < LIMIT.person; i++) {
     const res = await handleAsk(post(QUESTION), env, deps);
     assert.equal(res.status, 200, `${i + 1} 回目`);
     await res.body.cancel();
@@ -771,8 +882,8 @@ dbTest('1人（同じ IP）は、1日の上限までしか聞けない。上限�
     assert.equal(res.status, 429);
     assert.deepEqual(await res.json(), { ask: 1, ok: false, error: 'limit_person' });
   }
-  assert.equal(upstream.calls.length, ASK_LIMITS.perPersonPerDay, '上限を超えた分は Claude を呼ばない');
-  assert.equal(db.rows().find((r) => r.k === `${DAY}|all`).n, ASK_LIMITS.perPersonPerDay);
+  assert.equal(upstream.calls.length, LIMIT.person, '上限を超えた分は Claude を呼ばない');
+  assert.equal(db.rows().find((r) => r.k === `${DAY}|all`).n, LIMIT.person);
 
   // 別の人は、まだ聞ける
   const other = await handleAsk(post(QUESTION, { ip: '198.51.100.9' }), env, deps);
@@ -788,7 +899,7 @@ dbTest('1人（同じ IP）は、1日の上限までしか聞けない。上限�
 
 dbTest('全体でも、1日の上限までしか受けない。上限に達したあとは、新しい人の記録を増やさない', async () => {
   const { db, upstream, env, deps } = await setup();
-  for (let i = 0; i < ASK_LIMITS.perDay; i++) {
+  for (let i = 0; i < LIMIT.day; i++) {
     const res = await handleAsk(post(QUESTION, { ip: `198.51.100.${i + 1}` }), env, deps);
     assert.equal(res.status, 200, `${i + 1} 人目`);
     await res.body.cancel();
@@ -799,7 +910,7 @@ dbTest('全体でも、1日の上限までしか受けない。上限に達し�
     assert.equal(res.status, 429);
     assert.deepEqual(await res.json(), { ask: 1, ok: false, error: 'limit_day' });
   }
-  assert.equal(upstream.calls.length, ASK_LIMITS.perDay);
+  assert.equal(upstream.calls.length, LIMIT.day);
   assert.equal(db.rows().length, rowsBefore, '全体の上限に達したあとは、行を増やさない（書き込みをしない）');
   const status = await handleAsk(get({ ip: '192.0.2.99' }), env, deps);
   assert.equal(status.status, 429);
@@ -910,6 +1021,41 @@ dbTest('回数の上限は環境変数で変えられる。0 にすると止ま�
   assert.equal(off.upstream.calls.length, 0);
   assert.deepEqual(off.db.rows(), [], '止めているときは、行を作らない');
   assert.equal((await handleAsk(get(), off.env, off.deps)).status, 429);
+});
+
+dbTest('全体の制限だけを付けたら、全体だけを数える', async () => {
+  const { db, upstream, env, deps } = await setup({ ASK_DAILY_LIMIT: '2', ASK_PER_PERSON_LIMIT: undefined });
+  const statuses = [];
+  for (let i = 0; i < 3; i++) {
+    const res = await handleAsk(post(QUESTION, { ip: `198.51.100.${i + 1}` }), env, deps);
+    statuses.push(res.status);
+    if (res.status === 200) await res.body.cancel();
+    else assert.deepEqual(await res.json(), { ask: 1, ok: false, error: 'limit_day' });
+  }
+  assert.deepEqual(statuses, [200, 200, 429]);
+  assert.equal(upstream.calls.length, 2);
+  assert.deepEqual(db.rows().map((r) => r.k), [`${DAY}|all`], '1人ぶんの行を作っている');
+  const status = await handleAsk(get(), env, deps);
+  assert.deepEqual([status.status, await status.json()], [429, { ask: 1, ok: false, error: 'limit_day' }]);
+});
+
+dbTest('1人ぶんの制限だけを付けたら、1人ぶんだけを数える', async () => {
+  const { db, upstream, env, deps } = await setup({ ASK_DAILY_LIMIT: undefined, ASK_PER_PERSON_LIMIT: '2' });
+  const statuses = [];
+  for (let i = 0; i < 3; i++) {
+    const res = await handleAsk(post(QUESTION), env, deps);
+    statuses.push(res.status);
+    if (res.status === 200) await res.body.cancel();
+    else assert.deepEqual(await res.json(), { ask: 1, ok: false, error: 'limit_person' });
+  }
+  assert.deepEqual(statuses, [200, 200, 429]);
+  const other = await handleAsk(post(QUESTION, { ip: '198.51.100.9' }), env, deps);
+  assert.equal(other.status, 200, '別の人は、まだ聞ける');
+  await other.body.cancel();
+  assert.equal(upstream.calls.length, 3);
+  assert.ok(db.rows().every((r) => r.k.includes('|p|')), '全体の行を作っている');
+  const status = await handleAsk(get(), env, deps);
+  assert.deepEqual([status.status, await status.json()], [429, { ask: 1, ok: false, error: 'limit_person' }]);
 });
 
 dbTest('IP が取れないときは、全員を同じ1人として数える', async () => {

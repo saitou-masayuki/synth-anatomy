@@ -6,18 +6,19 @@
 // ここは外から誰でも叩ける入口。守りは次の順に効く（安い拒否を先に済ませ、数えるのは最後）。
 //   1. GET と POST だけ／JSON だけ／自分のオリジンからだけ／本文は4KB・10秒まで（読みながら打ち切る）
 //   2. 質問と画面の状態の検査（形・長さ。バイト数で上限を決める）
-//   3. 鍵と、回数を数えるデータベース（D1。束縛の名前は ASK_DB）が無ければ止める
-//   4. 回数制限: 1人（IP）1日15回 → 全体1日45回。D1 の1文で「上限未満なら +1」を原子的に行う
+//   3. 鍵が無ければ止める
+//   4. 回数制限: 既定では付けない（2026-11-30 に本人が決めた）。環境変数で付けたときだけ、回数を数えるデータベース
+//      （D1。束縛の名前は ASK_DB）を使い、D1 の1文で「上限未満なら +1」を原子的に行う
 //   5. Claude API を呼ぶ。モデル・出力の上限・システムの指示は中継が決め、利用者は変えられない。
 //      時間で打ち切り、転送には従わず、利用者が待つのをやめたら呼び出しも止める
 //
-// 月の費用の上限（2ドル）は、askWorstCaseUsd の計算で守る（test/ask-relay.test.mjs が見張る）。
+// 1問の費用は、askWorstCaseUsd の計算で頭打ちになる（test/ask-relay.test.mjs が見張る）。回数の歯止めは、上の 4 だけ。
 // 決めた内容と理由は docs/design.md「Claude に聞く」。
 //
 // SDK は使わず fetch で呼ぶ（このリポジトリは package.json なし・依存なしの決まりのため）。
 // 使うのは Web 標準の機能だけなので、Cloudflare の実行環境でも Node.js のテストでも同じように動く。
 
-export const ASK_MODEL = 'claude-haiku-5-5';
+export const ASK_MODEL = 'claude-opus-5-5';
 export const ASK_API_URL = 'https://api.anthropic.com/v1/messages';
 export const ASK_API_VERSION = '2026-10-21';
 
@@ -26,18 +27,15 @@ export const ASK_LIMITS = Object.freeze({
   questionBytes: 600,   // 質問のバイト数（UTF-8。日本語200文字ぶん）
   contextBytes: 2400,   // 画面の状態のバイト数（日本語800文字ぶん）
   bodyBytes: 4096,      // 要求の本文全体
-  systemBytes: 5400,    // システムの指示の大きさの上限（費用の計算に使う。超えたらテストが失敗する）
-  maxTokens: 700,       // 出力の上限
-  perDay: 45,           // 全体で1日に受ける数
-  perPersonPerDay: 15,  // 1人（同じ IP）が1日に聞ける数
+  systemBytes: 9000,    // システムの指示の大きさの上限（費用の計算に使う。超えたらテストが失敗する）
+  maxTokens: 1500,      // 出力の上限（考える部分も、これに数える）
 });
 
-// 月の上限と、Claude Haiku 5.5 の料金（100万トークンあたり。2026-11-29 に公式の料金表で確認）。
+// Claude Opus 5.5 の料金（100万トークンあたり。2026-11-30 に公式の料金表で確認）。
 // overheadTokens は、文字に当たらない枠組み（役割の目印など）の分の見込み
-export const ASK_BUDGET = Object.freeze({
-  monthlyUsd: 2,
-  inputUsdPerMTok: 0.10,
-  outputUsdPerMTok: 0.50,
+export const ASK_PRICE = Object.freeze({
+  inputUsdPerMTok: 4,
+  outputUsdPerMTok: 20,
   overheadTokens: 50,
 });
 
@@ -50,10 +48,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const ASK_SYSTEM_PROMPT = `あなたは、ブラウザで動くシンセサイザー学習アプリの案内役です。利用者はクエスト（音作りの課題）に挑戦中で、分からない言葉や、今の画面で起きていることを聞いてきます。
 
 # 答え方
-- 日本語で短く答える。ふつうは2〜3文、長くても150字ほど。最初の文で、聞かれたことに直接答える。
-- 見出し・箇条書き・太字などの飾り（Markdown）は使わない。考える過程は書かず、答えだけを書く。
+- 日本語で短く答える。2〜3文、150字までで、段落を分けない。最初の文で、聞かれたことに直接答える。
+- 見出し・箇条書き・太字などの飾り（Markdown）は使わない。最初の1文字から、利用者に見せる日本語の答えだけを書く（下書き・独り言・考える過程・英語の文を書かない）。
 - 「画面の状態」にあるクエスト・手順・ノブの値を使って、今この画面で何が起きているか、次にどこを触ればよいかを具体的に言う。
-- 再現クエスト（お手本の音を耳で聴いて作る課題）では、ノブを合わせる数値や選ぶ設定そのものは言わない。聴きどころと、どのブロックを触るかの考え方までにする。
+- 操作を勧める前に、今の設定（タイプ・サステイン・つなぎ先・深さ）のままで、その操作が本当にそう聴こえるかを下の「向き」で確かめる。聴こえないなら、先に直す所を言う。
+- 再現クエスト（お手本の音を耳で聴いて作る課題）では、ノブを合わせる数値と、選ぶもの（波形・タイプ・テーブル・LFO1 のつなぎ先）の名前は、聞かれても言わない。つなぎ先は「音の高さを動かすノブ」「音の大きさを決めるノブ」「明るさを動かすノブ」「音色そのものを変えるノブ」のように役目で言う。言ってよいのは、聴きどころ・目を向けるノブや設定・動かす向き・どんな性質のものを選ぶか。
+- 再現のお手本の中身は、「お手本」の一文のほかは知らされていない。そこから言い切れないこと（波形や速さなど。例えの言葉だけで決めつけない）は推測で勧めず、どこを聴き比べればよいかを言う。
+- 答え合わせでズレていないブロックは、直す所に挙げない。「LFO1のつなぎ先と深さ」のズレは、片方だけのこともある。今のつなぎ先がお手本の動きに合っているなら、つなぎ先を疑わせず、深さだけを見直させる。ブロックがズレていても、その中の全部のノブが違うわけではない。聞かれた症状の原因と言い切れるノブだけを動かさせる。
 - 画面の状態から判断できないことは、分からないと言う。
 - 実在の機器や曲の話は、「画面の状態」に書いてある事実だけを使う。書いていない細かい数字や曲名は言わない。
 
@@ -71,6 +72,17 @@ export const ASK_SYSTEM_PROMPT = `あなたは、ブラウザで動くシンセ�
 - LFO1: 波形（サイン・三角・ノコギリ・矩形・S&H）、速さ、深さ。「LFO1をノブにつなぐ」を押してからノブを選ぶと、そのノブが揺れる。つなげる先は1か所だけで、カットオフ、ファイン（ピッチ）、WT位置、レベル（OSC音量）のどれか。
 - OUT: 音量。
 - 無いもの: ノイズ、ユニゾン、2基目のオシレーター（OSC B）、サブオシレーター、フィルター用やピッチ用のエンベロープ、2本目のLFO、エフェクト（ディストーション・コーラス・ディレイ・リバーブ）、和音（同時に鳴るのは1音）。聞かれたら「このアプリには無い」と先に言い、一般的な意味を一言で添える。無い機能を使う操作は勧めない。
+
+# 向き（どちらへ動かすと、どうなるか）
+- ローパスは高い音を削る。カットオフを下げるほど暗く丸い、上げるほど明るい。
+- ハイパスは低い音を削る。カットオフを上げるほど低音が抜けて軽く薄い、下げると低音が戻る。
+- バンドパスはカットオフの付近だけを残す。上げると明るい側、下げると暗い側が残る。
+- 「軽い・薄い」は低音が無い音、「細くこもった」（電話やラジオのような）は低音も高音も無い音。どちらもローパスのままでは作れず、カットオフを回す前にタイプを見直す。
+- サステインが高い（40%以上）と、押している間は鳴り続ける。ディケイやリリースを短くしても短い音にならない。先にサステインを下げる。
+- サステインが低い（40%未満）なら、弾いたあとの余韻の長さはディケイで決まり、離したあとの余韻はリリースで決まる。余韻を伸ばすのにサステインは触らない。
+- アタックを長くするほど、ゆっくり立ち上がる。
+- オクターブ・半音・ファインは、上げるほど高い。「聴き比べ」は、お手本と今の音を交互に鳴らす（同時には鳴らないので、うなりでは合わせられない）。
+- LFO1 の深さは、0% から離れるほど大きく揺れる。マイナスにすると揺れの向きが逆になる。ノコギリは、プラスなら上がってすぐ戻る、マイナスなら下がってすぐ戻る（下がる形の波形は別に無い）。矩形は2つの値を行き来し、S&H はでたらめに切り替わる。
 
 # このアプリで本当に起きること
 - WT位置は、波形がウェーブテーブル（WTで始まる4種類）のときだけ効く。
@@ -90,7 +102,7 @@ export const ASK_SYSTEM_PROMPT = `あなたは、ブラウザで動くシンセ�
 - 回す部品は「ノブ」。波形やタイプを選ぶ所は「設定」。
 - ボタンの名前は画面と同じにする: 見本、手本、今の音、聴き比べ、ループ、答え合わせ、ヒント、次へ、道のり、説明、聞く。鳴っている間の見本・手本・聴き比べは「止める」。
 - 場所は、画面の中の位置（右・左・上・下）ではなく、ブロックの名前（OSC A、FILTER、ENV1、LFO1、OUT）で言う。
-- 漢字で書ける言葉は漢字で書く。絵文字は使わない。`;
+- 漢字で書ける言葉は漢字で書く。絵文字は使わない。英単語を混ぜない（画面にある名前は、画面のとおりに書く）。`;
 
 const encoder = new TextEncoder();
 
@@ -102,10 +114,10 @@ export function askByteLength(text) {
 // 1トークンは必ず1バイト以上の文字に当たるので、入力のトークン数は「入力のバイト数 + 枠組みの分」を超えない。
 // 入力（システムの指示・質問・画面の状態・囲みの文字）はどれもバイト数で上限が決まっているから、
 // 利用者が何を書いても、費用はこの値より高くならない。出力は max_tokens で頭打ちになる
-export function askWorstCaseUsd(limits = ASK_LIMITS, budget = ASK_BUDGET) {
+export function askWorstCaseUsd(limits = ASK_LIMITS, price = ASK_PRICE) {
   const wrapper = askByteLength(askUserMessage('', ''));
-  const input = limits.systemBytes + limits.questionBytes + limits.contextBytes + wrapper + budget.overheadTokens;
-  return (input * budget.inputUsdPerMTok + limits.maxTokens * budget.outputUsdPerMTok) / 1e6;
+  const input = limits.systemBytes + limits.questionBytes + limits.contextBytes + wrapper + price.overheadTokens;
+  return (input * price.inputUsdPerMTok + limits.maxTokens * price.outputUsdPerMTok) / 1e6;
 }
 
 // 回数を数える日付（日本時間）。利用者の「今日」と合わせる
@@ -235,15 +247,15 @@ export function askUserMessage(q, ctx) {
 }
 
 // Claude API へ送る本文。利用者から来るのは q と ctx だけで、ほかは全部ここで決める。
-// - 考える部分（thinking）は止める。Claude Haiku 5.5 は既定で考える部分が入り、それも出力の上限に数えるので、
-//   短い上限のままだと、答えが出る前に上限に当たることがある。止めると、上限をすべて答えに使え、最初の文字も早く届く
+// - 考える部分（thinking）は、Claude Opus 5.5 では止められない（disabled を送ると 400）ので、送らない（既定で入る）。
+//   短い答えなので、考える量（effort）を low にして早く返す。考える部分も出力の上限に数えるので、その分の余裕を見てある
 // - temperature など（2026-10-21 の版では送ると 400 になる）と、道具（tools）は使わない
-// - プロンプトのキャッシュは使わない。1日45回では5分のキャッシュにほとんど当たらず、書き込みの割増だけがかかる
+// - プロンプトのキャッシュは使わない。まばらに聞かれる使い方では5分のキャッシュにほとんど当たらず、書き込みの割増だけがかかる
 export function askUpstreamBody(q, ctx) {
   return {
     model: ASK_MODEL,
     max_tokens: ASK_LIMITS.maxTokens,
-    thinking: { type: 'disabled' },
+    output_config: { effort: 'low' },
     system: ASK_SYSTEM_PROMPT,
     messages: [{ role: 'user', content: askUserMessage(q, ctx) }],
     stream: true,
@@ -379,19 +391,20 @@ export function askSseToNdjson(upstream, onEnd) {
   });
 }
 
-// 1日の回数。既定は ASK_LIMITS。環境変数（ASK_DAILY_LIMIT / ASK_PER_PERSON_LIMIT）で変えられる。
-// 0 は「止める」。数字（0〜1000）以外は無視して既定を使う（打ち間違いで上限が外れないように）
+// 1日の回数の制限。付けていなければ無い（null）。環境変数（ASK_DAILY_LIMIT = 全体 / ASK_PER_PERSON_LIMIT = 1人）で付けられる。
+// 0 は「止める」。付けたのに数字（0〜999999）として読めない値は、「制限なし」ではなく「止める」として扱う
+// （打ち間違いで制限が外れないように）
 export function askLimitsFromEnv(env) {
-  const read = (value, fallback) => {
+  const read = (value) => {
+    if (value === undefined || value === null) return null;
     const text = typeof value === 'number' ? String(value) : value;
-    if (typeof text !== 'string' || !/^\d{1,4}$/.test(text)) return fallback;
-    const n = Number(text);
-    return n <= 1000 ? n : fallback;
+    return typeof text === 'string' && /^\d{1,6}$/.test(text) ? Number(text) : 0;
   };
-  return {
-    perDay: read(env && env.ASK_DAILY_LIMIT, ASK_LIMITS.perDay),
-    perPerson: read(env && env.ASK_PER_PERSON_LIMIT, ASK_LIMITS.perPersonPerDay),
-  };
+  return { perDay: read(env && env.ASK_DAILY_LIMIT), perPerson: read(env && env.ASK_PER_PERSON_LIMIT) };
+}
+
+function askCounts(limits) {
+  return limits.perDay !== null || limits.perPerson !== null;
 }
 
 // ---------- 回数の記録（D1） ----------
@@ -452,10 +465,11 @@ function reply(status, error, extraHeaders) {
   return new Response(JSON.stringify(body), { status, headers: { ...JSON_HEADERS, ...(extraHeaders || {}) } });
 }
 
-function configured(env) {
+// 鍵があるか。回数の制限を付けたときは、数える場所（D1）もあるか
+function configured(env, limits) {
   return !!env
     && typeof env.ANTHROPIC_API_KEY === 'string' && env.ANTHROPIC_API_KEY.length >= 20
-    && !!env.ASK_DB && typeof env.ASK_DB.prepare === 'function';
+    && (!askCounts(limits) || (!!env.ASK_DB && typeof env.ASK_DB.prepare === 'function'));
 }
 
 // 記録に残すのは、例外の種類の名前だけ（文言には、住所や要求の一部が入りうる）
@@ -512,14 +526,15 @@ export async function askReadBody(request, maxBytes, timeoutMs) {
 
 // GET: 使えるかどうかの確認。費用はかからず、回数も数えない（読むだけ）
 async function checkStatus(request, env, now) {
-  if (!configured(env)) return reply(503, 'unconfigured');
   const limits = askLimitsFromEnv(env);
+  if (!configured(env, limits)) return reply(503, 'unconfigured');
+  const { perDay, perPerson } = limits;
   const day = askDayKey(now);
   try {
-    if (limits.perDay <= 0 || (await peek(env.ASK_DB, allKey(day))) >= limits.perDay) return reply(429, 'limit_day');
-    const person = await askPersonId(env.ANTHROPIC_API_KEY, day, request.headers.get('CF-Connecting-IP'));
-    if (limits.perPerson <= 0 || (await peek(env.ASK_DB, personKey(day, person))) >= limits.perPerson) {
-      return reply(429, 'limit_person');
+    if (perDay !== null && (perDay <= 0 || (await peek(env.ASK_DB, allKey(day))) >= perDay)) return reply(429, 'limit_day');
+    if (perPerson !== null) {
+      const person = await askPersonId(env.ANTHROPIC_API_KEY, day, request.headers.get('CF-Connecting-IP'));
+      if (perPerson <= 0 || (await peek(env.ASK_DB, personKey(day, person))) >= perPerson) return reply(429, 'limit_person');
     }
   } catch (err) {
     console.error('ask: 回数の記録を読めない', errorName(err));
@@ -594,39 +609,44 @@ async function answer(request, env, deps) {
   if (!parsed.ok) return reply(400, parsed.error);
 
   // 2. 設定が無ければ、数えずに止める
-  if (!configured(env)) return reply(503, 'unconfigured');
+  const limits = askLimitsFromEnv(env);
+  if (!configured(env, limits)) return reply(503, 'unconfigured');
   // 読む相手がもういない（送った直後に「止める」を押した・ページを閉じた）ときも、数えずに終える
   const clientSignal = request.signal;
   if (clientSignal && clientSignal.aborted) return reply(503, 'busy');
 
-  // 3. 回数制限。順番は、全体の残りを読む → 1人ぶんを数える → 全体を数える。
+  // 3. 回数制限（付けたときだけ）。順番は、全体の残りを読む → 1人ぶんを数える → 全体を数える。
   //    - 全体を先に数えると、自分の枠が切れた1人が、費用をかけずに全員の枠を使い切れてしまう
   //    - 全体の枠が切れたあとは、最初の「読む」で止まるので、書き込みが増えない
   //    数えられなかったとき（データベースの失敗）は、Claude を呼ばずに止める。
   //    日付は、本文を読み終えたここで決める（受け取り始めた時刻で決めると、日付が変わる直前に本文をゆっくり送って、
   //    前の日の枠で次の日に Claude を呼べてしまう）
-  const now = (deps.now || Date.now)();
-  const limits = askLimitsFromEnv(env);
-  const day = askDayKey(now);
-  const db = env.ASK_DB;
-  try {
-    if (limits.perDay <= 0 || (await peek(db, allKey(day))) >= limits.perDay) return reply(429, 'limit_day');
-    const person = await askPersonId(env.ANTHROPIC_API_KEY, day, request.headers.get('CF-Connecting-IP'));
-    if (!(await bump(db, personKey(day, person), day, limits.perPerson))) return reply(429, 'limit_person');
-    if (!(await bump(db, allKey(day), day, limits.perDay))) return reply(429, 'limit_day');
-  } catch (err) {
-    console.error('ask: 回数を記録できない', errorName(err));
-    return reply(503, 'unavailable');
-  }
-  // 古い日の記録を消す（昨日の分までは残す。日付の境目の前後で食い違わないように）。応答は待たせない
-  const sweep = (async () => {
+  if (askCounts(limits)) {
+    const { perDay, perPerson } = limits;
+    const now = (deps.now || Date.now)();
+    const day = askDayKey(now);
+    const db = env.ASK_DB;
     try {
-      await db.prepare(SQL_SWEEP).bind(askDayKey(now - DAY_MS)).run();
+      if (perDay !== null && (perDay <= 0 || (await peek(db, allKey(day))) >= perDay)) return reply(429, 'limit_day');
+      if (perPerson !== null) {
+        const person = await askPersonId(env.ANTHROPIC_API_KEY, day, request.headers.get('CF-Connecting-IP'));
+        if (!(await bump(db, personKey(day, person), day, perPerson))) return reply(429, 'limit_person');
+      }
+      if (perDay !== null && !(await bump(db, allKey(day), day, perDay))) return reply(429, 'limit_day');
     } catch (err) {
-      console.error('ask: 古い記録を消せない', errorName(err));
+      console.error('ask: 回数を記録できない', errorName(err));
+      return reply(503, 'unavailable');
     }
-  })();
-  if (deps.waitUntil) deps.waitUntil(sweep);
+    // 古い日の記録を消す（昨日の分までは残す。日付の境目の前後で食い違わないように）。応答は待たせない
+    const sweep = (async () => {
+      try {
+        await db.prepare(SQL_SWEEP).bind(askDayKey(now - DAY_MS)).run();
+      } catch (err) {
+        console.error('ask: 古い記録を消せない', errorName(err));
+      }
+    })();
+    if (deps.waitUntil) deps.waitUntil(sweep);
+  }
 
   // 4. Claude API を呼ぶ。ここから先で失敗しても、数えた回数は戻さない
   //    （戻すと、失敗をくり返させることで、Claude API を際限なく呼ばせられる）
