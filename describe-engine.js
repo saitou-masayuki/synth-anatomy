@@ -76,7 +76,7 @@ var DESCRIBE = {
   }),
   'oscA.detune': (prev, next, patch) => ({
     effect: !(patch['oscA.unison'] > 1) ? '鍵盤を弾くと、元の高さの主波形が1声だけ鳴ります'
-      : next === 0 ? '主波形の各声が同じ高さにそろい、ユニゾンによるうなりが消えます'
+      : next === 0 ? '各声の高さがそろい、1声のときと同じ響きに戻ります'
       : prev === 0 ? '少しずつ高さの違う声が重なり、伸ばした音にうなりが生まれます'
       : next > prev ? '各声の音の高さが離れます。同じ鍵盤を長く押すと、うなりが速くなります'
         : '各声の音の高さが近づき、同じ鍵盤を押したときのうなりがゆっくりになります',
@@ -318,7 +318,7 @@ function describeCaveat(id, patch) {
     case 'oscA.unison':
       if (patch['oscA.level'] === 0) return 'OSC Aのレベルを上げて音を鳴らしてみよう';
       if (patch['oscA.detune']) return null;
-      return patch['oscA.unison'] > 1 ? '声の高さがそろうのは、デチューンが0セントだからです。少し上げて聴き比べてみよう'
+      return patch['oscA.unison'] > 1 ? 'デチューンが0セントなので、1声のときと同じ響きです。少し上げて聴き比べてみよう'
         : '今は1声でデチューンは0セントです。うなりを聴くには、2声以上にしてデチューンを少し上げてみよう';
     case 'oscA.detune':
       if (patch['oscA.level'] === 0) return 'OSC Aのレベルを上げて音を鳴らしてみよう';

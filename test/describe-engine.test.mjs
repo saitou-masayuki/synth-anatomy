@@ -94,7 +94,8 @@ test('1声かずれ0のときは、ノブでうなりが生まれない理由を
   assert.doesNotMatch(soloChange.effect, /離れ|速く|消え/);
   const aligned = patchWith({ 'oscA.unison': 3, 'oscA.detune': 0 });
   const alignedChange = describeChange('oscA.unison', 1, 3, aligned);
-  assert.match(alignedChange.caveat, /0セント/);
+  assert.match(alignedChange.caveat, /0セント.*1声のときと同じ響き/);
+  assert.match(describeChange('oscA.detune', 12, 0, aligned).effect, /1声のときと同じ響き/);
   assert.match(alignedChange.effect, /同じ響き/);
   assert.doesNotMatch(alignedChange.caveat, /2声以上にして/);
   const spread = describeChange('oscA.detune', 0, 12, { ...aligned, 'oscA.detune': 12 });
