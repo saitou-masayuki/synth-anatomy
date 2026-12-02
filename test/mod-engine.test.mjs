@@ -338,14 +338,16 @@ test('WT位置は4本の寄与を足したあとに範囲内に収める', () =>
 });
 
 test('使うでは全枠、鍛えるでは必要な元と枠だけを表示する', () => {
-  assert.deepEqual(plain(ctx.modPanelLayout(null)), { env2: true, slots: ['mod1', 'mod2', 'mod3', 'mod4'] });
-  assert.deepEqual(plain(ctx.modPanelLayout(['mod1.dst'])), { env2: false, slots: ['mod1'] });
-  assert.deepEqual(plain(ctx.modPanelLayout(['mod4.amt'])), { env2: true, slots: ['mod4'] });
-  assert.deepEqual(plain(ctx.modPanelLayout(['env2.attack'])), { env2: true, slots: [] });
+  assert.deepEqual(plain(ctx.modPanelLayout(null)), { env2: true, slots: ['mod1', 'mod2', 'mod3', 'mod4'], layers: true });
+  assert.deepEqual(plain(ctx.modPanelLayout(['mod1.dst'])), { env2: false, slots: ['mod1'], layers: false });
+  assert.deepEqual(plain(ctx.modPanelLayout(['mod4.amt'])), { env2: true, slots: ['mod4'], layers: false });
+  assert.deepEqual(plain(ctx.modPanelLayout(['env2.attack'])), { env2: true, slots: [], layers: false });
+  assert.equal(ctx.modPanelLayout(['oscA.sub']).layers, true);
+  assert.equal(ctx.modPanelLayout(['oscA.noise']).layers, true);
 });
 
 test('1本のクエストへ持ち込む音から隠れる枠だけを取り出せる', () => {
-  const patch = { ...defaultPatch(), 'env2.release': 3, 'mod3.src': 'env2', 'mod3.dst': 'oscA.level', 'mod3.amt': 1 };
+  const patch = { ...defaultPatch(), 'oscA.sub': 0.7, 'oscA.noise': 0.2, 'env2.release': 3, 'mod3.src': 'env2', 'mod3.dst': 'oscA.level', 'mod3.amt': 1 };
   const layout = ctx.modPanelLayout(['mod1.amt']);
   const hidden = ctx.modHiddenParams(patch, layout);
   assert.equal(hidden['env2.release'], 3);
@@ -353,8 +355,12 @@ test('1本のクエストへ持ち込む音から隠れる枠だけを取り出�
   assert.ok(!('mod1.amt' in hidden));
   Object.assign(patch, ctx.modHiddenParams(defaultPatch(), layout));
   assert.equal(resolveModRoutes(patch).length, 0);
+  assert.equal(patch['oscA.sub'], 0);
+  assert.equal(patch['oscA.noise'], 0);
   Object.assign(patch, hidden);
   assert.equal(resolveModRoutes(patch).length, 1);
+  assert.equal(patch['oscA.sub'], 0.7);
+  assert.equal(patch['oscA.noise'], 0.2);
 });
 
 test('ENV2のリングは基準位置から片側へ、LFO1は両側へ動く', () => {

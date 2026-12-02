@@ -91,6 +91,12 @@ test('LFO1 のつなぎ先は、クリックしたノブの名前で書く', () 
   assert.ok(plain(askPatchLines(off))[3].endsWith('つなぎ先 なし'));
 });
 
+test('サブとノイズは課題の画面に出ているときだけ、自分の値をClaudeに渡す', () => {
+  const state = { quest: { kind: 'experiment' }, patch: patchWith({ 'oscA.sub': 0.55, 'oscA.noise': 0.25 }) };
+  assert.doesNotMatch(askContextText(state), /サブ|ノイズ/);
+  assert.match(askContextText({ ...state, layersVisible: true }), /サブ 55%.*ノイズ 25%/);
+});
+
 test('値の欠けた設定があっても止まらない', () => {
   assert.doesNotThrow(() => askPatchLines({}));
   assert.doesNotThrow(() => askPatchLines(null));
@@ -527,7 +533,7 @@ test('知らせる文は、画面の言葉の決まりに合っている', () =>
 
 import { createHash } from 'node:crypto';
 
-const legacyQuests = QUESTS.filter((q) => q.chapter !== 'motion');
+const legacyQuests = QUESTS.filter((q) => !['motion', 'layers'].includes(q.chapter));
 
 // 段階1で採った結果。手順を動かす前後、再現の開始音と完成音を全件比較する。
 test('既存47本の判定・レシピの比較・Claudeに渡す文を保つ', () => {
@@ -577,7 +583,7 @@ test('従来の47本はすべて、ENV2を隠してLFO1の1本目を使う', () 
   for (const q of legacyQuests) {
     const recipe = RECIPES.find((r) => r.id === q.recipe);
     assert.deepEqual(plain(ctx.modPanelLayout(ctx.questUsedParamIds(q, recipe))),
-      { slots: ['mod1'], env2: false }, q.id);
+      { slots: ['mod1'], env2: false, layers: false }, q.id);
   }
 });
 

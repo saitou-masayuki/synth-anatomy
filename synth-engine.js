@@ -5,7 +5,8 @@
 //
 // 信号グラフ（Phase 1・モノフォニック）:
 //   oscLo ┐（WTモーフ: 隣接2フレームのクロスフェード。混ぜ方はテーブルごとに wavetables.js の fade で決まる）
-//   oscHi ┴→ oscMix →[TAP osc]→ BiquadFilter →[TAP filter]→ ampGain(ENV1)
+//   oscHi ┴→ 主波形の音量 ┐
+//   1オクターブ下のサイン波／ホワイトノイズ ┴→ oscMix → trem →[TAP osc]→ BiquadFilter →[TAP filter]→ ampGain(ENV1)
 //        →[TAP amp]→ masterGain →[TAP out]→ ソフトクリッパー → コンプレッサー → 出力
 //   LFO1（±1）または ENV2（定数1 × エンベロープ）→ 各枠の深さ → 対象AudioParam
 
@@ -13,6 +14,7 @@ var SynthEngine = (() => {
   let ctx = null;
   let nodes = null;        // 音声ノード一式（初期化後に有効）
   let pwCache = {};        // 'テーブルID:フレーム番号' → PeriodicWave のキャッシュ
+  let noiseBuffer = null;
   // 現在オシレーターに載っている PeriodicWave。フレーム番号ではなく波形そのもので覚える
   // （テーブルが複数あるので、番号が同じでもテーブルが違えば別の波形。番号で比べると差し替えを飛ばしてしまう）
   let curLo = null, curHi = null;
@@ -96,7 +98,11 @@ var SynthEngine = (() => {
     n.oscHi.detune.value = patch['oscA.fine'];
     n.gLo = ctx.createGain();
     n.gHi = ctx.createGain();
+    n.mainLevel = ctx.createGain();
     n.oscMix = ctx.createGain();
+    n.pitchMod = ctx.createGain(); // 主波形と、あとから加えるサブに同じピッチ変調を届ける
+    n.pitchMod.connect(n.oscLo.detune);
+    n.pitchMod.connect(n.oscHi.detune);
     n.trem = ctx.createGain(); // レベル変調用（基準1。深さの合計を加える）
     n.tapOsc = makeAnalyser();
     n.filter = ctx.createBiquadFilter();
@@ -123,8 +129,9 @@ var SynthEngine = (() => {
     n.comp.attack.value = 0.003;
     n.comp.release.value = 0.25;
 
-    n.oscLo.connect(n.gLo).connect(n.oscMix);
-    n.oscHi.connect(n.gHi).connect(n.oscMix);
+    n.oscLo.connect(n.gLo).connect(n.mainLevel);
+    n.oscHi.connect(n.gHi).connect(n.mainLevel);
+    n.mainLevel.connect(n.oscMix);
     n.oscMix.connect(n.trem);
     n.trem.connect(n.tapOsc);
     n.trem.connect(n.filter);
@@ -157,6 +164,7 @@ var SynthEngine = (() => {
     lfoPhase = { phase0: 0, tRef: t };
 
     nodes = n;
+    applyLayerLevels(true);
     applyWave(patch['oscA.wave'], true);
     applyFilter();
     applyModRouting(); // 末尾のupdateDriveTimer()が必要ならタイマーを起動する
@@ -183,6 +191,60 @@ var SynthEngine = (() => {
 
   function smoothSet(param, v, smoothing) {
     param.setTargetAtTime(v, ctx.currentTime, smoothing || 0.01);
+  }
+
+  function createNoise() {
+    if (!noiseBuffer) {
+      noiseBuffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+      const samples = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = noiseBuffer;
+    source.loop = true;
+    return source;
+  }
+
+  function createSub() {
+    const source = ctx.createOscillator();
+    source.type = 'sine';
+    source.frequency.value = currentNote === null ? nodes.oscLo.frequency.value : noteFrequency(currentNote);
+    source.detune.value = patch['oscA.fine'] - 1200;
+    nodes.pitchMod.connect(source.detune);
+    return source;
+  }
+
+  function applyLayerLevels(immediate = false) {
+    const levels = oscLayerLevels(patch['oscA.sub'], patch['oscA.noise']);
+    const smoothing = paramById('oscA.sub').smoothing;
+    const setLevel = (gain, value) => {
+      if (immediate) gain.value = value;
+      else smoothSet(gain, value, smoothing);
+    };
+    setLevel(nodes.mainLevel.gain, levels.main);
+    for (const layer of ['sub', 'noise']) {
+      if (!nodes[layer] && levels[layer] > 0) {
+        const source = layer === 'sub' ? createSub() : createNoise();
+        const volume = ctx.createGain();
+        volume.gain.value = 0;
+        source.connect(volume).connect(nodes.oscMix);
+        source.onended = () => {
+          if (layer === 'sub') nodes.pitchMod.disconnect(source.detune);
+          source.disconnect();
+          volume.disconnect();
+        };
+        nodes[layer] = { source, volume };
+        source.start();
+      }
+      if (!nodes[layer]) continue;
+      const { source, volume } = nodes[layer];
+      setLevel(volume.gain, levels[layer]);
+      if (levels[layer] === 0) {
+        // 十分に音量が下がってから止める。すぐに上げ直したときは新しい音を並行して立ち上げる。
+        source.stop(ctx.currentTime + smoothing * 8);
+        nodes[layer] = null;
+      }
+    }
   }
 
   function applyWave(v, immediate) {
@@ -295,8 +357,7 @@ var SynthEngine = (() => {
       if (route.dst === 'filter.cutoff') {
         dg.connect(nodes.filter.detune); // セント単位 = 音楽的（対数）スケールの変調
       } else if (route.dst === 'oscA.pitch') {
-        dg.connect(nodes.oscLo.detune);
-        dg.connect(nodes.oscHi.detune);
+        dg.connect(nodes.pitchMod);
       } else if (route.dst === 'oscA.level') {
         // 共通の入力で合計してから±1に収め、レベル倍率の基準1に加える。
         dg.connect(nodes.levelLimit);
@@ -358,12 +419,17 @@ var SynthEngine = (() => {
     }
   }
 
+  function noteFrequency(note) {
+    return midiToFreq(note + patch['oscA.octave'] * 12 + patch['oscA.semi']);
+  }
+
   // glide=true（発音中の音程移動）のときだけ短い平滑化をかける。
   // 無音からの新規ノートまで平滑化すると立ち上がりにピッチスイープ（チャープ）が乗るため
   function setPitch(note, glide) {
-    const freq = midiToFreq(note + patch['oscA.octave'] * 12 + patch['oscA.semi']);
+    const freq = noteFrequency(note);
     const t = ctx.currentTime;
-    for (const o of [nodes.oscLo, nodes.oscHi]) {
+    for (const o of [nodes.oscLo, nodes.oscHi, nodes.sub?.source]) {
+      if (!o) continue;
       if (glide) {
         o.frequency.setTargetAtTime(freq, t, 0.005);
       } else {
@@ -467,7 +533,13 @@ var SynthEngine = (() => {
       case 'oscA.semi':
         if (currentNote !== null) setPitch(currentNote, true);
         break;
-      case 'oscA.fine': smoothSet(nodes.oscLo.detune, value, def.smoothing); smoothSet(nodes.oscHi.detune, value, def.smoothing); break;
+      case 'oscA.fine':
+        smoothSet(nodes.oscLo.detune, value, def.smoothing);
+        smoothSet(nodes.oscHi.detune, value, def.smoothing);
+        if (nodes.sub) smoothSet(nodes.sub.source.detune, value - 1200, def.smoothing);
+        break;
+      case 'oscA.sub':
+      case 'oscA.noise': applyLayerLevels(); break;
       case 'oscA.level': smoothSet(nodes.oscMix.gain, value, def.smoothing); break;
       case 'filter.type':
       case 'filter.cutoff':
@@ -541,7 +613,11 @@ var SynthEngine = (() => {
         noteOn(note);
         if (o.onNoteOn) o.onNoteOn(i, note);
       }, i * (dur + gap) * 1000));
-      phraseTimers.push(setTimeout(() => { phraseNotes.delete(note); noteOff(note); }, (i * (dur + gap) + dur) * 1000));
+      phraseTimers.push(setTimeout(() => {
+        phraseNotes.delete(note);
+        noteOff(note);
+        if (o.onNoteOff) o.onNoteOff(i, note);
+      }, (i * (dur + gap) + dur) * 1000));
     });
     // リリースの尾が鳴り終わってからパッチを戻す（戻しが早いと余韻の音色が変わってしまう）
     const tail = Math.min(2, (o.patch || patch)['ampEnv.release'] || 0.3);

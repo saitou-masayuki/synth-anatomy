@@ -436,6 +436,17 @@ function questHighestRank(a, b) {
   return QUEST_RANKS[Math.max(QUEST_RANKS.indexOf(a), QUEST_RANKS.indexOf(b))] || 'E';
 }
 
+// 章を足すと昇格に必要な点が増える。更新前に到達していたランクを、初回だけ引き継ぐ。
+function questCarryRank(quests, recipes, done, highest) {
+  const beforeLayers = quests.filter((q) => q.chapter !== 'layers');
+  if (!['E', ...QUEST_RANKS].includes(highest)) {
+    // 最高ランクの保存が始まる前の端末には「動かす」章がなかった。
+    const beforeMotion = beforeLayers.filter((q) => q.chapter !== 'motion');
+    highest = questPlayerRank(beforeMotion, recipes, done).rank;
+  }
+  return questPlayerRank(beforeLayers, recipes, done, highest).rank;
+}
+
 // プレイヤーのランク。まだ1つもクリアしていない間は E。
 // 戻り値: { rank, points: いまの点, total: 満点, next: 次のランク（最高なら null）, toNext: 次のランクまでの残りの点 }
 function questPlayerRank(quests, recipes, done, highest) {

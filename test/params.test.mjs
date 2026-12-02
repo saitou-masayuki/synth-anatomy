@@ -13,6 +13,25 @@ function plain(x) {
   return JSON.parse(JSON.stringify(x));
 }
 
+test('以前に保存した音にはサブもノイズも重ならない', () => {
+  const loaded = ctx.completePatch({ 'oscA.level': 0.4 });
+  assert.equal(loaded['oscA.level'], 0.4);
+  assert.equal(loaded['oscA.sub'], 0);
+  assert.equal(loaded['oscA.noise'], 0);
+  assert.deepEqual(plain(ctx.oscLayerLevels(0, 0)), { main: 1, sub: 0, noise: 0 });
+});
+
+test('重ねる音の比率を保ち、3つの音量の合計を1にそろえる', () => {
+  for (const sub of [0, 0.35, 1]) {
+    for (const noise of [0, 0.8, 1]) {
+      const levels = ctx.oscLayerLevels(sub, noise);
+      assert.ok(Math.abs(levels.main + levels.sub + levels.noise - 1) < 1e-12);
+      assert.ok(Math.abs(levels.sub / levels.main - sub) < 1e-12);
+      assert.ok(Math.abs(levels.noise / levels.main - noise) < 1e-12);
+    }
+  }
+});
+
 // ---- PARAMS の構造 ----
 
 test('PARAMSは空でない配列', () => {

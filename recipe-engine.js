@@ -31,6 +31,8 @@ function recipeTargetBlocks(target) {
 // enum/boolは「近い」が意味を持たないため、一致0・不一致1の二値として扱う
 function recipeParamDistance(id, value, targetValue) {
   const def = paramById(id);
+  // ノブを追加する前に保存した音には、そのノブの値がない。音源と同じ初期値で比べる。
+  if (value === undefined) value = def.default;
   if (def.type === 'enum' || def.type === 'bool') {
     return value === targetValue ? 0 : 1;
   }

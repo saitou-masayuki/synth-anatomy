@@ -257,11 +257,12 @@ button.assign-btn[aria-pressed="true"] { background: var(--mod-line); color: var
 .route-row button { position: relative; overflow: hidden; }
 @media (prefers-reduced-motion: no-preference) {
   .route-row button:active { transform: translateY(1px); }
-  .route-row button.ripple::after {
+  .route-row button.ripple::after, #playLoop.ripple::after {
     content: ''; position: absolute; pointer-events: none; border-radius: 50%;
     left: var(--press-x); top: var(--press-y); width: 2px; height: 2px;
     background: var(--mod-line); animation: route-ripple .32s ease-out forwards;
   }
+  #playLoop.ripple::after { background: var(--accent); }
   @keyframes route-ripple {
     from { transform: translate(-50%, -50%) scale(1); opacity: .35; }
     to { transform: translate(-50%, -50%) scale(160); opacity: 0; }
@@ -297,10 +298,21 @@ body.simple.assign-mode .param[data-adv="1"]:has(.assignable) { display: flex; }
 
 /* ---- 鍵盤 ---- */
 #kbWrap { background: var(--kb-bg); border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px 6px; }
+.keyboard-row { display: flex; align-items: center; gap: 8px; }
+.keyboard-row #kb { min-width: 0; }
+#playLoop { display: grid; justify-items: center; gap: 4px; flex: none; min-height: 44px; min-width: 48px; padding: 5px; position: relative; overflow: hidden; }
+.loop-switch { display: block; width: 26px; height: 14px; border: 1px solid var(--border); background: var(--panel-2); border-radius: 10px; }
+.loop-switch::before { content: ''; display: block; width: 8px; height: 8px; margin: 2px; border-radius: 50%; background: var(--text-dim); }
+#playLoop[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+#playLoop[aria-pressed="true"] .loop-switch::before { transform: translateX(12px); background: var(--accent); }
+@media (prefers-reduced-motion: no-preference) {
+  #playLoop:active { transform: translateY(1px); }
+  .loop-switch::before { transition: transform .14s ease-out; }
+}
 #kb { width: 100%; height: 110px; display: block; touch-action: none; }
 #kb .wk { fill: var(--white-key); stroke: var(--key-stroke); stroke-width: 1; cursor: pointer; }
 #kb .bk { fill: var(--black-key); stroke: var(--key-stroke); stroke-width: 1; cursor: pointer; }
-#kb .wk.on { fill: var(--key-active); }
+#kb .wk.on, #kb .wk.loop-key { fill: var(--key-active); }
 #kb .bk.on { fill: var(--accent-soft); }
 #kb text { pointer-events: none; } /* C音名ラベルが鍵タップのデッドゾーンにならないように */
 .kb-hint { font-size: 10px; color: var(--text-faint); text-align: center; margin-top: 4px; }

@@ -43,14 +43,13 @@ var DESCRIBE = {
   },
   'oscA.octave': (prev, next) => ({
     effect: next > prev ? '音がオクターブ単位で高くなります' : '音がオクターブ単位で低くなります。-1〜-2はベースの定番',
-    watch: 'OSC出口のスペクトル全体が左右に移動するのに注目',
+    watch: 'OSC出口のスペクトルで、音の高さを示す山が移動するのに注目',
   }),
   'oscA.semi': () => ({
     effect: '音の高さが半音単位で移動します。演奏するキーに合わせる調整にも使います',
-    watch: 'スペクトル全体が横に移動するのに注目',
+    watch: 'OSC出口のスペクトルで、音の高さを示す山が移動するのに注目',
   }),
-  // このシンセはオシレーターが1基なので、ファインをずらしても「うなり」や厚みは生まれない
-  // （2つの音を同時に鳴らして初めて起きる）。ここで起きるのは、高さがわずかに変わることだけ
+  // ファインを動かすとサブも同じだけ動き、主波形との1オクターブの間隔を保つ。
   'oscA.fine': (prev, next) => ({
     effect: Math.abs(next) > 30
       ? '音の高さが、半音の3分の1以上ずれました。ほかの楽器と合わせると、音痴に聴こえ始める幅です'
@@ -60,6 +59,14 @@ var DESCRIBE = {
   'oscA.level': (prev, next) => ({
     effect: next > prev ? 'オシレーターの音量が上がります' : 'オシレーターの音量が下がります',
     watch: 'OSC出口の波形の振幅（縦の大きさ）に注目',
+  }),
+  'oscA.sub': (prev, next) => ({
+    effect: next > prev ? '1オクターブ低いサイン波が重なり、低音が目立ちます' : '1オクターブ低いサイン波が小さくなります',
+    watch: 'OSC出口のスペクトルで、元の音の半分の周波数にある山を見てみよう',
+  }),
+  'oscA.noise': (prev, next) => ({
+    effect: next > prev ? '元の音に「サーッ」という音が混ざります' : '「サーッ」という音が弱まり、元の音が聴き取りやすくなります',
+    watch: 'OSC出口のスペクトルで、いろいろな高さの成分が一緒に増減する様子を見てみよう',
   }),
 
   'filter.type': (prev, next) => {
@@ -229,6 +236,7 @@ var DESCRIBE_THIN_BASIC_POS = 0.1;
 // 倍音がほとんど無い素材か（サイン、またはウェーブテーブルのうちサインに近い位置）。
 // LFOが位置を揺らしていれば、揺れた先で倍音が出るので当てはまらない
 function describeNoHarmonics(patch) {
+  if (patch['oscA.sub'] > 0 || patch['oscA.noise'] > 0) return false;
   const wave = patch['oscA.wave'];
   if (wtIsTable(wave) && describeWtMoving(patch)) return false;
   return wtHarmonicRatio(wave, patch['oscA.wtPos']) < wtHarmonicRatio('wt.basic', DESCRIBE_THIN_BASIC_POS);
@@ -270,13 +278,18 @@ function describeCaveat(id, patch) {
       return describeNoHarmonics(patch) ? DESCRIBE_NO_HARMONICS : null;
     case 'filter.reso':
       if (describeNoHarmonics(patch)) return DESCRIBE_NO_HARMONICS;
-      return patch['filter.type'] === 'lp12' && patch['filter.cutoff'] > 8000
+      return !patch['oscA.noise'] && patch['filter.type'] === 'lp12' && patch['filter.cutoff'] > 8000
         ? 'カットオフが高い位置にあるので、レゾナンスの変化はほとんど聴こえません。カットオフを下げてから試すと、クセがはっきりします'
         : null;
     case 'oscA.wtPos':
       // WT位置が効くのは、波形がウェーブテーブル（WT〜）のときだけ
       return !wtIsTable(patch['oscA.wave'])
         ? '今の波形はウェーブテーブルではないので、WT位置を回しても音は変わりません。波形を「WTベーシック」などにすると効きます'
+        : null;
+    case 'oscA.sub':
+    case 'oscA.noise':
+      return patch['oscA.level'] === 0
+        ? 'OSC Aのレベルが0%なので、音は出ません。レベルを上げて鳴らしてみよう'
         : null;
     default:
       return null;

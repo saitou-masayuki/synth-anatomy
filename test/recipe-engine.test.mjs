@@ -41,6 +41,18 @@ test('recipeJudgeAll: 完全一致ならズレているブロックは無い', (
   assert.deepEqual(plain(recipeJudgeAll(patch, TARGET)), []);
 });
 
+test('サブとノイズを追加する前の音は、2つのノブを0%にした音として採点する', () => {
+  const old = defaultPatch();
+  delete old['oscA.sub'];
+  delete old['oscA.noise'];
+  const silentLayers = { 'oscA.sub': 0, 'oscA.noise': 0 };
+  assert.equal(recipeBlockCloseness(old, silentLayers, 'oscA'), 1);
+  for (const id of Object.keys(silentLayers)) {
+    const layered = { ...silentLayers, [id]: 0.7 };
+    assert.deepEqual(plain(recipeJudgeAll(old, layered)), ['oscA']);
+  }
+});
+
 test('recipeJudgeAll: 一部のブロックだけズレている場合、そのブロック名だけを返す', () => {
   const patch = Object.assign(defaultPatch(), TARGET, { 'ampEnv.sustain': 0.8 }); // filterは一致、ampEnvだけズレ
   assert.deepEqual(plain(recipeJudgeAll(patch, TARGET)), ['ampEnv']);

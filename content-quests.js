@@ -43,6 +43,7 @@ var QUEST_CHAPTERS = [
   { id: 'env', title: '時間で変える', tag: 'ENV' },
   { id: 'lfo', title: '揺らす', tag: 'LFO' },
   { id: 'motion', title: '動かす', tag: 'MOTION' },
+  { id: 'layers', title: '重ねる', tag: 'LAYER' },
   { id: 'design', title: '組み立てる', tag: '総合' },
 ];
 
@@ -1470,7 +1471,106 @@ var QUESTS = [
   { id: 'growl-bass', chapter: 'motion', kind: 'challenge', recipe: 'growl-bass' },
   { id: 'moving-pad', chapter: 'motion', kind: 'challenge', recipe: 'moving-pad' },
 
-  // ===== 6章 組み立てる =====
+  // ===== 6章 重ねる =====
+  {
+    id: 'layer-sub', chapter: 'layers', kind: 'learn',
+    title: '低い音を重ねる',
+    goal: '同じ鍵盤で、1オクターブ下の音が加わる前と後を聴き比べる',
+    intro: '同じ鍵盤で、1オクターブ低い音も一緒に鳴らせます。まずはサブを上げる前の音を聴いてみましょう。',
+    audition: { notes: [72], dur: 1.2 },
+    init: { 'oscA.wave': 'sine' },
+    steps: [
+      {
+        say: '鍵盤の高いド（C5）か「今の音」で、最初の響きを聴こう',
+        focus: ['@keys'],
+        done: [{ ev: 'play' }],
+        learned: 'まずはサインだけの丸い音です。',
+        watch: 'oscA',
+      },
+      {
+        say: 'OSC Aの「サブ」を80%くらいにして、「今の音」を聴こう',
+        focus: ['oscA.sub'],
+        done: [{ id: 'oscA.sub', op: 'near', value: 0.8 }, { ev: 'play' }],
+        learned: '元の音に、1オクターブ低いサインが重なりました。',
+        watch: 'oscA',
+      },
+      {
+        say: '「サブ」を0%に戻して、もう一度聴こう',
+        focus: ['oscA.sub'],
+        done: [{ id: 'oscA.sub', op: 'lte', value: 0.005, show: 0 }, { ev: 'play' }],
+        learned: '低い音が引いて、元の高さが聞き取りやすくなりました。',
+        watch: 'oscA',
+      },
+    ],
+    insight: 'サブを上げると、元の音を残したまま、1オクターブ下にもう1つ音が加わります。',
+  },
+  {
+    id: 'layer-noise', chapter: 'layers', kind: 'learn',
+    title: 'ノイズを混ぜる',
+    goal: '音程のある音に、ざらざらした響きを足したり引いたりする',
+    intro: 'ホワイトノイズは「サー」と聞こえる音です。丸い音に混ぜて、どこが変わるか聴いてみましょう。',
+    audition: { notes: [67], dur: 1.2 },
+    init: { 'oscA.wave': 'sine' },
+    steps: [
+      {
+        say: '鍵盤を弾いて、サインだけの音を聴こう',
+        focus: ['@keys'],
+        done: [{ ev: 'play' }],
+        learned: 'サインの高さがはっきり聞こえます。',
+        watch: 'oscA',
+      },
+      {
+        say: 'OSC Aの「ノイズ」を75%くらいにして、弾こう',
+        focus: ['oscA.noise'],
+        done: [{ id: 'oscA.noise', op: 'near', value: 0.75 }, { ev: 'play' }],
+        learned: '元の音に「サー」という響きが重なりました。',
+        watch: 'oscA',
+      },
+      {
+        say: '「ノイズ」を0%に戻して、弾こう',
+        focus: ['oscA.noise'],
+        done: [{ id: 'oscA.noise', op: 'lte', value: 0.005, show: 0 }, { ev: 'play' }],
+        learned: 'ざらざらした響きが消え、丸い音に戻りました。',
+        watch: 'oscA',
+      },
+    ],
+    insight: '同じ高さを弾いても、ノイズを混ぜる量で音のざらつきが変わります。',
+  },
+  {
+    id: 'layer-breath', chapter: 'layers', kind: 'guide',
+    title: '息の混じる笛',
+    goal: '丸い笛の音に、低い響きと息を吹き込むような音を重ねる',
+    intro: '笛を吹くときの息を思い浮かべてみましょう。どの高さが聞こえるか、どれくらい「サー」と鳴るかに耳を向けます。',
+    audition: { notes: [72, 74], dur: 0.85 },
+    init: {},
+    steps: [
+      {
+        say: 'OSC Aの「波形」をサインにして、弾こう',
+        focus: ['oscA.wave'],
+        done: [{ id: 'oscA.wave', op: 'is', value: 'sine' }, { ev: 'play' }],
+        learned: '笛の芯になる丸い音ができました。',
+        watch: 'oscA',
+      },
+      {
+        say: '「サブ」を55%くらいにして、弾こう',
+        focus: ['oscA.sub'],
+        done: [{ id: 'oscA.sub', op: 'near', value: 0.55 }, { ev: 'play' }],
+        learned: '低い音が加わり、笛の響きに厚みが出ました。',
+        watch: 'oscA',
+      },
+      {
+        say: '「ノイズ」を40%くらいにして、弾こう',
+        focus: ['oscA.noise'],
+        done: [{ id: 'oscA.noise', op: 'near', value: 0.4 }, { ev: 'play' }],
+        learned: '笛の響きに、息が混じったような音が加わりました。',
+        watch: 'oscA',
+      },
+    ],
+    insight: '低い響きはサブで、息のようなざらつきはノイズで、それぞれ調節できます。',
+  },
+  { id: 'layer-reed', chapter: 'layers', kind: 'challenge', recipe: 'layer-reed' },
+
+  // ===== 7章 組み立てる =====
   {
     id: 'design-diagnose', chapter: 'design', kind: 'learn',
     clues: 'show',

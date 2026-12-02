@@ -672,4 +672,18 @@ var RECIPES = [
     },
     insight: '弾き始めはENV2で明るくなり、伸ばしている間はLFO1で波形がゆっくり変わります。',
   },
+  {
+    id: 'layer-reed',
+    title: 'かすれた低い笛',
+    goal: '高い音に低い響きが重なり、息のざらつきが続く笛の音',
+    difficulty: 1,
+    audition: { notes: [67, 69, 67], dur: 0.75 },
+    init: {},
+    target: { 'oscA.wave': 'sine', 'oscA.sub': 0.85, 'oscA.noise': 0.65 },
+    approach: '音を伸ばして、丸い響き、その下で鳴る音、息のような音を順に聴いてみましょう。',
+    blockHints: {
+      oscA: 'サインを選び、サブを85%、ノイズを65%くらいにしてみて',
+    },
+    insight: '元の波形が同じでも、低い音とノイズをどれだけ重ねるかで、笛の厚みとかすれ具合が変わります。',
+  },
 ];

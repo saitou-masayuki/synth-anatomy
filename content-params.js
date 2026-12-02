@@ -63,6 +63,18 @@ var PARAMS = [
     modTarget: true, modRate: 'audio', modRange: 1, phase: 1,
     short: 'オシレーターの音量',
   },
+  {
+    id: 'oscA.sub', block: 'oscA', name: 'サブ', nameEn: 'Sub',
+    type: 'float', ui: 'knob', min: 0, max: 1, default: 0, curve: 'lin',
+    unit: '', fmt: 'pct', smoothing: 0.01, phase: 1,
+    short: '1オクターブ低いサイン波を重ねる量',
+  },
+  {
+    id: 'oscA.noise', block: 'oscA', name: 'ノイズ', nameEn: 'Noise',
+    type: 'float', ui: 'knob', min: 0, max: 1, default: 0, curve: 'lin',
+    unit: '', fmt: 'pct', smoothing: 0.01, phase: 1,
+    short: '「サーッ」というホワイトノイズを混ぜる量',
+  },
 
   // ---- FILTER ----
   {
@@ -217,6 +229,14 @@ for (const def of PARAMS.filter((p) => p.block === 'mod')) {
 
 var PARAM_INDEX = {};
 for (const p of PARAMS) PARAM_INDEX[p.id] = p;
+
+var OSC_LAYER_IDS = ['oscA.sub', 'oscA.noise'];
+
+// 主波形を1とした比率。3つの係数の和を1に保ち、重ねたときの音量の跳ね上がりを防ぐ。
+function oscLayerLevels(sub, noise) {
+  const total = 1 + sub + noise;
+  return { main: 1 / total, sub: sub / total, noise: noise / total };
+}
 
 function paramById(id) {
   return PARAM_INDEX[id] || null;

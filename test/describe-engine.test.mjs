@@ -87,6 +87,25 @@ function patchWith(overrides) {
   return Object.assign(defaultPatch(), overrides);
 }
 
+test('サイン波にサブやノイズを重ねると、フィルターが音量だけを変えるという説明は出ない', () => {
+  for (const id of ['oscA.sub', 'oscA.noise']) {
+    const patch = patchWith({ 'oscA.wave': 'sine', [id]: 0.8, 'filter.cutoff': 1200 });
+    assert.equal(describeChange('filter.cutoff', 800, 1200, patch).caveat, null);
+    assert.equal(describeChange('filter.type', 'hp12', 'lp12', patch).caveat, null);
+  }
+  const noisy = patchWith({ 'oscA.noise': 1, 'filter.cutoff': 9000 });
+  assert.equal(describeChange('filter.reso', 0.1, 0.9, noisy).caveat, null);
+});
+
+test('サブとノイズで音が出ないときは、共通の音量ノブへ案内する', () => {
+  for (const id of ['oscA.sub', 'oscA.noise']) {
+    const patch = patchWith({ 'oscA.level': 0, [id]: 1 });
+    assert.match(describeChange(id, 0, 1, patch).caveat, /レベルが0%/);
+    patch['oscA.level'] = 0.4;
+    assert.equal(describeChange(id, 0, 1, patch).caveat, null);
+  }
+});
+
 test('ハイパスでカットオフを上げると「下が削られて軽くなる」説明になり、見る場所はスペクトルの左側', () => {
   const d = describeChange('filter.cutoff', 300, 2000, patchWith({ 'filter.type': 'hp12', 'filter.cutoff': 2000 }));
   assert.match(d.effect, /低い成分/);

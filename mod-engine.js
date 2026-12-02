@@ -231,14 +231,16 @@ function modPanelLayout(usedIds) {
   const slots = Object.keys(MOD_SOURCE).filter((slot) => !used || used.has(slot));
   // 従来のクエストでは、最初から触れたLFO1の1本目を同じ位置に残す。
   if (used && !used.has('env2') && !slots.length) slots.push(MOD_SLOTS.lfo1[0]);
-  return { slots, env2: !used || used.has('env2') || slots.some((slot) => MOD_SOURCE[slot] === 'env2') };
+  const layers = !usedIds || OSC_LAYER_IDS.some((id) => usedIds.includes(id));
+  return { slots, layers, env2: !used || used.has('env2') || slots.some((slot) => MOD_SOURCE[slot] === 'env2') };
 }
 
 function modHiddenParams(patch, layout) {
   const hidden = {};
   for (const [id, value] of Object.entries(patch)) {
     const block = id.split('.')[0];
-    if ((block === 'env2' && !layout.env2) || (MOD_SOURCE[block] && !layout.slots.includes(block))) {
+    const hiddenLayer = !layout.layers && OSC_LAYER_IDS.includes(id);
+    if (hiddenLayer || (block === 'env2' && !layout.env2) || (MOD_SOURCE[block] && !layout.slots.includes(block))) {
       hidden[id] = value;
     }
   }

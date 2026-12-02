@@ -29,10 +29,10 @@ if (!['play', 'make'].includes(settings.view)) settings.view = 'play';
 if (!settings.recipesDone || typeof settings.recipesDone !== 'object' || Array.isArray(settings.recipesDone)) settings.recipesDone = {};
 if (!settings.onboard || typeof settings.onboard !== 'object' || Array.isArray(settings.onboard)) settings.onboard = {};
 settings.coachDetails = settings.coachDetails === true;
-// 初めて最高ランクを保存する端末では、追加前の完了記録が示すランクも引き継ぐ。
-if (!['E', ...QUEST_RANKS].includes(settings.highestRank)) {
-  const previous = QUESTS.filter((q) => q.chapter !== 'motion');
-  settings.highestRank = questPlayerRank(previous, RECIPES, settings.recipesDone).rank;
+// 教材の追加前に獲得したランクを一度だけ引き継ぐ。
+if (settings.rankCatalog !== 3) {
+  settings.highestRank = questCarryRank(QUESTS, RECIPES, settings.recipesDone, settings.highestRank);
+  settings.rankCatalog = 3;
 }
 
 let saveTimer = null;
@@ -440,7 +440,7 @@ function onboardOnPlay(note) {
   if (settings.onboard.played || settings.onboard.turned || settings.onboard.wired) return;
   settings.onboard.played = true;
   saveSettings();
-  $('roAction').textContent = `${noteName(note)} が鳴っています`;
+  $('roAction').textContent = loopOn ? 'ループに合わせてノブを回してみよう' : `${noteName(note)} が鳴っています`;
   $('roDetail').textContent = '鳴らしながら、FILTERのカットオフを回してみましょう。音とスペクトルが同時に変わります。';
   announceReadout();
 }
@@ -508,6 +508,17 @@ const routeRows = new Map();
 let panelLayout = modPanelLayout(null);
 let hiddenPlayParams = null;
 
+function rippleOnPress(event) {
+  const control = event.target.closest('button');
+  if (!control || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const rect = control.getBoundingClientRect();
+  control.style.setProperty('--press-x', (event.clientX - rect.left) + 'px');
+  control.style.setProperty('--press-y', (event.clientY - rect.top) + 'px');
+  control.classList.remove('ripple');
+  void control.offsetWidth;
+  control.classList.add('ripple');
+}
+
 function buildRouteRows() {
   for (const [slot, src] of Object.entries(MOD_SOURCE)) {
     const row = el('div', 'route-row');
@@ -529,16 +540,7 @@ function buildRouteRows() {
     remove.type = 'button';
     remove.addEventListener('click', () => unassign(slot));
     row.append(button, depth, legacyText, remove);
-    row.addEventListener('pointerdown', (event) => {
-      const control = event.target.closest('button');
-      if (!control || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      const rect = control.getBoundingClientRect();
-      control.style.setProperty('--press-x', (event.clientX - rect.left) + 'px');
-      control.style.setProperty('--press-y', (event.clientY - rect.top) + 'px');
-      control.classList.remove('ripple');
-      void control.offsetWidth;
-      control.classList.add('ripple');
-    });
+    row.addEventListener('pointerdown', rippleOnPress);
     $('rows-' + src).appendChild(row);
     routeRows.set(slot, { row, button, depth, remove, legacyText });
   }
@@ -793,7 +795,7 @@ function setupKeyboardInput() {
     const note = Number(attr);
     // お手本・見本の再生中は、エンジンの音が一時的に差し替わっている。そのまま鳴らすと、お手本の音色で
     // 別の高さが鳴ってしまう。先に再生を止めて自分の音へ戻してから、押された鍵を鳴らす
-    if (document.body.classList.contains('audition-lock')) stopByUser();
+    if (document.body.classList.contains('audition-lock') || (loopOn && lesson.view === 'play')) stopByUser();
     pointerHeld.set(e.pointerId, note);
     noteOn(note);
   });
@@ -833,7 +835,7 @@ function setupKeyboardInput() {
       if (assignSlot) routeRows.get(assignSlot).button.focus({ preventScroll: true });
       exitAssignMode();
       // 聴き比べの後半（自分の音の番）は、エンジンの音が差し替わっていない。auditionKind でも見る
-      if (auditionKind || SynthEngine.auditioning || demo.running) stopByUser();
+      if (loopOn || auditionKind || SynthEngine.auditioning || demo.running) stopByUser();
       return;
     }
     const t = e.target;
@@ -848,7 +850,7 @@ function setupKeyboardInput() {
     if (offset === undefined || pcHeld.has(e.code)) return;
     // お手本・見本の再生中に弾いたら、先に再生を止めて自分の音へ戻してから鳴らす（画面の鍵盤と同じ決まり。
     // 止めずに鳴らすと、お手本の音色で鳴ってしまう）
-    if (locked) stopByUser();
+    if (locked || (loopOn && lesson.view === 'play')) stopByUser();
     const note = pcBase + offset;
     pcHeld.set(e.code, note);
     noteOn(note);
@@ -1222,6 +1224,7 @@ function stopAudition() {
   cancelTargetGhostCapture();
   setAuditionTargetView(false);
   loopOn = false;
+  for (const key of kbRects.values()) key.classList.remove('loop-key');
   auditionKind = null;
   // 自動で鳴らした手本を途中で止めた人には、その挑戦の残りで自動では鳴らさない（「止める」・ヒント・今の音・
   // ループ・鍵盤の、どれで止めても同じ）。「手本」のボタンは、聴き終えていないので光ったまま
@@ -1386,17 +1389,27 @@ function auditionCompare(audition, targetPatch) {
 // 画面の鍵盤を押さえたままマウスでノブは回せないので、片手でも音を聴きながら触れるようにする
 
 let loopOn = false;
+// ドとソを弾き直す。ノブを回しながら、音の立ち上がりと伸びの両方を聴ける。
+const PLAY_LOOP = { notes: [72, 67, 72], dur: 0.65 };
 
 function setLoop(on) {
-  const aud = currentAudition();
+  const phrase = lesson.view === 'play' ? PLAY_LOOP : currentAudition()?.audition;
   stopAudition(); // 繰り返し・試聴・見本を、いったん全て止める
-  if (on && aud) {
+  if (on && phrase) {
     loopOn = true;
     releaseHeldPerformanceNotes();
     const again = () => {
       if (!loopOn) return;
       // 音声が使えない環境では再生が始まらない。押したままの見た目だけが残らないように止める
-      if (SynthEngine.playPhrase(aud.audition, { onDone: again }) === undefined) {
+      const playback = { onDone: again };
+      if (lesson.view === 'play') {
+        playback.onNoteOn = (_, note) => {
+          kbRects.get(note)?.classList.add('loop-key');
+          onboardOnPlay(note);
+        };
+        playback.onNoteOff = (_, note) => kbRects.get(note)?.classList.remove('loop-key');
+      }
+      if (SynthEngine.playPhrase(phrase, playback) === undefined) {
         loopOn = false;
         syncLoopButton();
         return;
@@ -1409,9 +1422,8 @@ function setLoop(on) {
 }
 
 function syncLoopButton() {
-  const b = $('coachLoop');
-  if (!b) return;
-  b.setAttribute('aria-pressed', String(loopOn));
+  $('playLoop').setAttribute('aria-pressed', String(loopOn && lesson.view === 'play'));
+  $('coachLoop')?.setAttribute('aria-pressed', String(loopOn && lesson.view === 'make'));
 }
 
 // ---- 見本: いまのステップの操作を、アプリが実演する ----
@@ -1831,6 +1843,8 @@ function syncTrainLayout() {
   const used = questVisibleParamIds();
   markLessonRequiredParams(used);
   panelLayout = modPanelLayout(train ? questUsedParamIds(lesson.quest, lesson.recipe) : null);
+  $('playLoop').hidden = train;
+  for (const id of OSC_LAYER_IDS) knobEls.get(id).wrap.hidden = !panelLayout.layers;
   $('block-env2').hidden = !panelLayout.env2;
   $('modRack').classList.toggle('motion-layout', !train || lesson.quest?.chapter === 'motion');
   renderAssigned();
@@ -2952,6 +2966,7 @@ function askState() {
     title: questInfo(q, RECIPES).title,
     kindLabel: KIND_LABELS[q.kind],
     env2Visible: $('block-env2')?.hidden === false,
+    layersVisible: $('controls-oscA')?.querySelector('[data-param="oscA.sub"]')?.hidden === false,
     quest: q,
     recipe: lesson.recipe,
     session: lesson.session,
@@ -3263,6 +3278,8 @@ $('modeFull').addEventListener('click', () => applyMode('full'));
 $('themeBtn').addEventListener('click', toggleTheme);
 $('viewPlay').addEventListener('click', () => applyView('play'));
 $('viewMake').addEventListener('click', () => applyView('make'));
+$('playLoop').addEventListener('click', () => setLoop(!loopOn));
+$('playLoop').addEventListener('pointerdown', rippleOnPress);
 updateNavProgress();
 
 applyMode(settings.mode);

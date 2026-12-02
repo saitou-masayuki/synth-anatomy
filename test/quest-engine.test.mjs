@@ -597,6 +597,17 @@ test('プレイヤーのランク: クエストが1つも無いときは、最�
   assert.deepEqual(plain(questPlayerRank([], RANK_RECIPES, {})), { rank: 'E', points: 0, total: 0, next: null, toNext: 0 });
 });
 
+test('章の追加前の最高ランクは、保存時期に応じたクエストの満点で引き継ぐ', () => {
+  const quests = ['osc', 'motion', 'layers'].map((chapter) => ({ id: chapter, chapter, kind: 'learn' }));
+  const done = { osc: true };
+  // 1本中1本ならS、2本中1本ならB、3本中1本ならCになる。
+  assert.equal(ctx.questCarryRank(quests, [], done), 'S');
+  assert.equal(ctx.questCarryRank(quests, [], done, 'E'), 'B');
+  assert.equal(ctx.questCarryRank(quests, [], done, 'A'), 'A');
+  assert.equal(questPlayerRank(quests, [], done).rank, 'C');
+  assert.equal(ctx.questCarryRank(quests, [], {}), 'E');
+});
+
 // ---- 題名とねらいの解決 ----
 
 test('再現クエストの題名とねらいは、元の課題（レシピ）から引く', () => {

@@ -144,7 +144,10 @@
       <div id="srStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
       <div id="kbWrap">
-        <svg id="kb"></svg>
+        <div class="keyboard-row">
+          <button class="text-btn" id="playLoop" type="button" aria-label="ループ（今の音を繰り返す）" aria-pressed="false"><span class="loop-switch" aria-hidden="true"></span>ループ</button>
+          <svg id="kb"></svg>
+        </div>
         <div class="kb-hint">PCキー: A W S E D F T G Y H U J K ・ Z / X でオクターブ</div>
       </div>
     </main>

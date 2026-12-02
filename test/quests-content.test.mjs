@@ -24,9 +24,9 @@ const KIND_ORDER = { learn: 0, guide: 1, challenge: 2 };
 const EXPECTED_RANK_UPS = [
   'E→D 1本目 1-1 osc-hello 1点',
   'D→C 14本目 2-6 radio 24点',
-  'C→B 30本目 4-8 tremolo 54点',
-  'B→A 45本目 5-10 acid-pluck 89点',
-  'A→S 60本目 6-10 soft-keys 138点',
+  'C→B 31本目 4-9 wobble 58点',
+  'B→A 47本目 5-12 tom 96点',
+  'A→S 63本目 7-9 busy-tone 140点',
 ];
 const STEP_QUESTS = () => QUESTS.filter((q) => q.kind === 'learn' || q.kind === 'guide');
 const where = (q, i) => `${q.id} ステップ${i + 1}`;
@@ -622,8 +622,8 @@ test('ランクが上がる位置は、設計書（docs/design.md「データと
       prev = r.rank;
     }
   });
-  assert.equal(order.length, 62);
-  assert.equal(ctx.questPlayerRank(QUESTS, RECIPES, done).total, 148);
+  assert.equal(order.length, 66);
+  assert.equal(ctx.questPlayerRank(QUESTS, RECIPES, done).total, 155);
   assert.deepEqual(ups, EXPECTED_RANK_UPS);
 });
 
@@ -681,8 +681,8 @@ test('実在の音の札は、短い札・事実の文・出どころ2つ以上�
 test('実在の音の札は、従来の各章にあり、3つの種類（実験・レシピ・再現）のどれにも付いている', () => {
   const tagged = usedSources().filter(({ src }) => src.usedIn);
   assert.ok(tagged.length >= 12, `札の付いたクエストが ${tagged.length} 本しかない`);
-  for (const c of QUEST_CHAPTERS.filter((chapter) => chapter.id !== 'motion')) {
-    assert.ok(tagged.some(({ q }) => q.chapter === c.id), `${c.id}: 実在の音と結びついたクエストが無い`);
+  for (const chapter of ['osc', 'filter', 'env', 'lfo', 'design']) {
+    assert.ok(tagged.some(({ q }) => q.chapter === chapter), `${chapter}: 実在の音と結びついたクエストが無い`);
   }
   for (const kind of Object.keys(KIND_ORDER)) {
     assert.ok(tagged.some(({ q }) => q.kind === kind), `${kind}: 実在の音と結びついたクエストが無い`);
@@ -855,7 +855,7 @@ test('道のりの順に進めたとき、見せる手順と耳で合わせる�
   const count = { learn: { play: 0, show: 0, ear: 0 }, guide: { play: 0, show: 0, ear: 0 } };
   for (const m of modesInPathOrder()) count[m.q.kind][m.mode] += 1;
   // 内容を足したら、ここと docs/design.md の「耳で合わせる手順」の数字を、実物から数え直して写す
-  assert.deepEqual(count, { learn: { play: 5, show: 50, ear: 33 }, guide: { play: 9, show: 9, ear: 47 } });
+  assert.deepEqual(count, { learn: { play: 7, show: 52, ear: 35 }, guide: { play: 9, show: 9, ear: 50 } });
 });
 
 test('clues を show にしているのは、決めた5本だけ（最初の1本・波形の比べ・原因を探す3本）', () => {
@@ -945,7 +945,7 @@ test('高さのノブを2つ以上使う手順は、クリア済みのやり直�
 
 test('動かす章は指定の順の15本。出どころを確かめていない札は付けない', () => {
   const ids = 'env2-connect env2-decay env2-amount env2-pitch lfo-two motion-mix motion-pluck motion-kick motion-growl acid-pluck env-zap tom open-pad growl-bass moving-pad'.split(' ');
-  const chapter = QUEST_CHAPTERS.at(-2);
+  const chapter = QUEST_CHAPTERS.at(4);
   assert.deepEqual(plain(chapter), { id: 'motion', title: '動かす', tag: 'MOTION' });
   const quests = QUESTS.filter((q) => q.chapter === chapter.id);
   assert.deepEqual(plain(quests.map((q) => q.id)), ids);
@@ -953,6 +953,30 @@ test('動かす章は指定の順の15本。出どころを確かめていない
   for (const q of quests) {
     const r = RECIPES.find((r) => r.id === q.id) || q;
     for (const key of ['usedIn', 'usedFact', 'refs']) assert.equal(r[key], undefined);
+  }
+});
+
+test('重ねる章では、サブとノイズを一つずつ聴いてから、それらを使ったレシピと再現に進む', () => {
+  assert.deepEqual(plain(QUEST_CHAPTERS.slice(-2).map((c) => c.id)), ['layers', 'design']);
+  const quests = QUESTS.filter((q) => q.chapter === 'layers');
+  assert.deepEqual(plain(quests.map((q) => q.kind)), ['learn', 'learn', 'guide', 'challenge']);
+  for (const [i, id] of ['oscA.sub', 'oscA.noise'].entries()) {
+    const q = quests[i];
+    const walk = questWalk(q);
+    const start = walk[0].before;
+    const other = id === 'oscA.sub' ? 'oscA.noise' : 'oscA.sub';
+    assert.equal(start[id], 0);
+    assert.equal(start['oscA.wave'], 'sine');
+    assert.ok(q.audition.dur >= 0.7);
+    if (id === 'oscA.sub') assert.ok(q.audition.notes.every((n) => n >= 72));
+    assert.ok(walk.every(({ after }) => after[other] === 0 && after['filter.cutoff'] >= 8000));
+    assert.ok(walk.some(({ after }) => after[id] >= 0.65));
+    assert.equal(walk.at(-1).after[id], 0);
+    assert.ok(ctx.questFinalPatch(quests[2])[id] >= 0.35);
+    const recipe = RECIPES.find((r) => r.id === quests[3].recipe);
+    const target = ctx.recipeFullTarget(recipe);
+    const missing = { ...target, [id]: 0 };
+    assert.deepEqual(plain(ctx.recipeJudgeAll(missing, target, recipe.tol)), ['oscA']);
   }
 });
 
