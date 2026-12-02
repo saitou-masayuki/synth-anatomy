@@ -83,6 +83,30 @@ var DESCRIBE = {
     watch: '同じ鍵盤を押したまま、OSC出口の波形の大きさを見てみよう',
   }),
 
+  'oscB.wave': (prev, next) => ({
+    effect: 'OSC Bが' + fmtValue('oscB.wave', next) + 'で鳴ります。波形を選び直すと、重ねた音の響きが変わります',
+    watch: 'OSC出口のスペクトルで、倍音の並びを比べてみよう',
+  }),
+  'oscB.semi': (prev, next) => ({
+    effect: next === 0 ? 'OSC Bが弾いた鍵盤と同じ高さで鳴ります'
+      : `OSC Bが弾いた鍵盤より${Math.abs(next)}半音${next > 0 ? '上' : '下'}で鳴ります。OSC Aの高さはそのままです`,
+    watch: '同じ鍵盤で聴き比べて、どちらの音が動いたか確かめてみよう',
+  }),
+  'oscB.level': (prev, next, patch) => {
+    let effect = 'OSC AとBが今の割合で混ざります';
+    if (patch['oscA.level'] === 0) {
+      effect = next === 0 ? 'AとBのレベルが両方とも0%なので、鍵盤を弾いても音は出ません'
+        : '今はOSC Bだけが鳴ります。鍵盤を押して、Bの音の大きさを聴き比べてみよう';
+    } else if (next === 0) {
+      effect = 'OSC Bの音が消え、Aだけが鳴ります';
+    } else if (next > prev) {
+      effect = 'Bを混ぜる割合が増え、そのぶんAの割合が下がります';
+    } else if (next < prev) {
+      effect = 'Bを混ぜる割合が減り、そのぶんAの割合が上がります';
+    }
+    return { effect, watch: 'OSC出口で、フィルターに入る前の波形を見てみよう' };
+  },
+
   'filter.type': (prev, next) => {
     const def = paramById('filter.type');
     const opt = def.values.find((o) => o.v === next);
@@ -270,6 +294,16 @@ function describeNoHighHarmonics(patch) {
   return wtHarmonicRatio(wave, patch['oscA.wtPos']) < wtHarmonicRatio('wt.basic', DESCRIBE_THIN_BASIC_POS);
 }
 
+// Bが鳴るときのフィルターの聴きどころ。Aに倍音・ノイズや、ピッチ・レベルを揺らす線があれば限定しない。
+function describeMixTones(patch) {
+  if (patch['oscB.wave'] !== 'sine') return '';
+  if (patch['oscA.level'] === 0) return '今はBのサイン波だけです。フィルターを通ると、その音の大きさがどう変わるか聴いてみよう';
+  if (!describeNoHighHarmonics(patch) || resolveModRoutes(patch).some((r) => r.dst === 'oscA.pitch' || r.dst === 'oscA.level')) return '';
+  return patch['oscA.sub'] > 0
+    ? '今はAとBの基音に、サブの低い音も重なっています。どの高さの音が強く聞こえるか比べてみよう'
+    : '今はAとBの基音が中心です。それぞれの高さの音がどれくらい強く聞こえるか比べてみよう';
+}
+
 // 主波形がサインに近く、サブだけを重ねた音。弾く高さはパッチから分からないので、
 // 聴こえ方は現在のHz値で決めつけず、2つの音に対するカットオフの位置で説明する。
 function describeSubFilter(id, patch) {
@@ -303,6 +337,9 @@ var DESCRIBE_LFO_WT_OFF = 'LFO1 は WT位置につながっていますが、波
 // （docs/design.md「この音源で本当に起きること」の表）。そろえようとして片方を動かさないこと
 function describeCaveat(id, patch) {
   const [block, field] = id.split('.');
+  if (block === 'oscA' && field !== 'level' && patch['oscA.level'] === 0 && patch['oscB.level'] > 0) {
+    return '今はOSC Bだけが鳴っています。Aの変化を聴くにはOSC Aのレベルを上げてみよう';
+  }
   const source = MOD_SOURCE[block] || (MOD_SLOTS[block] && block);
   if (source && (MOD_SLOTS[block] || field === 'amt')) {
     const name = source.toUpperCase();
@@ -315,6 +352,9 @@ function describeCaveat(id, patch) {
     if (id === 'env2.decay' && patch['env2.sustain'] === 1) return 'サステインが100%なので、ディケイを変えても音は変わりません';
   }
   switch (id) {
+    case 'oscB.wave':
+    case 'oscB.semi':
+      return patch['oscB.level'] === 0 ? 'OSC Bのレベルが0%なので、今はBの音が聴こえません。Bのレベルを上げてみよう' : null;
     case 'oscA.unison':
       if (patch['oscA.level'] === 0) return 'OSC Aのレベルを上げて音を鳴らしてみよう';
       if (patch['oscA.detune']) return null;
@@ -344,7 +384,7 @@ function describeCaveat(id, patch) {
     case 'oscA.sub':
     case 'oscA.noise':
       return patch['oscA.level'] === 0
-        ? 'OSC Aのレベルが0%なので、音は出ません。レベルを上げて鳴らしてみよう'
+        ? 'OSC Aのレベルが0%なので、Aの音は出ません。Aのレベルを上げて鳴らしてみよう'
         : null;
     default:
       return null;
@@ -355,12 +395,24 @@ function describeCaveat(id, patch) {
 function describeChange(id, prev, next, patch) {
   const p = paramById(id);
   if (!p) return null;
+  const name = p.block === 'oscB' || (p.block === 'oscA' && patch['oscB.level'] > 0)
+    ? (p.block === 'oscB' ? 'OSC B' : 'OSC A') + 'の' + p.name : p.name;
   let action;
   if (p.type === 'enum' || p.type === 'bool') {
-    action = p.name + 'を ' + fmtValue(id, prev) + ' から ' + fmtValue(id, next) + ' に変更しました';
+    action = name + 'を ' + fmtValue(id, prev) + ' から ' + fmtValue(id, next) + ' に変更しました';
   } else {
     const dir = next > prev ? '上げました' : next < prev ? '下げました' : '設定しました';
-    action = p.name + 'を ' + fmtValue(id, prev) + ' → ' + fmtValue(id, next) + ' に' + dir;
+    action = name + 'を ' + fmtValue(id, prev) + ' → ' + fmtValue(id, next) + ' に' + dir;
+  }
+  if (p.block === 'filter' && patch['oscB.level'] > 0) {
+    const type = patch['filter.type'];
+    const effect = id === 'filter.reso'
+      ? (type === 'bp12' ? 'レゾナンスを上げると、通る音の範囲が狭くなります' : 'カットオフに近い音の成分が、レゾナンスを上げるほど強調されます')
+      : { lp12: 'カットオフより高い成分が削られます', hp12: 'カットオフより低い成分が削られます', bp12: 'カットオフに近い高さの成分が残ります' }[type];
+    const tones = describeMixTones(patch);
+    const watch = patch['oscA.level'] === 0 || tones ? 'OSC出口とFILTER出口で、同じ位置にある山の高さを比べてみよう'
+      : 'OSC出口とFILTER出口を比べて、AとBを混ぜた音のどの成分が変わったか見てみよう';
+    return { action, effect: tones ? effect + '。' + tones : effect, watch, caveat: null };
   }
   if (p.block === 'filter' && patch['oscA.sub'] > 0 && describeNoHighHarmonics(patch)) {
     return { action, ...describeSubFilter(id, patch), caveat: null };

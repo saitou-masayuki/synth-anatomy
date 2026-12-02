@@ -129,6 +129,10 @@ main { position: relative; flex: 1; display: flex; flex-direction: column; gap: 
   padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0;
   position: relative;
 }
+/* OSC AとBは並列の音源。混ぜたあとの波形を2つの操作欄の下に置く。 */
+.osc-bank { padding: 0 0 12px; }
+.osc-bank > .osc-source { padding-bottom: 8px; }
+.osc-bank > .scopes { margin: 0 12px; }
 .block-title {
   margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 1px; color: var(--head-ink);
   display: flex; align-items: center; gap: 8px;

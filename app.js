@@ -30,9 +30,9 @@ if (!settings.recipesDone || typeof settings.recipesDone !== 'object' || Array.i
 if (!settings.onboard || typeof settings.onboard !== 'object' || Array.isArray(settings.onboard)) settings.onboard = {};
 settings.coachDetails = settings.coachDetails === true;
 // 教材の追加前に獲得したランクを一度だけ引き継ぐ。
-if (settings.rankCatalog !== 4) {
+if (settings.rankCatalog !== 5) {
   settings.highestRank = questCarryRank(QUESTS, RECIPES, settings.recipesDone, settings.highestRank, settings.rankCatalog);
-  settings.rankCatalog = 4;
+  settings.rankCatalog = 5;
 }
 
 let saveTimer = null;
@@ -70,7 +70,7 @@ document.addEventListener('visibilitychange', () => {
 const ADV_PARAMS = new Set(['oscA.octave', 'oscA.semi', 'oscA.fine', 'oscA.level']);
 // ブロック → コントロール配置先のコンテナID
 const BLOCK_CONTAINERS = {
-  oscA: 'controls-oscA', filter: 'controls-filter', ampEnv: 'controls-ampEnv',
+  oscA: 'controls-oscA', oscB: 'controls-oscB', filter: 'controls-filter', ampEnv: 'controls-ampEnv',
   env2: 'controls-env2', lfo1: 'controls-lfo1', master: 'controls-master',
 };
 // 元と先は「ノブにつなぐ」で選び、深さのノブは各行に置く。
@@ -104,7 +104,7 @@ function buildKnob(def) {
   knob.className = 'knob';
   knob.tabIndex = 0;
   knob.setAttribute('role', 'slider');
-  knob.setAttribute('aria-label', def.name);
+  knob.setAttribute('aria-label', def.block === 'oscB' ? 'OSC Bの' + def.name : def.name);
   knob.setAttribute('aria-valuemin', def.min);
   knob.setAttribute('aria-valuemax', def.max);
   knob.innerHTML = `
@@ -143,7 +143,7 @@ function buildSelect(def) {
   label.textContent = def.name;
   label.title = def.short;
   const sel = document.createElement('select');
-  sel.setAttribute('aria-label', def.name);
+  sel.setAttribute('aria-label', def.block === 'oscB' ? 'OSC Bの' + def.name : def.name);
   for (const o of def.values) {
     const opt = document.createElement('option');
     opt.value = o.v;
@@ -1009,11 +1009,11 @@ const BLOCK_LABELS = Object.assign({}, QUEST_BLOCK_NAMES, { mod: 'LFO1のつな�
 const KIND_LABELS = { learn: '実験', guide: 'レシピ', challenge: '再現' };
 // ヒントラダー・近さ枠の対象となる「答え合わせ」ブロック名 → 実ラックのDOM要素id。
 // つなぎの近さは、その深さのノブが実際にある箱の縁に出す。
-const BLOCK_DOM_ID = { oscA: 'block-oscA', filter: 'block-filter', env2: 'block-env2', ampEnv: 'block-amp', lfo1: 'block-lfo1', mod: 'block-lfo1', env2Mod: 'block-env2', master: 'block-out' };
-const PROXIMITY_RACK_IDS = ['block-oscA', 'block-filter', 'block-amp', 'block-env2', 'block-lfo1', 'block-out'];
+const BLOCK_DOM_ID = { oscA: 'block-oscA', oscB: 'block-oscB', filter: 'block-filter', env2: 'block-env2', ampEnv: 'block-amp', lfo1: 'block-lfo1', mod: 'block-lfo1', env2Mod: 'block-env2', master: 'block-out' };
+const PROXIMITY_RACK_IDS = ['block-oscA', 'block-oscB', 'block-filter', 'block-amp', 'block-env2', 'block-lfo1', 'block-out'];
 // 答え合わせの結果の印（合っている・ズレ）を出すブロック。印は、直すノブがある箱の見出しに付ける
 // （ENV1 のノブは「ENV1 → AMP」の箱にある）
-const JUDGE_DOM_ID = { oscA: 'block-oscA', filter: 'block-filter', env2: 'block-env2', ampEnv: 'block-ampEnv', lfo1: 'block-lfo1', mod: 'block-lfo1', env2Mod: 'block-env2', master: 'block-out' };
+const JUDGE_DOM_ID = { oscA: 'block-oscA', oscB: 'block-oscB', filter: 'block-filter', env2: 'block-env2', ampEnv: 'block-ampEnv', lfo1: 'block-lfo1', mod: 'block-lfo1', env2Mod: 'block-env2', master: 'block-out' };
 const HINT_LABELS = ['聴きどころ', '注目ブロック', '具体的な操作'];
 // 道のり（数・つぎの一歩・地図）とランク。どちらも完了記録だけから毎回計算する
 function pathView() {
@@ -1848,6 +1848,8 @@ function syncTrainLayout() {
   $('playLoop').hidden = train;
   for (const id of OSC_LAYER_IDS) knobEls.get(id).wrap.hidden = !panelLayout.layers;
   for (const id of OSC_UNISON_IDS) knobEls.get(id).wrap.hidden = !panelLayout.unison;
+  $('block-oscB').hidden = !panelLayout.oscB;
+  $('oscMixLabel').hidden = !panelLayout.oscB;
   $('block-env2').hidden = !panelLayout.env2;
   $('modRack').classList.toggle('motion-layout', !train || lesson.quest?.chapter === 'motion');
   renderAssigned();
@@ -2698,7 +2700,9 @@ function hintTextAt(r, levelIdx) {
   return off.map((b) => {
     const label = BLOCK_LABELS[b] || b;
     if (!r.blockHints[b]) return `${label}は、このお手本では最初の状態から動かしません。動かしたノブを、${undo}`;
-    if (recipeBlockHintKind(patch, r, b) === 'extra') return `${label}の、このお手本では動かさないノブが動いています。そのノブを、${undo}`;
+    const kind = recipeBlockHintKind(patch, r, b);
+    if (kind === 'level') return '今はOSC Bのレベルが0%です。Bのレベルを上げて、重なる音を聴いてみよう';
+    if (kind === 'extra') return `${label}の、このお手本では動かさないノブが動いています。そのノブを、${undo}`;
     return r.blockHints[b];
   }).join('　/　');
 }
@@ -2974,6 +2978,7 @@ function askState() {
     label: cell ? cell.label : '',
     title: questInfo(q, RECIPES).title,
     kindLabel: KIND_LABELS[q.kind],
+    oscBVisible: $('block-oscB')?.hidden === false,
     env2Visible: $('block-env2')?.hidden === false,
     layersVisible: $('controls-oscA')?.querySelector('[data-param="oscA.sub"]')?.hidden === false,
     unisonVisible: $('controls-oscA')?.querySelector('[data-param="oscA.unison"]')?.hidden === false,

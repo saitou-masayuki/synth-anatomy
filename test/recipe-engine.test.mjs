@@ -83,6 +83,32 @@ test('ユニゾンのヒントは、1声が鳴る原因に応じて実際に動�
   assert.equal(kind({ target: { [cents]: 0 } }, 1, 12), 'extra');
 });
 
+test('Bが消音なら、全波形・全音程で採点と近さと前回差が一致する。鳴らす課題ではレベルから案内する', () => {
+  const latent = (wave, semi, level = 0) => ({ 'oscB.level': level, 'oscB.wave': wave, 'oscB.semi': semi });
+  const old = defaultPatch();
+  for (const id of ctx.OSC_B_IDS) delete old[id];
+  for (const target of [latent('square', -7, 0.7), latent('tri', 12)]) {
+    const recipe = { target }, full = recipeFullTarget(recipe);
+    const distance = (p) => recipeTotalDistance(p, target, undefined, full);
+    const near = (p) => recipeBlockCloseness(p, full, 'oscB');
+    const audible = target['oscB.level'] > 0;
+    assert.equal(near(old) === 1, !audible);
+    assert.equal(distance(old) === 0, !audible);
+    for (const { v: wave } of ctx.paramById('oscB.wave').values) {
+      for (let semi = -24; semi <= 24; semi++) {
+        const muted = { ...old, ...latent(wave, semi) };
+        assert.deepEqual(plain(recipeJudgeAll(muted, full)), audible ? ['oscB'] : []);
+        assert.equal(distance(muted), distance(old));
+        assert.equal(near(muted), near(old));
+        assert.equal(ctx.recipeBlockHintKind(muted, recipe, 'oscB'), audible ? 'level' : 'extra');
+      }
+    }
+  }
+  assert.deepEqual(plain(recipeJudgeAll({ ...old, ...latent('square', -7, 0) }, latent('square', -7, 0.01))), ['oscB']);
+  assert.deepEqual(plain(recipeJudgeAll({ ...old, ...latent('square', -7, 0.01) }, latent('square', -7, 0))), ['oscB']);
+  assert.deepEqual(plain(recipeJudgeAll({ ...old, ...latent('square', -7) }, { 'oscB.wave': 'tri' })), ['oscB']);
+});
+
 test('recipeJudgeAll: 一部のブロックだけズレている場合、そのブロック名だけを返す', () => {
   const patch = Object.assign(defaultPatch(), TARGET, { 'ampEnv.sustain': 0.8 }); // filterは一致、ampEnvだけズレ
   assert.deepEqual(plain(recipeJudgeAll(patch, TARGET)), ['ampEnv']);

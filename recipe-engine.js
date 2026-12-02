@@ -36,6 +36,9 @@ function recipeParamDistance(id, value, targetValue) {
   if (def.type === 'enum' || def.type === 'bool') {
     return value === targetValue ? 0 : 1;
   }
+  // Bの半音は1段で別の音名になる。ノブ全幅の1/48に換算すると、隣の音まで正解になる。
+  if (id === 'oscB.semi') return recipePitchDistance((value - targetValue) * 100);
+  if (id === 'oscB.level' && !value !== !targetValue) return 1;
   // 変調の深さ: mod-engine.resolveModRoutes は amt=0 のルートを「配線なし」として
   // 破棄するため、目標が揺れあり(amt≠0)なのに現在値が0では音は一切揺れない。
   // 極小目標（ビブラートの0.04等）は距離だけ見ると許容誤差内に収まってしまうので、
@@ -81,6 +84,11 @@ function recipeVoiceOffsets(patch) {
 function recipeSameSingleVoice(patch, target) {
   if (!OSC_UNISON_IDS.every((id) => id in target)) return false;
   return recipeVoiceOffsets(patch).length === 1 && recipeVoiceOffsets(target).length === 1;
+}
+
+// Bが聞こえない側には、比べられる波形も高さもない。部分的なお手本のレベルは推測しない。
+function recipeOscBLevelOnly(patch, target) {
+  return 'oscB.level' in target && (!patch['oscB.level'] || !target['oscB.level']);
 }
 
 // 音に出ない違いを、お手本と同じ書き方に直したパッチを返す（元のパッチは書き換えない）。
@@ -187,6 +195,10 @@ function recipeDistances(rawPatch, target, tol) {
   for (const [id, targetValue] of Object.entries(target)) {
     if (paramById(id)) out[modActualId(id, targetOrder)] = recipeParamDistance(id, patch[id], targetValue);
   }
+  if (recipeOscBLevelOnly(patch, target)) {
+    // お手本が無音なら波形と音程は自由。お手本でBが鳴る場合、消音のままではどちらも再現できない。
+    for (const id of ['oscB.wave', 'oscB.semi']) if (id in out) out[id] = target['oscB.level'] > 0 ? 1 : 0;
+  }
   // ノブに保存した値ではなく、実際に鳴る声数と、中央からいちばん上の声までの幅を比べる。
   // 1声だけならどの設定でも幅は0。お手本が複数声でも、同じ音には同じ近さを返す。
   if (OSC_UNISON_IDS.every((id) => id in target)) {
@@ -242,12 +254,14 @@ function recipeBlockCloseness(rawPatch, target, block, tol) {
 
 // ズレているブロックへの具体的なヒントを、どちらで出すか。
 //   'target' = 課題で動かすつまみがずれている（課題のヒント blockHints を出す）
+//   'level'  = お手本で鳴っているBが消音なので、まずレベルを上げて聴く
 //   'extra'  = 課題のつまみは合っていて、課題に出てこないつまみだけが動いている（「元に戻す」と案内する）
 // 課題に出てこないブロックは、いつも 'extra'。波形は合っているのに半音だけ動かした人に、
 // 「波形を矩形にしてみて」と出さないために使う
 function recipeBlockHintKind(rawPatch, recipe, block) {
   const t = recipe.tol === undefined ? RECIPE_DEFAULT_TOL : recipe.tol;
   const full = recipeFullTarget(recipe);
+  if (block === 'oscB' && !rawPatch['oscB.level'] && full['oscB.level'] > 0) return 'level';
   const distances = recipeDistances(rawPatch, full, recipe.tol);
   const taskOff = Object.keys(recipe.target).some((id) => {
     const def = paramById(id);

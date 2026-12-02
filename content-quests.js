@@ -56,6 +56,17 @@ const LAYER_NOISE_OFF = { id: 'oscA.noise', op: 'lte', value: 0, keep: true };
 const UNISON_SAW = { id: 'oscA.wave', op: 'is', value: 'saw', keep: true };
 const UNISON_THREE = { id: 'oscA.unison', op: 'is', value: 3, keep: true };
 const DETUNE_OFF = { id: 'oscA.detune', op: 'is', value: 0, keep: true };
+const B_SINE = { id: 'oscB.wave', op: 'is', value: 'sine', keep: true };
+const B_SQUARE = { id: 'oscB.wave', op: 'is', value: 'square', keep: true };
+const B_FIFTH = { id: 'oscB.semi', op: 'is', value: 7, keep: true };
+const B_LEVEL = { id: 'oscB.level', op: 'near', value: 0.5, keep: true };
+// Aは鍵盤どおりの高さで鳴らし続け、Bだけを比較する。
+const OSC_B_ANCHOR = [
+  LAYER_SINE, { id: 'oscA.level', op: 'near', value: 0.8, keep: true },
+  { id: 'oscA.octave', op: 'is', value: 0, keep: true },
+  { id: 'oscA.semi', op: 'is', value: 0, keep: true },
+  { id: 'oscA.fine', op: 'near', value: 0, tol: 0.01, keep: true },
+];
 
 var QUESTS = [
   // ===== 1章 音の素材 =====
@@ -1630,6 +1641,55 @@ var QUESTS = [
     insight: '複数の声で高さを少しずらすと、ひとつの鍵盤を押し続けても、響きにうなりが生まれます。',
   },
   { id: 'layer-unison-lead', chapter: 'layers', catalog: 4, kind: 'challenge', recipe: 'layer-unison-lead' },
+  {
+    id: 'layer-osc-b', chapter: 'layers', catalog: 5, kind: 'learn',
+    playCue: 'now', clues: 'show',
+    title: 'もう一つの音を重ねる',
+    goal: '同じドを鳴らして、重ねる音の波形と高さを一つずつ聴き比べる',
+    intro: 'OSC Bは、OSC Aと一緒に鳴らせるもう一つの音源です。「今の音」で毎回同じドを弾き、あとから加わる音に耳を向けましょう。',
+    audition: { notes: [60], dur: 1.6 },
+    init: { 'oscA.wave': 'sine', 'oscB.semi': 7 },
+    steps: [
+      {
+        say: '「今の音」で、まずOSC Aだけのドを聴こう',
+        focus: ['@keys'],
+        done: [...OSC_B_ANCHOR, { id: 'oscB.level', op: 'lte', value: 0, keep: true }, { ev: 'play' }],
+        learned: 'OSC Aの丸い音が一つ聞こえます。',
+      },
+      {
+        say: 'OSC Bの「レベル」を50%くらいにして、「今の音」を聴こう',
+        focus: ['oscB.level'],
+        done: [{ id: 'oscB.level', op: 'near', value: B_LEVEL.value }, ...OSC_B_ANCHOR, B_SINE, B_FIFTH, { ev: 'play' }],
+        learned: '少し高い音が重なりました。「今の音」ではドの上にソが鳴ります。',
+      },
+      {
+        say: 'OSC Bの「波形」を矩形にして、同じ高さのソがどう響くか「今の音」で聴こう',
+        focus: ['oscB.wave'],
+        done: [{ id: 'oscB.wave', op: 'is', value: 'square' }, ...OSC_B_ANCHOR, B_LEVEL, B_FIFTH, { ev: 'play' }],
+        learned: '高く聞こえても、上の音の高さは同じです。響きが「ピー」と明るくなりました。',
+      },
+      {
+        say: 'OSC Bの「半音」を+12にして、「今の音」を聴こう',
+        focus: ['oscB.semi'],
+        done: [{ id: 'oscB.semi', op: 'is', value: 12 }, ...OSC_B_ANCHOR, B_LEVEL, B_SQUARE, { ev: 'play' }],
+        learned: '上の音が高くなり、二つの音が1オクターブ離れました。',
+      },
+      {
+        say: 'OSC Bの「半音」を+7に戻して、「今の音」を聴こう',
+        focus: ['oscB.semi'],
+        done: [{ id: 'oscB.semi', op: 'is', value: 7 }, ...OSC_B_ANCHOR, B_LEVEL, B_SQUARE, { ev: 'play' }],
+        learned: '上の音が下がり、二つの音の間隔が少し狭くなりました。',
+      },
+      {
+        say: 'OSC Bの「レベル」を0%に戻して、「今の音」を聴こう',
+        focus: ['oscB.level'],
+        done: [{ id: 'oscB.level', op: 'lte', value: 0, show: 0 }, ...OSC_B_ANCHOR, { ev: 'play' }],
+        learned: '重ねた音が消え、最初の丸い音だけが残ります。',
+      },
+    ],
+    insight: 'OSC Bの波形を変えると、重ねた音の響きが変わります。「半音」を変えると、二つの音の高さの間隔が変わります。',
+  },
+  { id: 'layer-osc-b-harmony', chapter: 'layers', catalog: 5, kind: 'challenge', recipe: 'layer-osc-b-harmony' },
 
   // ===== 7章 組み立てる =====
   {

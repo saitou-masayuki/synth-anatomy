@@ -391,6 +391,15 @@ test('旧レシピでは音が1声のままならユニゾン設定を戻す必�
   assert.deepEqual(plain(questStrayParams(GUIDE, { ...final, 'oscA.unison': 3, 'oscA.detune': 10 })), ['oscA.unison', 'oscA.detune']);
 });
 
+test('Bを使わないレシピでは、消音中の波形・半音を自由に変えられる。鳴らしたらレベルだけを戻す', () => {
+  const final = plain(questFinalPatch(GUIDE));
+  const muted = { ...final, 'oscB.wave': 'square', 'oscB.semi': 24 };
+  assert.deepEqual(plain(questStrayParams(GUIDE, muted)), []);
+  assert.deepEqual(plain(questStrayParams(GUIDE, { ...muted, 'oscB.level': 0.01 })), ['oscB.level']);
+  for (const id of ctx.OSC_B_IDS) delete muted[id];
+  assert.deepEqual(plain(questStrayParams(GUIDE, muted)), []);
+});
+
 test('レシピ: ほんの少しの動き（答え合わせの許容幅の内側）は数えない', () => {
   const final = plain(questFinalPatch(GUIDE));
   // レゾナンスは既定10%。回転量で6%以内（〜16%）は同じ音として扱う

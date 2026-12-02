@@ -5,7 +5,7 @@
 //
 // フィールドの意味:
 //   id        ドット区切りの安定ID（全コンテンツの共通語彙）
-//   block     解剖図上の所属ブロック（oscA / filter / ampEnv / lfo1 / mod / master）
+//   block     解剖図上の所属ブロック（oscA / oscB / filter / ampEnv / lfo1 / env2 / mod / master）
 //   type      float | int | enum | bool（データ型）
 //   ui        knob | select | toggle（画面部品）
 //   curve     lin | log | exp2（ノブ0..1と実値の写像。正規化空間は全機能で共通）
@@ -14,16 +14,20 @@
 //   short     ツールチップ・ノブ下に出す一言説明
 //   phase     実装フェーズ区分
 
+const OSC_BASIC_WAVES = [
+  { v: 'sine', name: 'サイン', short: '倍音なし。丸くて純粋な音' },
+  { v: 'tri', name: '三角', short: '奇数倍音が少しだけ。柔らかい音' },
+  { v: 'saw', name: 'ノコギリ', short: '全ての倍音を含む。減算合成の出発点' },
+  { v: 'square', name: '矩形', short: '奇数倍音のみ。芯のある中空な音' },
+];
+
 var PARAMS = [
   // ---- OSC A ----
   {
     id: 'oscA.wave', block: 'oscA', name: '波形', nameEn: 'Wave',
     type: 'enum', ui: 'select', default: 'saw', phase: 1,
     values: [
-      { v: 'sine', name: 'サイン', short: '倍音なし。丸くて純粋な音' },
-      { v: 'tri', name: '三角', short: '奇数倍音が少しだけ。柔らかい音' },
-      { v: 'saw', name: 'ノコギリ', short: '全ての倍音を含む。減算合成の出発点' },
-      { v: 'square', name: '矩形', short: '奇数倍音のみ。芯のある中空な音' },
+      ...OSC_BASIC_WAVES,
       { v: 'wt.basic', name: 'WTベーシック', short: 'ウェーブテーブル。位置ノブで波形が連続変化' },
       { v: 'wt.pulse', name: 'WTパルス', short: 'パルスの幅が50%から10%へ細くなる表' },
       { v: 'wt.harm', name: 'WT倍音', short: '倍音を1本ずつ、8本まで足していく表' },
@@ -61,7 +65,7 @@ var PARAMS = [
     type: 'float', ui: 'knob', min: 0, max: 1, default: 0.8, curve: 'lin',
     unit: '', fmt: 'pct', smoothing: 0.01,
     modTarget: true, modRate: 'audio', modRange: 1, phase: 1,
-    short: 'オシレーターの音量',
+    short: 'OSC Aの音量',
   },
   {
     id: 'oscA.sub', block: 'oscA', name: 'サブ', nameEn: 'Sub',
@@ -86,6 +90,26 @@ var PARAMS = [
     type: 'int', ui: 'knob', min: 0, max: 30, default: 0, curve: 'lin',
     unit: 'cent', fmt: 'spread', phase: 1,
     short: '重ねた声を元の高さから上下にずらす幅。100セントで半音',
+  },
+
+  // ---- OSC B ----
+  {
+    id: 'oscB.wave', block: 'oscB', name: '波形', nameEn: 'Wave',
+    type: 'enum', ui: 'select', default: 'sine', phase: 1,
+    values: OSC_BASIC_WAVES,
+    short: 'OSC Bで鳴らす波形',
+  },
+  {
+    id: 'oscB.semi', block: 'oscB', name: '半音', nameEn: 'Semi',
+    type: 'int', ui: 'knob', min: -24, max: 24, default: 0, curve: 'lin',
+    unit: 'st', fmt: 'st', phase: 1,
+    short: '鍵盤の音からOSC Bの高さを半音ずつずらす',
+  },
+  {
+    id: 'oscB.level', block: 'oscB', name: 'レベル', nameEn: 'Level',
+    type: 'float', ui: 'knob', min: 0, max: 1, default: 0, curve: 'lin',
+    unit: '', fmt: 'pct', smoothing: 0.01, phase: 1,
+    short: 'OSC Bを混ぜる量。0%でOSC Aだけになる',
   },
 
   // ---- FILTER ----
@@ -244,6 +268,13 @@ for (const p of PARAMS) PARAM_INDEX[p.id] = p;
 
 var OSC_LAYER_IDS = ['oscA.sub', 'oscA.noise'];
 var OSC_UNISON_IDS = ['oscA.unison', 'oscA.detune'];
+var OSC_B_IDS = ['oscB.wave', 'oscB.semi', 'oscB.level'];
+
+// Bのレベルを上げても、2つの波形を混ぜる係数の合計を1に保つ。
+function oscMixLevels(bLevel) {
+  const total = 1 + bLevel;
+  return { a: 1 / total, b: bLevel / total };
+}
 
 // 元の音を中心に等間隔。ずらさないときは1声だけを鳴らす。
 function oscUnisonOffsets(voices, detune) {

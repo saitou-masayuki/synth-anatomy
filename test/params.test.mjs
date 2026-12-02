@@ -21,6 +21,39 @@ test('以前に保存した音にはサブもノイズも重ならない', () =>
   assert.deepEqual(plain(ctx.oscLayerLevels(0, 0)), { main: 1, sub: 0, noise: 0 });
 });
 
+test('OSC Bは鍵盤と同じ高さのサイン波。以前に保存した音には混ざらない', () => {
+  assert.deepEqual(plain(ctx.OSC_B_IDS), ['oscB.wave', 'oscB.semi', 'oscB.level']);
+  assert.ok(ctx.OSC_B_IDS.every((id) => paramById(id).block === 'oscB'));
+  const old = ctx.completePatch({ 'oscA.wave': 'square', 'oscA.octave': 1 });
+  assert.deepEqual(Array.from(ctx.OSC_B_IDS, (id) => old[id]), ['sine', 0, 0]);
+  assert.deepEqual(plain(ctx.oscMixLevels(0)), { a: 1, b: 0 });
+  assert.deepEqual(plain(paramById('oscB.wave').values.map((w) => w.v)), ['sine', 'tri', 'saw', 'square']);
+});
+
+test('OSC Bは上下2オクターブの範囲で半音ずつ移動し、4つの基本波形を保存できる', () => {
+  for (const wave of ['sine', 'tri', 'saw', 'square']) {
+    const loaded = ctx.completePatch({ 'oscB.wave': wave, 'oscB.semi': 6.9, 'oscB.level': 0.3 });
+    assert.equal(loaded['oscB.wave'], wave);
+    assert.equal(loaded['oscB.semi'], 7);
+    assert.equal(fmtValue('oscB.semi', loaded['oscB.semi']), '+7st');
+    assert.equal(loaded['oscB.level'], 0.3);
+  }
+  assert.equal(ctx.completePatch({ 'oscB.wave': 'wt.basic' })['oscB.wave'], 'sine');
+  assert.equal(clampParam('oscB.semi', -25), -24);
+  assert.equal(clampParam('oscB.semi', 25), 24);
+  assert.equal(clampParam('oscB.level', -0.1), 0);
+  assert.equal(clampParam('oscB.level', 1.1), 1);
+});
+
+test('OSC Bを足すときはAとBの重みの合計を1に保ち、Bを100%にすると等しく混ざる', () => {
+  for (const b of [0, 0.1, 0.5, 0.8, 1]) {
+    const levels = ctx.oscMixLevels(b);
+    assert.ok(Math.abs(levels.a + levels.b - 1) < 1e-12);
+    assert.ok(Math.abs(levels.b / levels.a - b) < 1e-12);
+  }
+  assert.deepEqual(plain(ctx.oscMixLevels(1)), { a: 0.5, b: 0.5 });
+});
+
 test('以前の音は1声・0セント。保存した声数と幅は整数の範囲内に戻す', () => {
   const old = ctx.completePatch({ 'oscA.sub': 0.7 });
   assert.equal(old['oscA.unison'], 1);

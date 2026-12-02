@@ -338,10 +338,10 @@ test('WT位置は4本の寄与を足したあとに範囲内に収める', () =>
 });
 
 test('使うでは全枠、鍛えるでは必要な元と枠だけを表示する', () => {
-  assert.deepEqual(plain(ctx.modPanelLayout(null)), { env2: true, slots: ['mod1', 'mod2', 'mod3', 'mod4'], layers: true, unison: true });
-  assert.deepEqual(plain(ctx.modPanelLayout(['mod1.dst'])), { env2: false, slots: ['mod1'], layers: false, unison: false });
-  assert.deepEqual(plain(ctx.modPanelLayout(['mod4.amt'])), { env2: true, slots: ['mod4'], layers: false, unison: false });
-  assert.deepEqual(plain(ctx.modPanelLayout(['env2.attack'])), { env2: true, slots: [], layers: false, unison: false });
+  assert.deepEqual(plain(ctx.modPanelLayout(null)), { env2: true, slots: ['mod1', 'mod2', 'mod3', 'mod4'], layers: true, unison: true, oscB: true });
+  assert.deepEqual(plain(ctx.modPanelLayout(['mod1.dst'])), { env2: false, slots: ['mod1'], layers: false, unison: false, oscB: false });
+  assert.deepEqual(plain(ctx.modPanelLayout(['mod4.amt'])), { env2: true, slots: ['mod4'], layers: false, unison: false, oscB: false });
+  assert.deepEqual(plain(ctx.modPanelLayout(['env2.attack'])), { env2: true, slots: [], layers: false, unison: false, oscB: false });
   assert.equal(ctx.modPanelLayout(['oscA.sub']).layers, true);
   assert.equal(ctx.modPanelLayout(['oscA.noise']).layers, true);
   for (const id of ['oscA.unison', 'oscA.detune']) {
@@ -349,6 +349,10 @@ test('使うでは全枠、鍛えるでは必要な元と枠だけを表示す�
     assert.equal(ctx.modPanelLayout([id]).layers, false);
   }
   assert.equal(ctx.modPanelLayout(['oscA.noise']).unison, false);
+  const b = { 'oscB.wave': 'square', 'oscB.semi': -7, 'oscB.level': 0.7 };
+  for (const id of Object.keys(b)) assert.equal(ctx.modPanelLayout([id]).oscB, true);
+  assert.deepEqual(plain(ctx.modHiddenParams(b, ctx.modPanelLayout(['oscA.unison']))), b);
+  assert.deepEqual(plain(ctx.modHiddenParams(b, ctx.modPanelLayout(['oscB.level']))), {});
 });
 
 test('従来の層の課題で隠すユニゾンの値は、自由演奏に戻すために控えられる', () => {

@@ -701,4 +701,19 @@ var RECIPES = [
     },
     insight: '重ねた声の高さを少しずつ離すと、伸ばしたときのうなりが速くなります。',
   },
+  {
+    id: 'layer-osc-b-harmony',
+    title: '下で鳴るハーモニー',
+    goal: '丸いソの下に、輪郭のはっきりしたドが響く音を作る',
+    difficulty: 1,
+    audition: { notes: [67], dur: 1.6 },
+    init: { 'oscA.wave': 'sine', 'oscB.level': 0.7 },
+    target: { 'oscA.wave': 'sine', 'oscB.level': 0.7, 'oscB.wave': 'square', 'oscB.semi': -7 },
+    approach: '上の丸い音を目印に、下の音の高さと「ピー」という響きを聴き比べましょう。',
+    blockHints: {
+      oscA: '上のソを鳴らすOSC Aの波形は、サインにしてみて',
+      oscB: 'OSC Bの波形を矩形、半音を−7、レベルを70%くらいにしてみて',
+    },
+    insight: '一つの鍵盤で二つの高さを鳴らせます。下の音だけ矩形にすると、上の丸い音と聴き分けやすくなります。',
+  },
 ];

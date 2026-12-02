@@ -103,6 +103,60 @@ test('1声かずれ0のときは、ノブでうなりが生まれない理由を
   assert.match(spread.effect, /うなり/);
 });
 
+test('Bのレベルと音程をAから区別し、共通のフィルターを案内する', () => {
+  const patch = patchWith({ 'oscA.wave': 'sine', 'oscB.wave': 'square', 'oscB.semi': -7, 'oscB.level': 0.6 });
+  const pitch = describeChange('oscB.semi', 0, -7, patch);
+  assert.match(pitch.action, /OSC B/);
+  assert.match(pitch.effect, /7半音下/);
+  assert.match(describeChange('oscB.wave', 'sine', 'square', { ...patch, 'oscB.level': 0 }).caveat, /Bのレベルが0%/);
+  const filter = describeChange('filter.cutoff', 18000, 800, patch);
+  assert.match(filter.watch, /AとB/);
+  assert.equal(filter.caveat, null);
+});
+
+test('Bのレベルを上げ下げしたときはAの割合も案内し、Aが消音ならBだけを説明する', () => {
+  const effect = (a, prev, next) => describeChange('oscB.level', prev, next,
+    patchWith({ 'oscA.level': a, 'oscB.level': next })).effect;
+  assert.match(effect(0.8, 0, 0.7), /Bを混ぜる割合が増え.*Aの割合が下が/);
+  assert.match(effect(0.8, 0.7, 0.3), /Bを混ぜる割合が減り.*Aの割合が上が/);
+  assert.match(effect(0.8, 0.7, 0), /Aだけ/);
+  assert.match(effect(0, 0.4, 0.8), /Bだけ/);
+  assert.match(effect(0, 0.8, 0), /両方とも0%/);
+});
+
+test('共通フィルターでは、サインが中心なら鳴っている高さごとの強さを案内する', () => {
+  const base = patchWith({ 'oscA.wave': 'sine', 'oscB.wave': 'sine', 'oscB.level': 0.7 });
+  for (const type of ['lp12', 'hp12', 'bp12']) {
+    for (const [id, prev, next] of [['filter.type', 'bp12', type], ['filter.cutoff', 4000, 900], ['filter.reso', 0.6, 0.2]]) {
+      const explain = (extra) => describeChange(id, prev, next, { ...base, 'filter.type': type, ...extra });
+      for (const wave of ['sine', 'wt.basic', 'wt.harm']) {
+        assert.match(explain({ 'oscA.wave': wave }).effect, /基音が中心.*高さの音/);
+      }
+      assert.match(explain({ 'oscA.sub': 0.6 }).effect, /サブの低い音.*どの高さ/);
+      const solo = explain({ 'oscA.level': 0, 'oscA.wave': 'saw', 'oscA.noise': 1, 'oscA.sub': 1 });
+      assert.match(solo.effect, /Bのサイン波だけ.*音の大きさ/);
+      assert.doesNotMatch(solo.watch, /AとB/);
+      for (const other of [{ 'oscA.noise': 0.7 }, { 'oscA.wave': 'saw' }, { 'oscB.wave': 'square' },
+        { 'oscA.wave': 'wt.basic', 'oscA.wtPos': 0.5 }]) {
+        assert.doesNotMatch(explain(other).effect, /基音|サイン波だけ/);
+      }
+    }
+  }
+});
+
+test('WT位置・高さ・レベルを実際に揺らすときは、基音が中心という案内を出さない', () => {
+  const base = patchWith({ 'oscB.level': 0.7, 'oscB.wave': 'sine', 'oscA.wave': 'wt.basic', 'oscA.wtPos': 0 });
+  const explain = (extra) => describeChange('filter.cutoff', 4000, 900, { ...base, ...extra }).effect;
+  for (const [slot, src] of [['mod1', 'lfo1'], ['mod4', 'env2']]) {
+    for (const dst of ['oscA.wtPos', 'oscA.pitch', 'oscA.level']) {
+      const route = { [slot + '.src']: src, [slot + '.dst']: dst };
+      assert.doesNotMatch(explain({ ...route, [slot + '.amt']: 0.5 }), /基音が中心/);
+      assert.match(explain({ ...route, [slot + '.amt']: 0 }), /基音が中心/);
+    }
+  }
+  assert.match(explain({ 'oscA.wave': 'sine', 'mod1.src': 'lfo1', 'mod1.dst': 'oscA.wtPos', 'mod1.amt': 0.5 }).trim(), /基音が中心/);
+});
+
 test('サイン波にサブだけを重ねたローパスでは、元の音とサブの高さを分けて説明する', () => {
   for (const wave of ['sine', 'wt.basic', 'wt.harm']) {
     const patch = patchWith({ 'oscA.wave': wave, 'oscA.sub': 0.8, 'filter.cutoff': 3000 });

@@ -516,6 +516,7 @@ var Viz = (() => {
 
   const SCOPE_MAP = {
     oscA: ['scope-osc-wt', 'scope-osc-wave', 'scope-osc-spec'],
+    oscB: ['scope-osc-wave', 'scope-osc-spec'],
     filter: ['scope-filter-wave', 'scope-filter-spec'],
     // ENV1 のノブは、AMP出口の波形と、ENV1 のグラフ（エンベロープの形）の両方に現れる。
     // クエストの説明は「グラフ」を見るよう書いているので、グラフも光らせる

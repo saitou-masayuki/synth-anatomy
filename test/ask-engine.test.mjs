@@ -113,6 +113,12 @@ test('ユニゾンの声数とずれは新課題でだけ送り、非表示の�
   assert.doesNotMatch(current, /サブ|ノイズ/);
 });
 
+test('OSC Bのある課題でだけBの現在値を伝える', () => {
+  const state = { quest: { kind: 'learn' }, patch: patchWith({ 'oscB.wave': 'tri', 'oscB.semi': 7, 'oscB.level': 0.6 }) };
+  assert.doesNotMatch(askContextText(state), /OSC B:/);
+  assert.match(askContextText({ ...state, oscBVisible: true }), /OSC B: 波形 三角.*半音 \+7.*レベル 60%/);
+});
+
 // ---------- 画面の状態を文章にする（実験・レシピ） ----------
 
 // 帯に出る「課題の1行」と札。画面（app.js）は、帯に出ている文字を読んで渡す。
@@ -593,7 +599,7 @@ test('従来の47本はすべて、ENV2を隠してLFO1の1本目を使う', () 
   for (const q of legacyQuests) {
     const recipe = RECIPES.find((r) => r.id === q.recipe);
     assert.deepEqual(plain(ctx.modPanelLayout(ctx.questUsedParamIds(q, recipe))),
-      { slots: ['mod1'], env2: false, layers: false, unison: false }, q.id);
+      { slots: ['mod1'], env2: false, layers: false, unison: false, oscB: false }, q.id);
   }
 });
 

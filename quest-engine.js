@@ -116,7 +116,7 @@ function questKnobTargets(step, patch) {
   return targets;
 }
 
-const QUEST_BLOCK_NAMES = { oscA: 'OSC A', filter: 'FILTER', ampEnv: 'ENV1', env2: 'ENV2', lfo1: 'LFO1', mod: 'LFO1', master: 'OUT' };
+const QUEST_BLOCK_NAMES = { oscA: 'OSC A', oscB: 'OSC B', filter: 'FILTER', ampEnv: 'ENV1', env2: 'ENV2', lfo1: 'LFO1', mod: 'LFO1', master: 'OUT' };
 
 function questStepChips(step, patch, events) {
   const chips = [];
@@ -142,7 +142,8 @@ function questStepChips(step, patch, events) {
     }
     const group = conds.filter((other) => other.id === c.id);
     const met = group.every((other) => questCondMet(other, patch, null, step));
-    const ambiguous = PARAMS.some((p) => p.name === def.name && p.block !== def.block && (p.block !== 'env2' || conds.some((c) => c.id?.startsWith('env2.'))));
+    const ambiguous = PARAMS.some((p) => p.name === def.name && p.block !== def.block
+      && (!['env2', 'oscB'].includes(p.block) || conds.some((c) => c.id?.startsWith(p.block + '.'))));
     const name = ambiguous ? QUEST_BLOCK_NAMES[def.block] + ' ' + def.name : def.name;
     let text = fmtValue(c.id, questShownValue(group));
     if (group.length === 1 && c.op === 'lte') text = '↓ ' + text;
@@ -252,9 +253,13 @@ function questStrayParams(quest, patch) {
   // 段で動くつまみ（オクターブ・半音）は、1段ずれただけで別の高さになる。回転量で比べると、半音1つ（1/24）は
   // 許容幅の内側に入ってしまうので、値そのものを比べる
   const sameSingleVoice = recipeSameSingleVoice(patch, final);
-  const off = (id) => !(sameSingleVoice && OSC_UNISON_IDS.includes(id)) && (paramById(id).type === 'int'
-    ? patch[id] !== final[id]
-    : recipeParamDistance(id, patch[id], final[id]) > RECIPE_DEFAULT_TOL + RECIPE_TOL_EPSILON);
+  const levelOnly = recipeOscBLevelOnly(patch, final);
+  const off = (id) => {
+    if (sameSingleVoice && OSC_UNISON_IDS.includes(id)) return false;
+    if (levelOnly && (id === 'oscB.wave' || id === 'oscB.semi')) return false;
+    if (paramById(id).type === 'int') return patch[id] !== final[id];
+    return recipeParamDistance(id, patch[id], final[id]) > RECIPE_DEFAULT_TOL + RECIPE_TOL_EPSILON;
+  };
   return Object.keys(final).filter((id) => id !== 'master.gain' && !stepIds.has(id) && off(id)).map((id) => modActualId(id, order));
 }
 
@@ -440,6 +445,8 @@ function questHighestRank(a, b) {
 
 // 課題を足すと昇格に必要な点が増える。端末が最後に使った版の満点で、更新前のランクを引き継ぐ。
 function questCarryRank(quests, recipes, done, highest, rankCatalog) {
+  const beforeOscB = quests.filter((q) => (q.catalog || 0) < 5);
+  if (rankCatalog === 4) return questPlayerRank(beforeOscB, recipes, done, highest).rank;
   const beforeUnison = quests.filter((q) => (q.catalog || 0) < 4);
   if (rankCatalog !== 3) {
     const beforeLayers = beforeUnison.filter((q) => q.chapter !== 'layers');

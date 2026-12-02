@@ -23,10 +23,10 @@ const KIND_ORDER = { learn: 0, guide: 1, challenge: 2 };
 // 道のりの順に進めたとき、ランクが上がる位置（設計書の表と同じ内容。実物から計算した値を写す）
 const EXPECTED_RANK_UPS = [
   'E→D 1本目 1-1 osc-hello 1点',
-  'D→C 14本目 2-6 radio 24点',
+  'D→C 15本目 3-1 env-attack 25点',
   'C→B 31本目 4-9 wobble 58点',
-  'B→A 47本目 5-12 tom 96点',
-  'A→S 65本目 7-9 busy-tone 144点',
+  'B→A 48本目 5-13 open-pad 100点',
+  'A→S 67本目 7-9 busy-tone 148点',
 ];
 const STEP_QUESTS = () => QUESTS.filter((q) => q.kind === 'learn' || q.kind === 'guide');
 const where = (q, i) => `${q.id} ステップ${i + 1}`;
@@ -635,8 +635,8 @@ test('ランクが上がる位置は、設計書（docs/design.md「データと
       prev = r.rank;
     }
   });
-  assert.equal(order.length, 68);
-  assert.equal(ctx.questPlayerRank(QUESTS, RECIPES, done).total, 159);
+  assert.equal(order.length, 70);
+  assert.equal(ctx.questPlayerRank(QUESTS, RECIPES, done).total, 163);
   assert.deepEqual(ups, EXPECTED_RANK_UPS);
 });
 
@@ -868,12 +868,12 @@ test('道のりの順に進めたとき、見せる手順と耳で合わせる�
   const count = { learn: { play: 0, show: 0, ear: 0 }, guide: { play: 0, show: 0, ear: 0 } };
   for (const m of modesInPathOrder()) count[m.q.kind][m.mode] += 1;
   // 内容を足したら、ここと docs/design.md の「耳で合わせる手順」の数字を、実物から数え直して写す
-  assert.deepEqual(count, { learn: { play: 8, show: 56, ear: 35 }, guide: { play: 9, show: 9, ear: 50 } });
+  assert.deepEqual(count, { learn: { play: 9, show: 61, ear: 35 }, guide: { play: 9, show: 9, ear: 50 } });
 });
 
-test('clues を show にしているのは、最初の1本・波形とユニゾンの比較・原因を探す3本', () => {
+test('clues を show にしているのは、最初の1本・波形とユニゾンとOSC Bの比較・原因を探す3本', () => {
   const shown = plain(QUESTS.filter((q) => q.clues !== undefined).map((q) => q.id));
-  assert.deepEqual(shown, ['osc-hello', 'lfo-shapes', 'layer-unison', 'design-diagnose', 'design-fix', 'design-source']);
+  assert.deepEqual(shown, ['osc-hello', 'lfo-shapes', 'layer-unison', 'layer-osc-b', 'design-diagnose', 'design-fix', 'design-source']);
   for (const q of QUESTS.filter((x) => x.clues !== undefined)) {
     assert.equal(q.clues, 'show', `${q.id}: clues に書けるのは 'show' だけ`);
     assert.notEqual(q.kind, 'challenge', `${q.id}: 再現には手順が無い`);
@@ -994,7 +994,7 @@ test('重ねる章では、サブとノイズを一つずつ聴いてから、�
 });
 
 test('重ねる章では以前の4本の番号と完了記録を保ち、ユニゾンの2本だけが新しいノブを出す', () => {
-  const previous = QUESTS.filter((q) => q.catalog !== 4);
+  const previous = QUESTS.filter((q) => (q.catalog || 0) < 4);
   assert.equal(previous.length, 66);
   const done = Object.fromEntries(previous.map((q) => [q.id, true]));
   const view = questPathView(QUEST_CHAPTERS, QUESTS, done);
@@ -1003,10 +1003,11 @@ test('重ねる章では以前の4本の番号と完了記録を保ち、ユニ�
   assert.deepEqual(plain(chapter.map((cell) => [cell.label, cell.quest.id, cell.state])), [
     ['6-1', 'layer-sub', 'done'], ['6-2', 'layer-noise', 'done'], ['6-3', 'layer-breath', 'done'],
     ['6-4', 'layer-reed', 'done'], ['6-5', 'layer-unison', 'next'], ['6-6', 'layer-unison-lead', 'todo'],
+    ['6-7', 'layer-osc-b', 'todo'], ['6-8', 'layer-osc-b-harmony', 'todo'],
   ]);
   assert.equal(view.done, 66);
   assert.equal(view.next.id, 'layer-unison');
-  const previousOrder = cells.filter((cell) => cell.quest.catalog !== 4);
+  const previousOrder = cells.filter((cell) => (cell.quest.catalog || 0) < 4);
   const previousS = Object.fromEntries(previousOrder.slice(0, 63).map((cell) => [cell.quest.id, true]));
   assert.equal(ctx.questPlayerRank(previous, RECIPES, previousS).points, 140);
   assert.equal(ctx.questPlayerRank(QUESTS, RECIPES, previousS).rank, 'A');
@@ -1020,7 +1021,7 @@ test('重ねる章では以前の4本の番号と完了記録を保ち、ユニ�
 test('長い同じソで、1声・同じ高さの3声・高さをずらした3声を往復して確かめる', () => {
   const q = QUESTS.find((quest) => quest.id === 'layer-unison');
   const r = RECIPES.find((recipe) => recipe.id === 'layer-unison-lead');
-  assert.deepEqual(plain(QUESTS.filter((quest) => quest.playCue).map((quest) => quest.id)), [q.id]);
+  assert.deepEqual(plain(QUESTS.filter((quest) => quest.playCue).map((quest) => quest.id)), [q.id, 'layer-osc-b']);
   assert.equal(q.playCue, 'now');
   assert.ok(q.steps.every((step) => step.say.includes('「今の音」')));
   assert.deepEqual(plain(q.audition.notes), [67]);
@@ -1066,6 +1067,69 @@ test('うねるリードは3声で10〜14セントだけが合格し、同じ1�
       }
     }
   }
+});
+
+test('旧68本を終えた人は6-7に進み、OSC Bは新しい2本だけに出る。以前のSも引き継ぐ', () => {
+  const previous = QUESTS.filter((q) => (q.catalog || 0) < 5);
+  const done = Object.fromEntries(previous.map((q) => [q.id, true]));
+  const view = questPathView(QUEST_CHAPTERS, QUESTS, done);
+  assert.equal(view.done, 68);
+  assert.equal(view.next.id, 'layer-osc-b');
+  const oldOrder = questPathView(QUEST_CHAPTERS, previous, {}).rows.flatMap((row) => row.cells);
+  const previousS = Object.fromEntries(oldOrder.slice(0, 65).map((cell) => [cell.quest.id, true]));
+  assert.equal(ctx.questPlayerRank(previous, RECIPES, previousS).points, 144);
+  assert.equal(ctx.questPlayerRank(QUESTS, RECIPES, previousS).rank, 'A');
+  assert.equal(ctx.questCarryRank(QUESTS, RECIPES, previousS, undefined, 4), 'S');
+  for (const q of QUESTS) {
+    const ids = ctx.questUsedParamIds(q, RECIPES.find((r) => r.id === q.recipe));
+    for (const id of ctx.OSC_B_IDS) assert.equal(ids.includes(id), q.catalog === 5, q.id + ' ' + id);
+  }
+});
+
+test('OSC Bの実験は、同じドを弾きながら一度に一つだけ設定を変え、最後にAだけの音に戻す', () => {
+  const q = QUESTS.find((quest) => quest.id === 'layer-osc-b');
+  assert.deepEqual(plain(q.audition), { notes: [60], dur: 1.6 });
+  assert.ok(q.playCue === 'now' && q.steps.every((s) => s.say.includes('「今の音」')));
+  const expected = [
+    ['sine', 7, 0], ['sine', 7, 0.5], ['square', 7, 0.5],
+    ['square', 12, 0.5], ['square', 7, 0.5], ['square', 7, 0],
+  ];
+  let session = ctx.questSessionStart();
+  for (const [i, { before, after }] of questWalk(q).entries()) {
+    assert.deepEqual([after['oscB.wave'], after['oscB.semi'], after['oscB.level']], expected[i]);
+    assert.equal(Object.keys(before).filter((id) => before[id] !== after[id]).length, i ? 1 : 0);
+    const step = q.steps[i];
+    for (const [id, value] of [['oscA.wave', 'square'], ['oscA.level', 0], ['oscA.semi', 2]]) {
+      assert.equal(ctx.questSessionPlayed(q, session, { ...after, [id]: value }).events.play, undefined, where(q, i));
+    }
+    if (i >= 1 && i <= 4) {
+      for (const [id, value] of [['oscB.wave', 'tri'], ['oscB.semi', -1], ['oscB.level', 0]]) {
+        const wrong = { ...after, [id]: value };
+        assert.equal(ctx.questSessionPlayed(q, session, wrong).events.play, undefined, where(q, i));
+        const chip = ctx.questStepChips(step, wrong, {}).find((c) => c.id === id);
+        assert.ok(chip && !chip.kept && chip.name.startsWith('OSC B '), where(q, i));
+      }
+    }
+    session = ctx.questSessionAdvance(q, ctx.questSessionPlayed(q, session, after), after).session;
+    assert.equal(session.stepIdx, i + 1);
+  }
+  assert.ok(session.finished);
+});
+
+test('下で鳴るハーモニーは矩形の−7半音だけを認め、1半音のずれとAの変更を区別する', () => {
+  const r = RECIPES.find((recipe) => recipe.id === 'layer-osc-b-harmony');
+  const full = ctx.recipeFullTarget(r);
+  for (const { v: wave } of paramById('oscB.wave').values) {
+    for (let semi = -24; semi <= 24; semi++) {
+      const patch = { ...full, 'oscB.wave': wave, 'oscB.semi': semi };
+      assert.deepEqual(plain(ctx.recipeJudgeAll(patch, full, r.tol)), wave === 'square' && semi === -7 ? [] : ['oscB']);
+    }
+  }
+  for (const [level, off] of [[0.63, ['oscB']], [0.64, []], [0.76, []], [0.77, ['oscB']]]) {
+    assert.deepEqual(plain(ctx.recipeJudgeAll({ ...full, 'oscB.level': level }, full, r.tol)), off);
+  }
+  assert.deepEqual(plain(ctx.recipeJudgeAll({ ...full, 'oscA.semi': -7 }, full, r.tol)), ['oscA']);
+  assert.deepEqual(plain(ctx.recipeJudgeAll({ ...full, 'oscA.wave': 'square', 'oscB.wave': 'sine' }, full, r.tol)).sort(), ['oscA', 'oscB']);
 });
 
 test('サブとノイズの実験は、先に動かした設定を戻して基準の音を弾くまで進まない', () => {
