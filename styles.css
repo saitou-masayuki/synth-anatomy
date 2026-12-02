@@ -457,6 +457,7 @@ body:has(#block-env2[hidden]) .lg-env2 { display: none; }
 /* スマホでは鍵盤を常に画面下に置き、ノブを触りながらすぐ試奏できるようにする */
 @media (max-width: 640px) {
   .app {
+    --mobile-key-height: 86px;
     min-height: 100vh;
     min-height: 100dvh;
     padding-bottom: max(14px, env(safe-area-inset-bottom));
@@ -472,7 +473,7 @@ body:has(#block-env2[hidden]) .lg-env2 { display: none; }
     padding: 8px 10px calc(7px + env(safe-area-inset-bottom));
     box-shadow: 0 -10px 26px rgba(0, 0, 0, .28);
   }
-  #kb { height: 86px; }
+  #kb { height: var(--mobile-key-height); }
   .kb-hint {
     font-size: 11px;
     white-space: nowrap;
@@ -485,10 +486,26 @@ body:has(#block-env2[hidden]) .lg-env2 { display: none; }
 }
 
 @media (max-width: 640px) and (max-height: 560px) {
-  .app { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+  .app { --mobile-key-height: 68px; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
   footer { padding-bottom: calc(104px + env(safe-area-inset-bottom)); }
-  #kb { height: 68px; }
   .kb-hint { display: none; }
+}
+
+/* 細い画面では白鍵の幅を保ち、ループを鍵盤の下の案内と同じ行に置く。 */
+@media (max-width: 480px) {
+  #kbWrap:has(#playLoop:not([hidden])) {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px 8px;
+    padding-top: 4px; padding-bottom: calc(4px + env(safe-area-inset-bottom));
+  }
+  .keyboard-row:has(#playLoop:not([hidden])) { display: contents; }
+  .keyboard-row:has(#playLoop:not([hidden])) #kb {
+    grid-column: 1 / -1; grid-row: 1; height: auto; max-height: var(--mobile-key-height);
+  }
+  #playLoop { grid-row: 2; display: flex; align-items: center; gap: 6px; padding-inline: 8px; }
+  #kbWrap:has(#playLoop:not([hidden])) .kb-hint { margin: 0; white-space: normal; text-align: start; }
+  .app:has(#playLoop:not([hidden])) footer {
+    padding-bottom: calc(var(--mobile-key-height) + 56px + env(safe-area-inset-bottom));
+  }
 }
 
 /* ================= 鍛える（クエスト） ================= */

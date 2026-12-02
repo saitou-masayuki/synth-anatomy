@@ -47,6 +47,11 @@ var QUEST_CHAPTERS = [
   { id: 'design', title: '組み立てる', tag: '総合' },
 ];
 
+// 「重ねる」の比較実験で保つ条件。帯には、元の設定から外れたときだけ戻す値を出す。
+const LAYER_SINE = { id: 'oscA.wave', op: 'is', value: 'sine', keep: true };
+const LAYER_SUB_OFF = { id: 'oscA.sub', op: 'lte', value: 0, keep: true };
+const LAYER_NOISE_OFF = { id: 'oscA.noise', op: 'lte', value: 0, keep: true };
+
 var QUESTS = [
   // ===== 1章 音の素材 =====
   {
@@ -1483,26 +1488,26 @@ var QUESTS = [
       {
         say: '鍵盤の高いド（C5）か「今の音」で、最初の響きを聴こう',
         focus: ['@keys'],
-        done: [{ ev: 'play' }],
+        done: [LAYER_SINE, LAYER_SUB_OFF, LAYER_NOISE_OFF, { ev: 'play' }],
         learned: 'まずはサインだけの丸い音です。',
         watch: 'oscA',
       },
       {
         say: 'OSC Aの「サブ」を80%くらいにして、「今の音」を聴こう',
         focus: ['oscA.sub'],
-        done: [{ id: 'oscA.sub', op: 'near', value: 0.8 }, { ev: 'play' }],
+        done: [{ id: 'oscA.sub', op: 'near', value: 0.8 }, LAYER_SINE, LAYER_NOISE_OFF, { ev: 'play' }],
         learned: '元の音に、1オクターブ低いサインが重なりました。',
         watch: 'oscA',
       },
       {
         say: '「サブ」を0%に戻して、もう一度聴こう',
         focus: ['oscA.sub'],
-        done: [{ id: 'oscA.sub', op: 'lte', value: 0.005, show: 0 }, { ev: 'play' }],
+        done: [{ id: 'oscA.sub', op: 'lte', value: 0, show: 0 }, LAYER_SINE, LAYER_NOISE_OFF, { ev: 'play' }],
         learned: '低い音が引いて、元の高さが聞き取りやすくなりました。',
         watch: 'oscA',
       },
     ],
-    insight: 'サブを上げると、元の音を残したまま、1オクターブ下にもう1つ音が加わります。',
+    insight: 'サブを上げるほど、元の高さの音は小さくなり、1オクターブ下の音が目立ってきます。',
   },
   {
     id: 'layer-noise', chapter: 'layers', kind: 'learn',
@@ -1515,21 +1520,21 @@ var QUESTS = [
       {
         say: '鍵盤を弾いて、サインだけの音を聴こう',
         focus: ['@keys'],
-        done: [{ ev: 'play' }],
+        done: [LAYER_SINE, LAYER_SUB_OFF, LAYER_NOISE_OFF, { ev: 'play' }],
         learned: 'サインの高さがはっきり聞こえます。',
         watch: 'oscA',
       },
       {
         say: 'OSC Aの「ノイズ」を75%くらいにして、弾こう',
         focus: ['oscA.noise'],
-        done: [{ id: 'oscA.noise', op: 'near', value: 0.75 }, { ev: 'play' }],
+        done: [{ id: 'oscA.noise', op: 'near', value: 0.75 }, LAYER_SINE, LAYER_SUB_OFF, { ev: 'play' }],
         learned: '元の音に「サー」という響きが重なりました。',
         watch: 'oscA',
       },
       {
         say: '「ノイズ」を0%に戻して、弾こう',
         focus: ['oscA.noise'],
-        done: [{ id: 'oscA.noise', op: 'lte', value: 0.005, show: 0 }, { ev: 'play' }],
+        done: [{ id: 'oscA.noise', op: 'lte', value: 0, show: 0 }, LAYER_SINE, LAYER_SUB_OFF, { ev: 'play' }],
         learned: 'ざらざらした響きが消え、丸い音に戻りました。',
         watch: 'oscA',
       },
@@ -1566,7 +1571,7 @@ var QUESTS = [
         watch: 'oscA',
       },
     ],
-    insight: '低い響きはサブで、息のようなざらつきはノイズで、それぞれ調節できます。',
+    insight: 'サブとノイズをどれだけ混ぜるかで、低い響きと息のようなざらつきのバランスが決まります。',
   },
   { id: 'layer-reed', chapter: 'layers', kind: 'challenge', recipe: 'layer-reed' },
 

@@ -1116,9 +1116,11 @@ function applyQuestFocus() {
     const conditions = questParamConds(step);
     const wireCond = conditions.find((c) => c.id.endsWith('.dst') && !c.keep);
     if (!lesson.stray.length) {
-      for (const c of conditions.filter((c) => c.keep && !questCondMet(c, SynthEngine.ownPatch, null, step))) {
+      const missing = conditions.filter((c) => c.keep && !questCondMet(c, SynthEngine.ownPatch, null, step));
+      if (missing.length) focus = focus.filter((key) => key !== '@keys');
+      for (const c of missing) {
         focus = focus.concat(c.id);
-        if (!stepHidden()) focus.push(DEST_TO_ASSIGN_KNOB[c.value]);
+        if (!stepHidden() && c.id.endsWith('.dst') && DEST_TO_ASSIGN_KNOB[c.value]) focus.push(DEST_TO_ASSIGN_KNOB[c.value]);
       }
     }
     const wireId = wireCond ? questActualId(wireCond.id, SynthEngine.ownPatch, step) : 'mod1.dst';
@@ -2192,6 +2194,9 @@ function syncStepChips(step, chips) {
     && chips.some((chip) => chip.type === 'play' && !chip.met)
     && chips.every((chip) => chip.type === 'play' || chip.met);
   lesson.needPlay = waiting && questParamConds(step).length > 0;
+  const focusChanged = chips.some((chip, i) => chip.type === 'param' && 'kept' in chip
+    && nodes[i] && nodes[i].hidden !== chip.kept);
+  if (focusChanged && !demo.running) applyQuestFocus();
   chips.forEach((chip, i) => {
     const node = nodes[i];
     if (!node) return;
@@ -2204,7 +2209,8 @@ function syncStepChips(step, chips) {
     const knob = chip.id && knobEls.get(questActualId(chip.id, SynthEngine.ownPatch, step));
     if (knob) knob.wrap.classList.toggle('target-met', chip.met);
   });
-  $('kbWrap').classList.toggle('quest-focus', !demo.running && (waiting || (step.focus || []).includes('@keys')));
+  const missingKeep = chips.some((chip) => chip.kept === false);
+  $('kbWrap').classList.toggle('quest-focus', !demo.running && !missingKeep && (waiting || (step.focus || []).includes('@keys')));
   const button = $('coachDemo');
   if (button) button.hidden = !demo.running && (lesson.needPlay || chips.every((chip) => chip.met));
 }
@@ -2971,7 +2977,7 @@ function askState() {
     recipe: lesson.recipe,
     session: lesson.session,
     task: taskLine && !lesson.recipe ? taskLine.textContent.trim() : '',
-    chips: [...bar.querySelectorAll('.coach-chips .step-chip')].map(askChipText).filter(Boolean),
+    chips: [...bar.querySelectorAll('.coach-chips .step-chip')].filter((node) => !node.hidden).map(askChipText).filter(Boolean),
     lastStep: lesson.lastStep,
     hideNote: lesson.regressedTo !== null || lesson.stray.length > 0,
     hints: lesson.hints,

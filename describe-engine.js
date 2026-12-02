@@ -65,7 +65,7 @@ var DESCRIBE = {
     watch: 'OSC出口のスペクトルで、元の音の半分の周波数にある山を見てみよう',
   }),
   'oscA.noise': (prev, next) => ({
-    effect: next > prev ? '元の音に「サーッ」という音が混ざります' : '「サーッ」という音が弱まり、元の音が聴き取りやすくなります',
+    effect: next > prev ? '元の音に「サー」という音が混ざります' : '「サー」という音が弱まり、元の音が聴き取りやすくなります',
     watch: 'OSC出口のスペクトルで、いろいろな高さの成分が一緒に増減する様子を見てみよう',
   }),
 
@@ -85,7 +85,9 @@ var DESCRIBE = {
     if (patch['filter.type'] === 'hp12') {
       return next > prev
         ? {
-          effect: '低い成分が下から削られて、音が軽く薄くなります。上げきると、音がほとんど消えます。' + wah,
+          effect: (patch['oscA.noise'] > 0
+            ? '低い成分が削られ、ノイズの高い成分が残ります。'
+            : '低い成分が下から削られて、音が軽く薄くなります。上げきると、音がほとんど消えます。') + wah,
           watch: 'FILTER出口のスペクトルの左側（低域）が沈むのに注目',
         }
         : {
@@ -103,12 +105,16 @@ var DESCRIBE = {
     }
     if (next < prev) {
       return {
-        effect: '高い倍音が削られて、音がこもって丸くなります。' + wah,
+        effect: (patch['oscA.noise'] > 0
+          ? 'カットオフより高い成分が削られ、ノイズの「サー」という音もこもります。'
+          : '高い倍音が削られて、音がこもって丸くなります。') + wah,
         watch: 'FILTER出口のスペクトルの右側（高域）が沈むのに注目',
       };
     }
     return {
-      effect: '削られていた倍音が戻り、音が明るく開きます。' + wah,
+      effect: (patch['oscA.noise'] > 0
+        ? 'カットオフが上がり、ノイズの高い成分も通るようになります。'
+        : '削られていた倍音が戻り、音が明るく開きます。') + wah,
       watch: 'FILTER出口のスペクトルの右側が立ち上がるのに注目',
     };
   },
@@ -118,6 +124,14 @@ var DESCRIBE = {
       return next > prev
         ? { effect: '残す帯が細くなり、カットオフの高さだけが鳴る、細く鋭い音になります', watch: 'FILTER出口のスペクトルの山が細くなるのに注目' }
         : { effect: '残す帯が広がり、元の音に近い鳴りへ戻ります', watch: 'FILTER出口のスペクトルの山が広がるのに注目' };
+    }
+    if (patch['oscA.noise'] > 0) {
+      return {
+        effect: next > prev
+          ? 'カットオフ付近の成分が強調されます。元の波形の倍音がない高さでも、ノイズの成分にレゾナンスが効きます'
+          : 'カットオフ付近の強調が弱まり、ノイズの山も低くなります',
+        watch: 'FILTER出口のスペクトルで、カットオフ付近の山を見てみよう',
+      };
     }
     if (next > prev) {
       const low = patch['filter.cutoff'] < 800
@@ -235,11 +249,30 @@ var DESCRIBE_THIN_BASIC_POS = 0.1;
 
 // 倍音がほとんど無い素材か（サイン、またはウェーブテーブルのうちサインに近い位置）。
 // LFOが位置を揺らしていれば、揺れた先で倍音が出るので当てはまらない
-function describeNoHarmonics(patch) {
-  if (patch['oscA.sub'] > 0 || patch['oscA.noise'] > 0) return false;
+function describeNoHighHarmonics(patch) {
+  if (patch['oscA.noise'] > 0) return false;
   const wave = patch['oscA.wave'];
   if (wtIsTable(wave) && describeWtMoving(patch)) return false;
   return wtHarmonicRatio(wave, patch['oscA.wtPos']) < wtHarmonicRatio('wt.basic', DESCRIBE_THIN_BASIC_POS);
+}
+
+// 主波形がサインに近く、サブだけを重ねた音。弾く高さはパッチから分からないので、
+// 聴こえ方は現在のHz値で決めつけず、2つの音に対するカットオフの位置で説明する。
+function describeSubFilter(id, patch) {
+  const type = patch['filter.type'];
+  let effect;
+  if (id === 'filter.reso') {
+    effect = type === 'bp12'
+      ? 'レゾナンスを上げると、カットオフに近い音だけが通りやすくなります'
+      : 'レゾナンスで強まるのは、カットオフに近い成分です。元の音とサブのどちらからも離れていれば、変化はわずかです';
+  } else if (type === 'hp12') {
+    effect = 'カットオフがサブの高さに近いと、レゾナンスで低音が強まることもあります。さらに上げるとサブ、元の音の順に弱まります';
+  } else if (type === 'bp12') {
+    effect = 'カットオフを元の音かサブの高さに合わせると、その近くの音が残ります。どちらからも離れると音は小さくなります';
+  } else {
+    effect = 'カットオフが元の音より十分高いと、サブを重ねても変化はわずかです。元の音の近くではレゾナンスで強まることもあります。さらに下げると元の音、サブの順に弱まります';
+  }
+  return { effect, watch: 'FILTER出口のスペクトルで、元の音とサブの山の高さを比べてみよう' };
 }
 
 // 倍音の無い音にフィルターをかけても、音色（倍音のバランス）は変わらない。変わるのは音量で、
@@ -275,9 +308,9 @@ function describeCaveat(id, patch) {
         : null;
     case 'filter.cutoff':
     case 'filter.type':
-      return describeNoHarmonics(patch) ? DESCRIBE_NO_HARMONICS : null;
+      return describeNoHighHarmonics(patch) ? DESCRIBE_NO_HARMONICS : null;
     case 'filter.reso':
-      if (describeNoHarmonics(patch)) return DESCRIBE_NO_HARMONICS;
+      if (describeNoHighHarmonics(patch)) return DESCRIBE_NO_HARMONICS;
       return !patch['oscA.noise'] && patch['filter.type'] === 'lp12' && patch['filter.cutoff'] > 8000
         ? 'カットオフが高い位置にあるので、レゾナンスの変化はほとんど聴こえません。カットオフを下げてから試すと、クセがはっきりします'
         : null;
@@ -306,6 +339,9 @@ function describeChange(id, prev, next, patch) {
   } else {
     const dir = next > prev ? '上げました' : next < prev ? '下げました' : '設定しました';
     action = p.name + 'を ' + fmtValue(id, prev) + ' → ' + fmtValue(id, next) + ' に' + dir;
+  }
+  if (p.block === 'filter' && patch['oscA.sub'] > 0 && describeNoHighHarmonics(patch)) {
+    return { action, ...describeSubFilter(id, patch), caveat: null };
   }
   const fn = DESCRIBE[id];
   const detail = fn ? fn(prev, next, patch) : { effect: p.short, watch: '音の変化を聴き比べてみよう' };

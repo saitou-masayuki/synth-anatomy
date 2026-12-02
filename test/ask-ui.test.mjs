@@ -457,11 +457,15 @@ test('課題の1行と札は、帯に出ている文字を送る。帯が数値�
   ui.task.textContent = '耳で合わせよう';
   ui.chipList.textContent = '';
   ui.addChip('カットオフ', '？', '', 'step-chip chip-hidden');
+  const kept = ui.make('span', 'step-chip', '帯に出ていない前提の値');
+  kept.hidden = true;
+  ui.chipList.appendChild(kept);
   ui.addChip(null, '弾く', '（まだ）');
   await ui.openReady();
   let ctx = JSON.parse((await ui.send()).init.body).ctx;
   assert.ok(ctx.includes('今の手順: 耳で合わせよう'), ctx);
   assert.ok(ctx.includes('札: カットオフ ？／弾く（まだ）'), ctx);
+  assert.ok(!ctx.includes('帯に出ていない前提の値'), ctx);
   assert.ok(!ctx.includes(say) && !ctx.includes('1kHzくらい'), '画面に出ていない指示文（数値入り）を送っている: ' + ctx);
   ui.lastPost().error(503, 'busy');
   await settle();

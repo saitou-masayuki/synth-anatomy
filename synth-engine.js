@@ -229,9 +229,9 @@ var SynthEngine = (() => {
         volume.gain.value = 0;
         source.connect(volume).connect(nodes.oscMix);
         source.onended = () => {
-          if (layer === 'sub') nodes.pitchMod.disconnect(source.detune);
           source.disconnect();
           volume.disconnect();
+          if (layer === 'sub') nodes.pitchMod.disconnect(source.detune);
         };
         nodes[layer] = { source, volume };
         source.start();

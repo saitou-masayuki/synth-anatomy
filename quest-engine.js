@@ -12,7 +12,7 @@
 //        near 目標値の近く（つまみの回転量で±tol。既定は答え合わせと同じ RECIPE_DEFAULT_TOL）
 //        show （lte / gte のみ・省略可）見本と手本が止まる位置。合格の境目（value）は広めに取るので、
 //             指示文に書いた数字（「最小の10msに」「0%に」）と違うときに書く。範囲（以上と以下の組）は片方に書く
-//   audible（つなぎ先のみ）は深さ0の線を未達とする。keep は前の手順から効かせておく線で、新しく学ぶ操作には数えない。
+//   audible（つなぎ先のみ）は深さ0の線を未達とする。keep は基準音の設定や前の手順から保つ線で、新しく学ぶ操作には数えない。
 //   { ev: 'play' }           そのステップ中に音を鳴らしたか（鍵盤・「いまの音を聴く」）
 
 function questCondMet(cond, patch, events, step) {
@@ -98,6 +98,7 @@ function questKnobTargets(step, patch) {
     const def = paramById(c.id);
     if (!def || def.ui !== 'knob' || targets[c.id]) continue;
     const group = conds.filter((other) => other.id === c.id);
+    if (c.keep && (!patch || group.every((cond) => questCondMet(cond, patch, null, step)))) continue;
     const at = normParam(c.id, questShownValue(group));
     let lo = at, hi = at;
     if (c.op === 'near') {
@@ -146,7 +147,7 @@ function questStepChips(step, patch, events) {
     let text = fmtValue(c.id, questShownValue(group));
     if (group.length === 1 && c.op === 'lte') text = '↓ ' + text;
     if (group.length === 1 && c.op === 'gte') text = '↑ ' + text;
-    chips.push({ type: 'param', id: c.id, name, text, met });
+    chips.push({ type: 'param', id: c.id, name, text, met, ...(c.keep ? { kept: met } : {}) });
   }
   return chips;
 }
@@ -717,6 +718,7 @@ function questStepClues(step, patch, events, level, dirs) {
   return chips.map((chip) => {
     if (chip.type === 'play') return { type: 'play', text: chip.text, met: false }; // 「弾く」は伏せるものが無い。印だけ出さない
     if (chip.type === 'wire') return { ...chip, text: chip.text.split(' ')[0] + ' → ?', met: false, hidden: true };
+    if ('kept' in chip) return chip; // 比較の前提は、外れたときだけ正しい値を示す。耳で当てる対象とは別。
     const dir = dirs ? dirs[chip.id] : undefined;
     return { type: 'param', id: chip.id, name: chip.name, text: QUEST_DIR_TEXT[dir] || '?', met: false, hidden: true };
   });

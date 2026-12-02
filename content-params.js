@@ -73,7 +73,7 @@ var PARAMS = [
     id: 'oscA.noise', block: 'oscA', name: 'ノイズ', nameEn: 'Noise',
     type: 'float', ui: 'knob', min: 0, max: 1, default: 0, curve: 'lin',
     unit: '', fmt: 'pct', smoothing: 0.01, phase: 1,
-    short: '「サーッ」というホワイトノイズを混ぜる量',
+    short: '「サー」というホワイトノイズを混ぜる量',
   },
 
   // ---- FILTER ----
@@ -81,7 +81,7 @@ var PARAMS = [
     id: 'filter.type', block: 'filter', name: 'タイプ', nameEn: 'Type',
     type: 'enum', ui: 'select', default: 'lp12', phase: 1,
     values: [
-      { v: 'lp12', name: 'ローパス', short: 'カットオフより上の倍音を削る。一番よく使う' },
+      { v: 'lp12', name: 'ローパス', short: 'カットオフより高い成分を削る' },
       { v: 'hp12', name: 'ハイパス', short: 'カットオフより下を削る。低域の整理に' },
       { v: 'bp12', name: 'バンドパス', short: 'カットオフ付近だけ残す。細い音に' },
     ],
@@ -92,13 +92,13 @@ var PARAMS = [
     type: 'float', ui: 'knob', min: 20, max: 18000, default: 18000, curve: 'log',
     unit: 'Hz', fmt: 'hz', smoothing: 0.01,
     modTarget: true, modRate: 'audio', modRange: 4800, phase: 1,
-    short: '削り始める高さ。下げるほど音がこもる',
+    short: 'ローパスとハイパスでは削る境目、バンドパスでは残す帯の中心',
   },
   {
     id: 'filter.reso', block: 'filter', name: 'レゾナンス', nameEn: 'Reso',
     type: 'float', ui: 'knob', min: 0, max: 1, default: 0.1, curve: 'lin',
     unit: '', fmt: 'pct', smoothing: 0.01, phase: 1,
-    short: 'カットオフ付近を強調してクセを出す。上げすぎると自己発振気味に',
+    short: 'カットオフ付近を強調する。バンドパスでは残す帯を狭める',
   },
 
   // ---- ENV1（アンプ直結・固定。Serum/Vitalと同じ構成） ----

@@ -237,7 +237,7 @@ test('光らせる部品（focus）は、そのステップで実際に操作す
         assert.ok(def && def.phase === 1 && !ASSIGN_ONLY.includes(f), `${where(q, i)}: focus ${f} は画面に部品が無い`);
       }
       for (const c of paramConds(step)) {
-        if (c.keep) continue; // 前の手順でつないだ先。外したときにだけ、つなぎ直す行を光らせる。
+        if (c.keep) continue; // 前提の設定は、外したときにだけ戻す場所を示す。
         if (ASSIGN_ONLY.includes(c.id)) {
           assert.ok(focus.includes('@assign'), `${where(q, i)}: 配線の条件があるのに「つなぐ」ボタンを光らせていない`);
           if (c.id.endsWith('.dst') && c.value !== 'none') {
@@ -263,7 +263,7 @@ test('どのステップも、出した時点ではまだ達成されておら�
         assert.equal(questCondMet(c, after, null, q.steps[i]), true, `${where(q, i)}: 手本どおりに操作しても ${c.id} の条件を満たせない`);
       }
       // つまみを操作するステップは、手本どおりの操作で実際に何かが変わる
-      if (paramConds(q.steps[i]).length > 0) {
+      if (paramConds(q.steps[i]).some((cond) => !cond.keep)) {
         assert.notDeepEqual(plain(after), plain(before), `${where(q, i)}: 手本どおりに操作しても何も変わらない`);
       }
     });
@@ -347,7 +347,8 @@ function audibilityProblems(step, after, before) {
   // 波形やWT位置を変えるステップは、変える前と後で、鳴る音の倍音の並びが実際に変わること。
   // たとえばWT位置0%のままベーシックから倍音の表へ替えても、どちらもサインで、音は変わらない
   // （LFOがWT位置を揺らしている間は、音色が動き続けているので比べない）
-  if (before && touches('oscA.wave', 'oscA.wtPos') && !wtMoving(after) && !wtMoving(before)
+  const changesWave = paramConds(step).some((c) => !c.keep && ['oscA.wave', 'oscA.wtPos'].includes(c.id));
+  if (before && changesWave && !wtMoving(after) && !wtMoving(before)
     && timbreDistance(before, after) < 0.1) {
     problems.push('波形やWT位置を変えても、音色がほとんど変わらない');
   }
@@ -881,10 +882,10 @@ test('耳で合わせる手順の札と1行に、答えの数字・選択肢の�
   for (const m of modesInPathOrder().filter((x) => x.mode === 'ear')) {
     const walk = questWalk(m.q)[m.i];
     // 答えになる文字: 見せる手順の札に出る値（「800Hz」「矩形」「LFO1 → カットオフ」）
-    const answers = ctx.questStepChips(m.step, walk.after, {}).filter((c) => c.type !== 'play')
+    const answers = ctx.questStepChips(m.step, walk.after, {}).filter((c) => c.type !== 'play' && !(c.type === 'param' && c.kept))
       .map((c) => c.text.replace(/^[↑↓] /, ''));
     for (const patch of [walk.before, walk.after]) {
-      const chips = questStepClues(m.step, patch, { play: true }, 0, null);
+      const chips = questStepClues(m.step, patch, { play: true }, 0, null).filter((c) => !(c.type === 'param' && c.kept));
       const text = chips.map((c) => (c.name || '') + ' ' + c.text).join(' / ');
       for (const a of answers) assert.ok(!text.includes(a), `${where(m.q, m.i)}: 伏せた札に答え「${a}」が出ている: ${text}`);
       assert.ok(chips.every((c) => !c.met), `${where(m.q, m.i)}: 伏せた札に達成の印が出ている`);
@@ -977,6 +978,38 @@ test('重ねる章では、サブとノイズを一つずつ聴いてから、�
     const target = ctx.recipeFullTarget(recipe);
     const missing = { ...target, [id]: 0 };
     assert.deepEqual(plain(ctx.recipeJudgeAll(missing, target, recipe.tol)), ['oscA']);
+  }
+});
+
+test('サブとノイズの実験は、先に動かした設定を戻して基準の音を弾くまで進まない', () => {
+  for (const [questId, knob, other] of [
+    ['layer-sub', 'oscA.sub', 'oscA.noise'], ['layer-noise', 'oscA.noise', 'oscA.sub'],
+  ]) {
+    const q = QUESTS.find((quest) => quest.id === questId);
+    let session = ctx.questSessionStart();
+    for (const [i, { after }] of questWalk(q).entries()) {
+      const step = q.steps[i];
+      const damaged = { ...after, [other]: 0.8, 'oscA.wave': 'saw' };
+      if (i === 0) damaged[knob] = 1;
+      const expected = Object.keys(damaged).filter((id) => damaged[id] !== after[id]);
+      for (const id of expected) {
+        const wrong = { ...after, [id]: damaged[id] };
+        const heard = ctx.questSessionPlayed(q, session, wrong);
+        assert.equal(ctx.questSessionAdvance(q, heard, wrong).session.stepIdx, i, where(q, i));
+        assert.equal(ctx.questSessionAdvance(q, heard, after).session.stepIdx, i, '合っていないときに鳴らした音を数えた');
+      }
+      const visible = ctx.questStepClues(step, damaged, {}, 0).filter((chip) => !chip.kept);
+      for (const id of expected) {
+        const chip = visible.find((c) => c.id === id);
+        assert.ok(chip && !chip.hidden && chip.text.includes(ctx.fmtValue(id, after[id])), where(q, i) + ': ' + id);
+      }
+      if (i > 0) assert.ok(visible.find((c) => c.id === knob).hidden, '本題の答えを出している');
+      Object.assign(damaged, ctx.questStepChanges(step, damaged));
+      assert.ok(ctx.questStepChips(step, damaged, {}).every((c) => !expected.includes(c.id) || c.kept));
+      session = ctx.questSessionAdvance(q, ctx.questSessionPlayed(q, session, damaged), damaged).session;
+      assert.equal(session.stepIdx, i + 1);
+    }
+    assert.equal(session.finished, true);
   }
 });
 

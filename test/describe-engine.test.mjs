@@ -87,14 +87,37 @@ function patchWith(overrides) {
   return Object.assign(defaultPatch(), overrides);
 }
 
-test('サイン波にサブやノイズを重ねると、フィルターが音量だけを変えるという説明は出ない', () => {
-  for (const id of ['oscA.sub', 'oscA.noise']) {
-    const patch = patchWith({ 'oscA.wave': 'sine', [id]: 0.8, 'filter.cutoff': 1200 });
-    assert.equal(describeChange('filter.cutoff', 800, 1200, patch).caveat, null);
-    assert.equal(describeChange('filter.type', 'hp12', 'lp12', patch).caveat, null);
+test('サイン波にサブだけを重ねたローパスでは、元の音とサブの高さを分けて説明する', () => {
+  for (const wave of ['sine', 'wt.basic', 'wt.harm']) {
+    const patch = patchWith({ 'oscA.wave': wave, 'oscA.sub': 0.8, 'filter.cutoff': 3000 });
+    for (const d of [describeChange('filter.cutoff', 18000, 3000, patch), describeChange('filter.type', 'hp12', 'lp12', patch)]) {
+      assert.equal(d.caveat, null);
+      assert.match(d.effect, /元の音より十分高いと.*変化はわずか/);
+      assert.match(d.effect, /レゾナンスで強まることも/);
+      assert.match(d.effect, /元の音、サブの順に弱まります/);
+      assert.doesNotMatch(d.effect, /高い倍音が削られ/);
+    }
   }
-  const noisy = patchWith({ 'oscA.noise': 1, 'filter.cutoff': 9000 });
-  assert.equal(describeChange('filter.reso', 0.1, 0.9, noisy).caveat, null);
+});
+
+test('サイン波とサブのハイパスは低いサブから、バンドパスはカットオフに近い音が残る', () => {
+  const patch = patchWith({ 'oscA.wave': 'sine', 'oscA.sub': 0.5, 'filter.type': 'hp12' });
+  assert.match(describeChange('filter.cutoff', 100, 800, patch).effect, /サブ、元の音の順に弱まります/);
+  assert.match(describeChange('filter.reso', 0.1, 0.8, patch).effect, /カットオフに近い成分/);
+  patch['filter.type'] = 'bp12';
+  assert.match(describeChange('filter.type', 'hp12', 'bp12', patch).effect, /近くの音が残ります/);
+});
+
+test('サイン波でもノイズを混ぜると、高域のカットオフとレゾナンスが効く', () => {
+  const patch = patchWith({ 'oscA.wave': 'sine', 'oscA.sub': 0.6, 'oscA.noise': 0.8, 'filter.cutoff': 3000 });
+  const cutoff = describeChange('filter.cutoff', 18000, 3000, patch);
+  assert.equal(cutoff.caveat, null);
+  assert.match(cutoff.effect, /ノイズの「サー」/);
+  patch['filter.cutoff'] = 18000;
+  const resonance = describeChange('filter.reso', 0.1, 0.8, patch);
+  assert.equal(resonance.caveat, null);
+  assert.match(resonance.effect, /カットオフ付近.*強調/);
+  assert.doesNotMatch(resonance.effect, /はっきり|ほとんど聴こえません/);
 });
 
 test('サブとノイズで音が出ないときは、共通の音量ノブへ案内する', () => {
@@ -111,6 +134,16 @@ test('ハイパスでカットオフを上げると「下が削られて軽く�
   assert.match(d.effect, /低い成分/);
   assert.doesNotMatch(d.effect, /こも/);
   assert.match(d.watch, /左/);
+});
+
+test('ハイパスを18kHzまで上げると、ノイズを混ぜた音ではノイズの高い成分が残ると伝える', () => {
+  const patch = patchWith({ 'filter.type': 'hp12', 'filter.cutoff': 18000, 'oscA.noise': 0.7 });
+  const effect = () => describeChange('filter.cutoff', 2000, 18000, patch).effect;
+  assert.match(effect(), /ノイズの高い成分が残ります/);
+  assert.doesNotMatch(effect(), /ほとんど消え/);
+  patch['oscA.noise'] = 0;
+  assert.match(effect(), /音がほとんど消えます/);
+  assert.doesNotMatch(effect(), /ノイズ/);
 });
 
 test('ハイパスでカットオフを下げると「低い成分が戻る」説明になる', () => {
