@@ -4,8 +4,7 @@
 // LFO位相はすべて mod-engine.js の関数で計算する。
 //
 // 信号グラフ（Phase 1・モノフォニック）:
-//   oscLo ┐（WTモーフ: 隣接2フレームのクロスフェード。混ぜ方はテーブルごとに wavetables.js の fade で決まる）
-//   oscHi ┴→ 主波形の音量 ┐
+//   各声の主波形（同じ音程で2フレームを読む）→ 声ごとの音量 → 共通のWTクロスフェード → 主波形の音量 ┐
 //   1オクターブ下のサイン波／ホワイトノイズ ┴→ oscMix → trem →[TAP osc]→ BiquadFilter →[TAP filter]→ ampGain(ENV1)
 //        →[TAP amp]→ masterGain →[TAP out]→ ソフトクリッパー → コンプレッサー → 出力
 //   LFO1（±1）または ENV2（定数1 × エンベロープ）→ 各枠の深さ → 対象AudioParam
@@ -17,7 +16,12 @@ var SynthEngine = (() => {
   let noiseBuffer = null;
   // 現在オシレーターに載っている PeriodicWave。フレーム番号ではなく波形そのもので覚える
   // （テーブルが複数あるので、番号が同じでもテーブルが違えば別の波形。番号で比べると差し替えを飛ばしてしまう）
-  let curLo = null, curHi = null;
+  const frameWaves = [null, null];
+  // 0番は元の音を出す発振器。偶数声にして音量が0になっても元の音程で位相を進める。
+  const mainVoices = [];
+  let retireTimer = null;
+  const UNISON_SMOOTHING = 0.01;
+  const UNISON_FADE_TIME = UNISON_SMOOTHING * 8;
   let modNodes = [];       // アクティブな変調 { dg, route }（配線し直しで破棄）
   let driveTimer = null;   // S&H・wtPos変調の音側駆動タイマー（rAF停止中も動く）
   let patch = defaultPatch();
@@ -58,7 +62,9 @@ var SynthEngine = (() => {
       if (!AC) return false;
       ctx = new AC({ latencyHint: 'interactive' });
       buildGraph();
+      ctx.addEventListener('statechange', audioStateChanged);
     }
+    if (ctx.state === 'closed') return false;
     // 'suspended'（自動再生制限）だけでなく、iOSの 'interrupted'（電話・Siri等による
     // 中断）からも復帰させる。running 以外はすべて復帰を試みる（chord-lab実績パターン）
     if (ctx.state !== 'running') {
@@ -92,17 +98,13 @@ var SynthEngine = (() => {
   function buildGraph() {
     const t = ctx.currentTime;
     const n = {};
-    n.oscLo = ctx.createOscillator();
-    n.oscHi = ctx.createOscillator();
-    n.oscLo.detune.value = patch['oscA.fine'];
-    n.oscHi.detune.value = patch['oscA.fine'];
+    n.noteHz = ctx.createConstantSource(); // 鍵盤・オクターブ・半音の変化は全声とサブで同時に適用
+    n.noteHz.offset.value = 440;
     n.gLo = ctx.createGain();
     n.gHi = ctx.createGain();
     n.mainLevel = ctx.createGain();
     n.oscMix = ctx.createGain();
     n.pitchMod = ctx.createGain(); // 主波形と、あとから加えるサブに同じピッチ変調を届ける
-    n.pitchMod.connect(n.oscLo.detune);
-    n.pitchMod.connect(n.oscHi.detune);
     n.trem = ctx.createGain(); // レベル変調用（基準1。深さの合計を加える）
     n.tapOsc = makeAnalyser();
     n.filter = ctx.createBiquadFilter();
@@ -129,8 +131,8 @@ var SynthEngine = (() => {
     n.comp.attack.value = 0.003;
     n.comp.release.value = 0.25;
 
-    n.oscLo.connect(n.gLo).connect(n.mainLevel);
-    n.oscHi.connect(n.gHi).connect(n.mainLevel);
+    n.gLo.connect(n.mainLevel);
+    n.gHi.connect(n.mainLevel);
     n.mainLevel.connect(n.oscMix);
     n.oscMix.connect(n.trem);
     n.trem.connect(n.tapOsc);
@@ -157,15 +159,15 @@ var SynthEngine = (() => {
     n.shSrc = ctx.createConstantSource();
     n.shSrc.offset.value = 0;
 
-    n.oscLo.start(t);
-    n.oscHi.start(t);
+    n.noteHz.start(t);
     n.lfoOsc.start(t);
     n.shSrc.start(t);
     lfoPhase = { phase0: 0, tRef: t };
 
     nodes = n;
-    applyLayerLevels(true);
     applyWave(patch['oscA.wave'], true);
+    applyUnison(true);
+    applyLayerLevels(true);
     applyFilter();
     applyModRouting(); // 末尾のupdateDriveTimer()が必要ならタイマーを起動する
   }
@@ -182,15 +184,106 @@ var SynthEngine = (() => {
   }
 
   function updateDriveTimer() {
-    const need = voiceActive && needsAudioDrive();
+    const need = ctx.state === 'running' && voiceActive && needsAudioDrive();
     if (need && driveTimer === null) driveTimer = setInterval(audioDriveTick, 1000 / 60);
     else if (!need && driveTimer !== null) { clearInterval(driveTimer); driveTimer = null; }
+  }
+
+  // 休止中は音源の時計が進まない。タイマーを止め、再開後に残りのフェードと余韻を待つ。
+  function audioStateChanged() {
+    if (ctx.state === 'closed') {
+      voiceActive = false;
+      stopPhrase();
+      noteStack = [];
+      noteHolds = {};
+      currentNote = null;
+      ctx.removeEventListener('statechange', audioStateChanged);
+    }
+    retireVoices();
+    finishRelease();
+    updateDriveTimer();
   }
 
   // ---- パラメーター適用 ----
 
   function smoothSet(param, v, smoothing) {
     param.setTargetAtTime(v, ctx.currentTime, smoothing || 0.01);
+  }
+
+  function createMainVoice(offset, weight) {
+    const time = ctx.currentTime;
+    const frames = [nodes.gLo, nodes.gHi].map((mix, index) => {
+      const osc = ctx.createOscillator();
+      osc.frequency.value = 0;
+      nodes.noteHz.connect(osc.frequency);
+      osc.detune.value = patch['oscA.fine'] + offset;
+      nodes.pitchMod.connect(osc.detune);
+      if (frameWaves[index]) osc.setPeriodicWave(frameWaves[index]);
+      const volume = ctx.createGain();
+      volume.gain.value = weight;
+      osc.connect(volume).connect(mix);
+      osc.start(time);
+      return { osc, volume };
+    });
+    return { frames, offset, weight, retireAt: null };
+  }
+
+  // フェード中の声は短い間だけ保持し、ノブを戻したら再利用する。すばやく往復しても声の組は最大7つ。
+  function retireVoices() {
+    clearTimeout(retireTimer);
+    retireTimer = null;
+    const closed = ctx.state === 'closed';
+    if (!closed && ctx.state !== 'running') return;
+    let next = Infinity;
+    for (let slot = closed ? 0 : 1; slot < mainVoices.length; slot++) {
+      const voice = mainVoices[slot];
+      if (!voice || (!closed && voice.retireAt === null)) continue;
+      const remaining = closed ? 0 : voice.retireAt - ctx.currentTime;
+      if (remaining > 0) {
+        next = Math.min(next, remaining);
+        continue;
+      }
+      for (const { osc, volume } of voice.frames) {
+        nodes.noteHz.disconnect(osc.frequency);
+        nodes.pitchMod.disconnect(osc.detune);
+        osc.stop();
+        osc.disconnect();
+        volume.disconnect();
+      }
+      mainVoices[slot] = null;
+    }
+    if (Number.isFinite(next)) retireTimer = setTimeout(retireVoices, Math.max(10, next * 1000));
+  }
+
+  function applyUnison(immediate = false) {
+    const offsets = voiceActive ? oscUnisonOffsets(patch['oscA.unison'], patch['oscA.detune']) : [0];
+    // 中央の次に、外側の2声から順に対で置く。声数を変えても外側の声を鳴らし直さない。
+    const slots = [offsets.length % 2 ? 0 : null];
+    for (let pair = 0; pair < Math.floor(offsets.length / 2); pair++) {
+      slots.push(offsets[pair], offsets[offsets.length - 1 - pair]);
+    }
+    for (let slot = 0; slot < Math.max(mainVoices.length, slots.length); slot++) {
+      const offset = slots[slot] ?? null;
+      const weight = offset === null ? 0 : 1 / offsets.length;
+      let voice = mainVoices[slot];
+      if (!voice) {
+        if (offset === null && slot !== 0) continue;
+        voice = mainVoices[slot] = createMainVoice(offset ?? 0, immediate ? weight : 0);
+      }
+      if (offset !== null && offset !== voice.offset) {
+        voice.offset = offset;
+        for (const { osc } of voice.frames) smoothSet(osc.detune, patch['oscA.fine'] + offset, UNISON_SMOOTHING);
+      }
+      if (voice.weight !== weight) {
+        voice.weight = weight;
+        for (const { volume } of voice.frames) smoothSet(volume.gain, weight, UNISON_SMOOTHING);
+      }
+      if (offset !== null) voice.retireAt = null;
+      else if (slot !== 0 && voice.retireAt === null) {
+        voice.retireAt = ctx.currentTime + UNISON_FADE_TIME;
+        if (retireTimer === null && ctx.state === 'running') retireTimer = setTimeout(retireVoices, UNISON_FADE_TIME * 1000);
+      }
+    }
   }
 
   function createNoise() {
@@ -208,7 +301,8 @@ var SynthEngine = (() => {
   function createSub() {
     const source = ctx.createOscillator();
     source.type = 'sine';
-    source.frequency.value = currentNote === null ? nodes.oscLo.frequency.value : noteFrequency(currentNote);
+    source.frequency.value = 0;
+    nodes.noteHz.connect(source.frequency);
     source.detune.value = patch['oscA.fine'] - 1200;
     nodes.pitchMod.connect(source.detune);
     return source;
@@ -231,7 +325,10 @@ var SynthEngine = (() => {
         source.onended = () => {
           source.disconnect();
           volume.disconnect();
-          if (layer === 'sub') nodes.pitchMod.disconnect(source.detune);
+          if (layer === 'sub') {
+            nodes.noteHz.disconnect(source.frequency);
+            nodes.pitchMod.disconnect(source.detune);
+          }
         };
         nodes[layer] = { source, volume };
         source.start();
@@ -247,6 +344,14 @@ var SynthEngine = (() => {
     }
   }
 
+  function setFrameWave(index, wave) {
+    if (wave === frameWaves[index]) return;
+    frameWaves[index] = wave;
+    for (const voice of mainVoices) {
+      if (voice) voice.frames[index].osc.setPeriodicWave(wave);
+    }
+  }
+
   function applyWave(v, immediate) {
     const src = wtSource(v);
     if (src.frame === null) {
@@ -255,9 +360,7 @@ var SynthEngine = (() => {
       return;
     }
     // クラシック波形 = 教材テーブル「ベーシック」の単一フレーム（音・波形・スペクトルの出所を統一）
-    const pw = getPW(src.id, src.frame);
-    nodes.oscLo.setPeriodicWave(pw);
-    curLo = pw; curHi = null;
+    setFrameWave(0, getPW(src.id, src.frame));
     if (immediate) {
       nodes.gLo.gain.value = 1;
       nodes.gHi.gain.value = 0;
@@ -272,7 +375,7 @@ var SynthEngine = (() => {
     const src = wtSource(patch['oscA.wave']);
     const table = src.table;
     const { lo, hi, mix } = wtFrameMix(pos, table.frames.length);
-    // フレームをパリティで振り分ける（偶数フレーム=oscLo、奇数フレーム=oscHi）。
+    // 各声の2基に、偶数と奇数のフレームを振り分ける。
     // 境界をまたぐとき波形を差し替えるのは常にゲイン0側のオシレーターになり、
     // 鳴っている側のsetPeriodicWaveによるクリック・誤った音色遷移が出ない
     const loIsEven = lo % 2 === 0;
@@ -283,9 +386,8 @@ var SynthEngine = (() => {
     const g = wtFadeGains(table.fade, mix);
     const gEven = loIsEven ? g.lo : g.hi;
     const gOdd = loIsEven ? g.hi : g.lo;
-    const pwEven = getPW(src.id, evenFrame), pwOdd = getPW(src.id, oddFrame);
-    if (pwEven !== curLo) { nodes.oscLo.setPeriodicWave(pwEven); curLo = pwEven; }
-    if (pwOdd !== curHi) { nodes.oscHi.setPeriodicWave(pwOdd); curHi = pwOdd; }
+    setFrameWave(0, getPW(src.id, evenFrame));
+    setFrameWave(1, getPW(src.id, oddFrame));
     const smoothing = paramById('oscA.wtPos').smoothing;
     if (immediate) {
       nodes.gLo.gain.value = gEven;
@@ -407,7 +509,7 @@ var SynthEngine = (() => {
   // 音源の時計で余韻を待つ。画面を閉じてAudioContextが休んでも早く切らない。
   function finishRelease() {
     clearTimeout(releaseTimer);
-    if (!voiceActive || noteStack.length) return;
+    if (ctx.state !== 'running' || !voiceActive || noteStack.length) return;
     const env = envelopes.ampEnv;
     const end = env.off + currentAdsr('ampEnv').release * 4;
     const remaining = end - ctx.currentTime;
@@ -415,6 +517,7 @@ var SynthEngine = (() => {
       releaseTimer = setTimeout(finishRelease, Math.max(50, remaining * 1000));
     } else {
       voiceActive = false;
+      applyUnison();
       applyModRouting();
     }
   }
@@ -428,14 +531,12 @@ var SynthEngine = (() => {
   function setPitch(note, glide) {
     const freq = noteFrequency(note);
     const t = ctx.currentTime;
-    for (const o of [nodes.oscLo, nodes.oscHi, nodes.sub?.source]) {
-      if (!o) continue;
-      if (glide) {
-        o.frequency.setTargetAtTime(freq, t, 0.005);
-      } else {
-        o.frequency.cancelScheduledValues(t);
-        o.frequency.setValueAtTime(freq, t);
-      }
+    const pitch = nodes.noteHz.offset;
+    if (glide) {
+      pitch.setTargetAtTime(freq, t, 0.005);
+    } else {
+      pitch.cancelScheduledValues(t);
+      pitch.setValueAtTime(freq, t);
     }
     currentNote = note;
   }
@@ -457,6 +558,7 @@ var SynthEngine = (() => {
     }
     if (!voiceActive) {
       voiceActive = true;
+      applyUnison();
       applyModRouting();
     }
     if (needsAudioDrive()) audioDriveTick();
@@ -486,6 +588,10 @@ var SynthEngine = (() => {
   function applyParam(id, value) {
     const def = paramById(id);
     if (!def) return;
+    if (OSC_UNISON_IDS.includes(id)) {
+      if (!Number.isFinite(value)) return;
+      value = Math.round(value);
+    }
     value = def.type === 'float' || def.type === 'int' ? clampParam(id, value) : value;
     const prev = patch[id];
     const [block, field] = id.split('.');
@@ -493,7 +599,7 @@ var SynthEngine = (() => {
     const t = ctx ? ctx.currentTime : 0;
     const held = e && currentEnvValue(block, t);
     patch[id] = value;
-    if (!nodes) return; // 初期化前はパッチにだけ反映（buildGraphがまとめて適用する）
+    if (!nodes || ctx.state === 'closed') return;
     if (prev === value) return;
     if (e) {
       if (e.on === null) return;
@@ -534,10 +640,14 @@ var SynthEngine = (() => {
         if (currentNote !== null) setPitch(currentNote, true);
         break;
       case 'oscA.fine':
-        smoothSet(nodes.oscLo.detune, value, def.smoothing);
-        smoothSet(nodes.oscHi.detune, value, def.smoothing);
+        for (const voice of mainVoices) {
+          if (!voice) continue;
+          for (const { osc } of voice.frames) smoothSet(osc.detune, value + voice.offset, def.smoothing);
+        }
         if (nodes.sub) smoothSet(nodes.sub.source.detune, value - 1200, def.smoothing);
         break;
+      case 'oscA.unison':
+      case 'oscA.detune': applyUnison(); break;
       case 'oscA.sub':
       case 'oscA.noise': applyLayerLevels(); break;
       case 'oscA.level': smoothSet(nodes.oscMix.gain, value, def.smoothing); break;
@@ -700,7 +810,7 @@ var SynthEngine = (() => {
     controlTick,
     audibleTime,
     get taps() { return nodes ? { osc: nodes.tapOsc, filter: nodes.tapFilter, amp: nodes.tapAmp, out: nodes.tapOut } : null; },
-    get ready() { return !!nodes; },
+    get ready() { return !!nodes && ctx.state !== 'closed'; },
     get playing() { return noteStack.length > 0; },
     get audioCtx() { return ctx; },
   };

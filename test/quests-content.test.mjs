@@ -26,7 +26,7 @@ const EXPECTED_RANK_UPS = [
   'D→C 14本目 2-6 radio 24点',
   'C→B 31本目 4-9 wobble 58点',
   'B→A 47本目 5-12 tom 96点',
-  'A→S 63本目 7-9 busy-tone 140点',
+  'A→S 65本目 7-9 busy-tone 144点',
 ];
 const STEP_QUESTS = () => QUESTS.filter((q) => q.kind === 'learn' || q.kind === 'guide');
 const where = (q, i) => `${q.id} ステップ${i + 1}`;
@@ -71,10 +71,15 @@ test('どの章にも、やさしい段（実験）から再現までの階段�
   }
 });
 
-test('各章の中は「実験 → レシピ → 再現」の順に並び、再現は難しさの順に並ぶ', () => {
+test('各章の教材は「実験 → レシピ → 再現」の順で、追加分も実験から始まる', () => {
   for (const c of QUEST_CHAPTERS) {
     const inChapter = QUESTS.filter((q) => q.chapter === c.id);
     for (let i = 1; i < inChapter.length; i++) {
+      if (inChapter[i].catalog !== inChapter[i - 1].catalog) {
+        assert.ok(inChapter[i].catalog > (inChapter[i - 1].catalog || 0));
+        assert.equal(inChapter[i].kind, 'learn');
+        continue;
+      }
       assert.ok(KIND_ORDER[inChapter[i].kind] >= KIND_ORDER[inChapter[i - 1].kind],
         `${c.id}: ${inChapter[i - 1].id} → ${inChapter[i].id} で、やさしい段が後ろに来ている`);
     }
@@ -352,6 +357,10 @@ function audibilityProblems(step, after, before) {
     && timbreDistance(before, after) < 0.1) {
     problems.push('波形やWT位置を変えても、音色がほとんど変わらない');
   }
+  const changesVoices = paramConds(step).some((c) => !c.keep && ctx.OSC_UNISON_IDS.includes(c.id));
+  if (before && changesVoices && ctx.recipeSameSingleVoice(before, after)) {
+    problems.push('ユニゾンを動かしても、中央の1声だけが鳴る');
+  }
   if (touches('ampEnv.decay') && after['ampEnv.sustain'] > 0.7) problems.push('サステインが高すぎて、ディケイの変化が聴こえない');
   const envControl = ids.some((id) => id.startsWith('env2.'));
   const envSlots = ctx.MOD_SLOTS.env2.filter((slot) => touches(slot + '.amt', slot + '.dst'));
@@ -398,7 +407,7 @@ test('わざと「効かない」ことを確かめるステップ（noEffect）
       const step = q.steps[i];
       if (!step.noEffect) return;
       const ids = paramConds(step).map((c) => c.id);
-      assert.ok(audibilityProblems(step, after).length > 0, `${where(q, i)}: 効く状態なのに noEffect が付いている`);
+      assert.ok(audibilityProblems(step, after, before).length > 0, `${where(q, i)}: 効く状態なのに noEffect が付いている`);
       if (ids.includes('ampEnv.decay')) {
         // サステインが95%でも、ディケイを変えると音量の下がり方は少し変わる。変わらないと言えるのは100%だけ
         assert.ok(after['ampEnv.sustain'] >= 0.99, `${where(q, i)}: サステインが100%でないのに「ディケイは変わらない」と教えている`);
@@ -422,6 +431,9 @@ test('わざと「効かない」ことを確かめるステップは、前提�
       if (!step.noEffect) return;
       const conds = paramConds(step);
       const ids = conds.map((c) => c.id);
+      if (ids.includes('oscA.unison')) {
+        assert.ok(conds.some((c) => c.id === 'oscA.detune' && c.op === 'is' && c.value === 0), where(q, i));
+      }
       if (ids.includes('ampEnv.decay')) {
         assert.ok(conds.some((c) => c.id === 'ampEnv.sustain' && c.op === 'gte' && c.value >= 0.99),
           `${where(q, i)}: 「サステイン100%」を完了条件に持っていない`);
@@ -623,8 +635,8 @@ test('ランクが上がる位置は、設計書（docs/design.md「データと
       prev = r.rank;
     }
   });
-  assert.equal(order.length, 66);
-  assert.equal(ctx.questPlayerRank(QUESTS, RECIPES, done).total, 155);
+  assert.equal(order.length, 68);
+  assert.equal(ctx.questPlayerRank(QUESTS, RECIPES, done).total, 159);
   assert.deepEqual(ups, EXPECTED_RANK_UPS);
 });
 
@@ -856,12 +868,12 @@ test('道のりの順に進めたとき、見せる手順と耳で合わせる�
   const count = { learn: { play: 0, show: 0, ear: 0 }, guide: { play: 0, show: 0, ear: 0 } };
   for (const m of modesInPathOrder()) count[m.q.kind][m.mode] += 1;
   // 内容を足したら、ここと docs/design.md の「耳で合わせる手順」の数字を、実物から数え直して写す
-  assert.deepEqual(count, { learn: { play: 7, show: 52, ear: 35 }, guide: { play: 9, show: 9, ear: 50 } });
+  assert.deepEqual(count, { learn: { play: 8, show: 56, ear: 35 }, guide: { play: 9, show: 9, ear: 50 } });
 });
 
-test('clues を show にしているのは、決めた5本だけ（最初の1本・波形の比べ・原因を探す3本）', () => {
+test('clues を show にしているのは、最初の1本・波形とユニゾンの比較・原因を探す3本', () => {
   const shown = plain(QUESTS.filter((q) => q.clues !== undefined).map((q) => q.id));
-  assert.deepEqual(shown, ['osc-hello', 'lfo-shapes', 'design-diagnose', 'design-fix', 'design-source']);
+  assert.deepEqual(shown, ['osc-hello', 'lfo-shapes', 'layer-unison', 'design-diagnose', 'design-fix', 'design-source']);
   for (const q of QUESTS.filter((x) => x.clues !== undefined)) {
     assert.equal(q.clues, 'show', `${q.id}: clues に書けるのは 'show' だけ`);
     assert.notEqual(q.kind, 'challenge', `${q.id}: 再現には手順が無い`);
@@ -960,7 +972,7 @@ test('動かす章は指定の順の15本。出どころを確かめていない
 test('重ねる章では、サブとノイズを一つずつ聴いてから、それらを使ったレシピと再現に進む', () => {
   assert.deepEqual(plain(QUEST_CHAPTERS.slice(-2).map((c) => c.id)), ['layers', 'design']);
   const quests = QUESTS.filter((q) => q.chapter === 'layers');
-  assert.deepEqual(plain(quests.map((q) => q.kind)), ['learn', 'learn', 'guide', 'challenge']);
+  assert.deepEqual(plain(quests.slice(0, 4).map((q) => q.kind)), ['learn', 'learn', 'guide', 'challenge']);
   for (const [i, id] of ['oscA.sub', 'oscA.noise'].entries()) {
     const q = quests[i];
     const walk = questWalk(q);
@@ -978,6 +990,81 @@ test('重ねる章では、サブとノイズを一つずつ聴いてから、�
     const target = ctx.recipeFullTarget(recipe);
     const missing = { ...target, [id]: 0 };
     assert.deepEqual(plain(ctx.recipeJudgeAll(missing, target, recipe.tol)), ['oscA']);
+  }
+});
+
+test('重ねる章では以前の4本の番号と完了記録を保ち、ユニゾンの2本だけが新しいノブを出す', () => {
+  const previous = QUESTS.filter((q) => q.catalog !== 4);
+  assert.equal(previous.length, 66);
+  const done = Object.fromEntries(previous.map((q) => [q.id, true]));
+  const view = questPathView(QUEST_CHAPTERS, QUESTS, done);
+  const cells = view.rows.flatMap((row) => row.cells);
+  const chapter = cells.filter((cell) => cell.quest.chapter === 'layers');
+  assert.deepEqual(plain(chapter.map((cell) => [cell.label, cell.quest.id, cell.state])), [
+    ['6-1', 'layer-sub', 'done'], ['6-2', 'layer-noise', 'done'], ['6-3', 'layer-breath', 'done'],
+    ['6-4', 'layer-reed', 'done'], ['6-5', 'layer-unison', 'next'], ['6-6', 'layer-unison-lead', 'todo'],
+  ]);
+  assert.equal(view.done, 66);
+  assert.equal(view.next.id, 'layer-unison');
+  const previousOrder = cells.filter((cell) => cell.quest.catalog !== 4);
+  const previousS = Object.fromEntries(previousOrder.slice(0, 63).map((cell) => [cell.quest.id, true]));
+  assert.equal(ctx.questPlayerRank(previous, RECIPES, previousS).points, 140);
+  assert.equal(ctx.questPlayerRank(QUESTS, RECIPES, previousS).rank, 'A');
+  assert.equal(ctx.questCarryRank(QUESTS, RECIPES, previousS, undefined, 3), 'S');
+  for (const q of QUESTS) {
+    const ids = ctx.questUsedParamIds(q, RECIPES.find((r) => r.id === q.recipe));
+    for (const id of ctx.OSC_UNISON_IDS) assert.equal(ids.includes(id), q.catalog === 4, q.id + ' ' + id);
+  }
+});
+
+test('長い同じソで、1声・同じ高さの3声・高さをずらした3声を往復して確かめる', () => {
+  const q = QUESTS.find((quest) => quest.id === 'layer-unison');
+  const r = RECIPES.find((recipe) => recipe.id === 'layer-unison-lead');
+  assert.deepEqual(plain(QUESTS.filter((quest) => quest.playCue).map((quest) => quest.id)), [q.id]);
+  assert.equal(q.playCue, 'now');
+  assert.ok(q.steps.every((step) => step.say.includes('「今の音」')));
+  assert.deepEqual(plain(q.audition.notes), [67]);
+  assert.ok(q.audition.dur >= 2);
+  assert.deepEqual(plain(r.audition), plain(q.audition));
+  const states = [[1, 0], [3, 0], [3, 10], [3, 0], [1, 0]];
+  let session = ctx.questSessionStart();
+  for (const [i, { after }] of questWalk(q).entries()) {
+    assert.deepEqual([after['oscA.unison'], after['oscA.detune']], states[i]);
+    assert.equal(after['oscA.wave'], 'saw');
+    assert.equal(after['oscA.sub'], 0);
+    assert.equal(after['oscA.noise'], 0);
+    for (const [id, wrong] of [['oscA.unison', 5], ['oscA.detune', 22], ['oscA.wave', 'sine']]) {
+      const different = { ...after, [id]: wrong };
+      const played = ctx.questSessionPlayed(q, session, different);
+      assert.equal(ctx.questSessionAdvance(q, played, after).session.stepIdx, i, '別の設定で鳴らした音を数えた');
+      const chip = ctx.questStepChips(q.steps[i], different, {}).find((c) => c.id === id);
+      assert.ok(chip && !chip.kept && chip.met === false, '前提を戻す場所が分からない: ' + id);
+    }
+    session = ctx.questSessionAdvance(q, ctx.questSessionPlayed(q, session, after), after).session;
+    assert.equal(session.stepIdx, i + 1);
+  }
+  assert.equal(session.finished, true);
+});
+
+test('うねるリードは3声で10〜14セントだけが合格し、同じ1声が鳴る間は近さと前回差が変わらない', () => {
+  const r = RECIPES.find((recipe) => recipe.id === 'layer-unison-lead');
+  const full = ctx.recipeFullTarget(r);
+  assert.equal(r.init['oscA.unison'], full['oscA.unison']);
+  const start = ctx.questInitPatch(r);
+  const closeness = (p) => ctx.recipeBlockCloseness(p, full, 'oscA', r.tol);
+  const distance = (p) => ctx.recipeTotalDistance(p, r.target, r.tol, full);
+  const baseNear = closeness(start), baseDist = distance(start);
+  assert.ok(baseNear < 1 && baseDist > 0);
+  for (let voices = 1; voices <= 7; voices++) {
+    for (let cents = 0; cents <= 30; cents++) {
+      const patch = { ...full, 'oscA.unison': voices, 'oscA.detune': cents };
+      const off = ctx.recipeJudgeAll(patch, full, r.tol);
+      assert.deepEqual(plain(off), voices === 3 && cents >= 10 && cents <= 14 ? [] : ['oscA']);
+      if (voices === 1 || cents === 0) {
+        assert.equal(closeness(patch), baseNear);
+        assert.equal(distance(patch), baseDist);
+      }
+    }
   }
 });
 

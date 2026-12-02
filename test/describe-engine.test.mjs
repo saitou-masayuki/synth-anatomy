@@ -87,6 +87,21 @@ function patchWith(overrides) {
   return Object.assign(defaultPatch(), overrides);
 }
 
+test('1声かずれ0のときは、ノブでうなりが生まれない理由を表示する', () => {
+  const single = patchWith({ 'oscA.unison': 1, 'oscA.detune': 12 });
+  const soloChange = describeChange('oscA.detune', 0, 12, single);
+  assert.match(soloChange.caveat, /1声/);
+  assert.doesNotMatch(soloChange.effect, /離れ|速く|消え/);
+  const aligned = patchWith({ 'oscA.unison': 3, 'oscA.detune': 0 });
+  const alignedChange = describeChange('oscA.unison', 1, 3, aligned);
+  assert.match(alignedChange.caveat, /0セント/);
+  assert.match(alignedChange.effect, /同じ響き/);
+  assert.doesNotMatch(alignedChange.caveat, /2声以上にして/);
+  const spread = describeChange('oscA.detune', 0, 12, { ...aligned, 'oscA.detune': 12 });
+  assert.equal(spread.caveat, null);
+  assert.match(spread.effect, /うなり/);
+});
+
 test('サイン波にサブだけを重ねたローパスでは、元の音とサブの高さを分けて説明する', () => {
   for (const wave of ['sine', 'wt.basic', 'wt.harm']) {
     const patch = patchWith({ 'oscA.wave': wave, 'oscA.sub': 0.8, 'filter.cutoff': 3000 });

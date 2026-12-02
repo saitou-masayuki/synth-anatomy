@@ -30,9 +30,9 @@ if (!settings.recipesDone || typeof settings.recipesDone !== 'object' || Array.i
 if (!settings.onboard || typeof settings.onboard !== 'object' || Array.isArray(settings.onboard)) settings.onboard = {};
 settings.coachDetails = settings.coachDetails === true;
 // 教材の追加前に獲得したランクを一度だけ引き継ぐ。
-if (settings.rankCatalog !== 3) {
-  settings.highestRank = questCarryRank(QUESTS, RECIPES, settings.recipesDone, settings.highestRank);
-  settings.rankCatalog = 3;
+if (settings.rankCatalog !== 4) {
+  settings.highestRank = questCarryRank(QUESTS, RECIPES, settings.recipesDone, settings.highestRank, settings.rankCatalog);
+  settings.rankCatalog = 4;
 }
 
 let saveTimer = null;
@@ -1847,6 +1847,7 @@ function syncTrainLayout() {
   panelLayout = modPanelLayout(train ? questUsedParamIds(lesson.quest, lesson.recipe) : null);
   $('playLoop').hidden = train;
   for (const id of OSC_LAYER_IDS) knobEls.get(id).wrap.hidden = !panelLayout.layers;
+  for (const id of OSC_UNISON_IDS) knobEls.get(id).wrap.hidden = !panelLayout.unison;
   $('block-env2').hidden = !panelLayout.env2;
   $('modRack').classList.toggle('motion-layout', !train || lesson.quest?.chapter === 'motion');
   renderAssigned();
@@ -2210,7 +2211,9 @@ function syncStepChips(step, chips) {
     if (knob) knob.wrap.classList.toggle('target-met', chip.met);
   });
   const missingKeep = chips.some((chip) => chip.kept === false);
-  $('kbWrap').classList.toggle('quest-focus', !demo.running && !missingKeep && (waiting || (step.focus || []).includes('@keys')));
+  const cueNow = lesson.quest.playCue === 'now';
+  $('coachNow')?.classList.toggle('quest-focus', cueNow && waiting && !demo.running && !SynthEngine.auditioning);
+  $('kbWrap').classList.toggle('quest-focus', !cueNow && !demo.running && !missingKeep && (waiting || (step.focus || []).includes('@keys')));
   const button = $('coachDemo');
   if (button) button.hidden = !demo.running && (lesson.needPlay || chips.every((chip) => chip.met));
 }
@@ -2973,6 +2976,7 @@ function askState() {
     kindLabel: KIND_LABELS[q.kind],
     env2Visible: $('block-env2')?.hidden === false,
     layersVisible: $('controls-oscA')?.querySelector('[data-param="oscA.sub"]')?.hidden === false,
+    unisonVisible: $('controls-oscA')?.querySelector('[data-param="oscA.unison"]')?.hidden === false,
     quest: q,
     recipe: lesson.recipe,
     session: lesson.session,

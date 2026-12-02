@@ -68,6 +68,20 @@ var DESCRIBE = {
     effect: next > prev ? '元の音に「サー」という音が混ざります' : '「サー」という音が弱まり、元の音が聴き取りやすくなります',
     watch: 'OSC出口のスペクトルで、いろいろな高さの成分が一緒に増減する様子を見てみよう',
   }),
+  'oscA.unison': (prev, next, patch) => ({
+    effect: !patch['oscA.detune'] ? '声数を変えても、主波形は1声のときと同じ響きです'
+      : next === 1 ? '主波形が1声に戻り、ユニゾンによるうなりが消えます'
+      : `主波形を${next}声で鳴らします。同じ鍵盤を長く押して、音が強まったり弱まったりする様子を聴いてみよう`,
+    watch: '同じ鍵盤を押したまま、OSC出口の波形の大きさを見てみよう',
+  }),
+  'oscA.detune': (prev, next, patch) => ({
+    effect: !(patch['oscA.unison'] > 1) ? '鍵盤を弾くと、元の高さの主波形が1声だけ鳴ります'
+      : next === 0 ? '主波形の各声が同じ高さにそろい、ユニゾンによるうなりが消えます'
+      : prev === 0 ? '少しずつ高さの違う声が重なり、伸ばした音にうなりが生まれます'
+      : next > prev ? '各声の音の高さが離れます。同じ鍵盤を長く押すと、うなりが速くなります'
+        : '各声の音の高さが近づき、同じ鍵盤を押したときのうなりがゆっくりになります',
+    watch: '同じ鍵盤を押したまま、OSC出口の波形の大きさを見てみよう',
+  }),
 
   'filter.type': (prev, next) => {
     const def = paramById('filter.type');
@@ -301,6 +315,14 @@ function describeCaveat(id, patch) {
     if (id === 'env2.decay' && patch['env2.sustain'] === 1) return 'サステインが100%なので、ディケイを変えても音は変わりません';
   }
   switch (id) {
+    case 'oscA.unison':
+      if (patch['oscA.level'] === 0) return 'OSC Aのレベルを上げて音を鳴らしてみよう';
+      if (patch['oscA.detune']) return null;
+      return patch['oscA.unison'] > 1 ? '声の高さがそろうのは、デチューンが0セントだからです。少し上げて聴き比べてみよう'
+        : '今は1声でデチューンは0セントです。うなりを聴くには、2声以上にしてデチューンを少し上げてみよう';
+    case 'oscA.detune':
+      if (patch['oscA.level'] === 0) return 'OSC Aのレベルを上げて音を鳴らしてみよう';
+      return !(patch['oscA.unison'] > 1) ? '今は1声なので、デチューンを回しても音は変わりません。ユニゾンを2声以上にすると違いを聴けます' : null;
     case 'ampEnv.decay':
       // 「変わらない」と言えるのは100%のときだけ（95%でも、下がり方は少し変わる）
       return patch['ampEnv.sustain'] >= 0.99

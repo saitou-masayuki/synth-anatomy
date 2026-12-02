@@ -686,4 +686,19 @@ var RECIPES = [
     },
     insight: '元の波形が同じでも、低い音とノイズをどれだけ重ねるかで、笛の厚みとかすれ具合が変わります。',
   },
+  {
+    id: 'layer-unison-lead',
+    title: 'うねるリード',
+    goal: '3声のノコギリで、伸ばすとうなりが続くメロディー用の音を作る',
+    difficulty: 1,
+    tol: 0.07,
+    audition: { notes: [67], dur: 2.4 },
+    init: { 'oscA.unison': 3 },
+    target: { 'oscA.unison': 3, 'oscA.detune': 12 },
+    approach: '長く伸ばしたソを聴き比べて、うなりの速さを合わせましょう。',
+    blockHints: {
+      oscA: 'ユニゾンを3声にして、デチューンを12セントくらいにしてみて',
+    },
+    insight: '重ねた声の高さを少しずつ離すと、伸ばしたときのうなりが速くなります。',
+  },
 ];

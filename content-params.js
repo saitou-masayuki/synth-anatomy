@@ -75,6 +75,18 @@ var PARAMS = [
     unit: '', fmt: 'pct', smoothing: 0.01, phase: 1,
     short: '「サー」というホワイトノイズを混ぜる量',
   },
+  {
+    id: 'oscA.unison', block: 'oscA', name: 'ユニゾン', nameEn: 'Unison',
+    type: 'int', ui: 'knob', min: 1, max: 7, default: 1, curve: 'lin',
+    unit: '声', fmt: 'voices', phase: 1,
+    short: '鍵盤を1つ弾いたときに重ねる主波形の数',
+  },
+  {
+    id: 'oscA.detune', block: 'oscA', name: 'デチューン', nameEn: 'Detune',
+    type: 'int', ui: 'knob', min: 0, max: 30, default: 0, curve: 'lin',
+    unit: 'cent', fmt: 'spread', phase: 1,
+    short: '重ねた声を元の高さから上下にずらす幅。100セントで半音',
+  },
 
   // ---- FILTER ----
   {
@@ -231,6 +243,13 @@ var PARAM_INDEX = {};
 for (const p of PARAMS) PARAM_INDEX[p.id] = p;
 
 var OSC_LAYER_IDS = ['oscA.sub', 'oscA.noise'];
+var OSC_UNISON_IDS = ['oscA.unison', 'oscA.detune'];
+
+// 元の音を中心に等間隔。ずらさないときは1声だけを鳴らす。
+function oscUnisonOffsets(voices, detune) {
+  if (voices === 1 || detune === 0) return [0];
+  return Array.from({ length: voices }, (_, index) => detune * (2 * index - (voices - 1)) / (voices - 1));
+}
 
 // 主波形を1とした比率。3つの係数の和を1に保ち、重ねたときの音量の跳ね上がりを防ぐ。
 function oscLayerLevels(sub, noise) {
@@ -294,6 +313,10 @@ function fmtValue(id, v) {
       return (v > 0 ? '+' : '') + v + 'oct';
     case 'cent':
       return (v > 0 ? '+' : '') + Math.round(v) + 'c';
+    case 'voices':
+      return v + '声';
+    case 'spread':
+      return (v ? '±' : '') + v + 'セント';
     default:
       return String(parseFloat(Number(v).toFixed(2)));
   }

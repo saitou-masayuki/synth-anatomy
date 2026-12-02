@@ -251,7 +251,8 @@ function questStrayParams(quest, patch) {
   }
   // 段で動くつまみ（オクターブ・半音）は、1段ずれただけで別の高さになる。回転量で比べると、半音1つ（1/24）は
   // 許容幅の内側に入ってしまうので、値そのものを比べる
-  const off = (id) => (paramById(id).type === 'int'
+  const sameSingleVoice = recipeSameSingleVoice(patch, final);
+  const off = (id) => !(sameSingleVoice && OSC_UNISON_IDS.includes(id)) && (paramById(id).type === 'int'
     ? patch[id] !== final[id]
     : recipeParamDistance(id, patch[id], final[id]) > RECIPE_DEFAULT_TOL + RECIPE_TOL_EPSILON);
   return Object.keys(final).filter((id) => id !== 'master.gain' && !stepIds.has(id) && off(id)).map((id) => modActualId(id, order));
@@ -437,15 +438,19 @@ function questHighestRank(a, b) {
   return QUEST_RANKS[Math.max(QUEST_RANKS.indexOf(a), QUEST_RANKS.indexOf(b))] || 'E';
 }
 
-// 章を足すと昇格に必要な点が増える。更新前に到達していたランクを、初回だけ引き継ぐ。
-function questCarryRank(quests, recipes, done, highest) {
-  const beforeLayers = quests.filter((q) => q.chapter !== 'layers');
-  if (!['E', ...QUEST_RANKS].includes(highest)) {
-    // 最高ランクの保存が始まる前の端末には「動かす」章がなかった。
-    const beforeMotion = beforeLayers.filter((q) => q.chapter !== 'motion');
-    highest = questPlayerRank(beforeMotion, recipes, done).rank;
+// 課題を足すと昇格に必要な点が増える。端末が最後に使った版の満点で、更新前のランクを引き継ぐ。
+function questCarryRank(quests, recipes, done, highest, rankCatalog) {
+  const beforeUnison = quests.filter((q) => (q.catalog || 0) < 4);
+  if (rankCatalog !== 3) {
+    const beforeLayers = beforeUnison.filter((q) => q.chapter !== 'layers');
+    if (!['E', ...QUEST_RANKS].includes(highest)) {
+      // 最高ランクの保存が始まる前の端末には「動かす」章がなかった。
+      const beforeMotion = beforeLayers.filter((q) => q.chapter !== 'motion');
+      highest = questPlayerRank(beforeMotion, recipes, done).rank;
+    }
+    highest = questPlayerRank(beforeLayers, recipes, done, highest).rank;
   }
-  return questPlayerRank(beforeLayers, recipes, done, highest).rank;
+  return questPlayerRank(beforeUnison, recipes, done, highest).rank;
 }
 
 // プレイヤーのランク。まだ1つもクリアしていない間は E。

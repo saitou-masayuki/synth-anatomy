@@ -213,8 +213,8 @@ test('システムの指示は、この音源に無い機能を「無い」と�
   assert.ok(missing, '「無いもの」の行が無い');
   assert.ok(!missing.includes('エンベロープ'));
   assert.ok(ASK_SYSTEM_PROMPT.includes('ENV2をノブにつなぐ'));
-  assert.doesNotMatch(missing, /ノイズ|サブ/);
-  for (const word of ['ユニゾン', 'OSC B', 'エフェクト', 'ディストーション', 'コーラス', 'ディレイ', 'リバーブ', '和音']) {
+  assert.doesNotMatch(missing, /ノイズ|サブ|ユニゾン|デチューン/);
+  for (const word of ['OSC B', 'エフェクト', 'ディストーション', 'コーラス', 'ディレイ', 'リバーブ', '和音']) {
     assert.ok(missing.includes(word), `無いものの行に「${word}」が無い`);
   }
 });

@@ -4,12 +4,14 @@
 //   learn      実験（ランクD）: つまみを言われたとおりに動かして「触るとこうなる」を耳と目で確かめる
 //   guide      レシピ（ランクC）: 「この音にするにはこうする」を手順どおりに操作して、1つの音を完成させる
 //   challenge  再現（ランクB/A/S）: お手本を耳で聴いて自分で作る。中身は content-recipes.js の課題
-// 各章の中は、必ず learn → guide → challenge の順に並べる（test/quests-content.test.mjs が検証）。
+// 各章では learn → guide → challenge の順に並べる。公開済みの番号を保つため、後で足す教材は章末で新しい実験から始める。
 //
 // QUEST_CHAPTERS  章の並び（＝道のりの順）。音が流れる順に並べている
 // QUESTS          クエスト。同じ章の中は、この配列の並びが順番になる
 //   id        安定ID。完了記録（settings.recipesDone）の鍵になるので、公開後は変えない
+//   catalog   既存の章に教材を足したときの版。更新前のランクを、その時点の課題だけで計算するために使う
 //   audition  「いまの音」のボタンで鳴らすフレーズ {notes: MIDIノート番号列, dur: 1音の長さ秒}
+//   playCue   'now' なら、設定がそろったとき「今の音」ボタンを光らせる。省略時は鍵盤を光らせる
 //   init      既定パッチとの差分（開始時の状態）。全体の音量（master.gain）は、書かなければ利用者の設定を引き継ぐ
 //   intro     はじめに出す一言
 //   steps[]   手順。上から順に進む
@@ -51,6 +53,9 @@ var QUEST_CHAPTERS = [
 const LAYER_SINE = { id: 'oscA.wave', op: 'is', value: 'sine', keep: true };
 const LAYER_SUB_OFF = { id: 'oscA.sub', op: 'lte', value: 0, keep: true };
 const LAYER_NOISE_OFF = { id: 'oscA.noise', op: 'lte', value: 0, keep: true };
+const UNISON_SAW = { id: 'oscA.wave', op: 'is', value: 'saw', keep: true };
+const UNISON_THREE = { id: 'oscA.unison', op: 'is', value: 3, keep: true };
+const DETUNE_OFF = { id: 'oscA.detune', op: 'is', value: 0, keep: true };
 
 var QUESTS = [
   // ===== 1章 音の素材 =====
@@ -1574,6 +1579,57 @@ var QUESTS = [
     insight: 'サブとノイズをどれだけ混ぜるかで、低い響きと息のようなざらつきのバランスが決まります。',
   },
   { id: 'layer-reed', chapter: 'layers', kind: 'challenge', recipe: 'layer-reed' },
+  {
+    id: 'layer-unison', chapter: 'layers', catalog: 4, kind: 'learn',
+    playCue: 'now',
+    clues: 'show',
+    title: 'ユニゾンのうなり',
+    goal: '声を重ね、音の高さを少しずらしたときに生まれるうなりを聴く',
+    intro: 'ユニゾンは、ひとつの鍵盤で同じ波形をいくつも鳴らす機能です。「今の音」で毎回同じソを伸ばし、響きを比べましょう。',
+    audition: { notes: [67], dur: 2.4 },
+    init: {},
+    steps: [
+      {
+        say: '「今の音」で、まず1声のノコギリを聴こう',
+        focus: ['@keys'],
+        done: [UNISON_SAW, { id: 'oscA.unison', op: 'is', value: 1, keep: true }, DETUNE_OFF, { ev: 'play' }],
+        learned: '伸ばしている間、ひとつの音がまっすぐ続きます。',
+        watch: 'oscA',
+      },
+      {
+        say: '「ユニゾン」を3声にして、「今の音」を聴こう',
+        focus: ['oscA.unison'],
+        done: [{ id: 'oscA.unison', op: 'is', value: 3 }, DETUNE_OFF, UNISON_SAW, { ev: 'play' }],
+        noEffect: true,
+        learned: '3声を選んでも、高さのずれが0なら1声と同じ響きです。',
+        watch: 'oscA',
+      },
+      {
+        say: '「デチューン」を±10セントにして、「今の音」を聴こう',
+        focus: ['oscA.detune'],
+        done: [{ id: 'oscA.detune', op: 'is', value: 10 }, UNISON_THREE, UNISON_SAW, { ev: 'play' }],
+        learned: '高さが少しずれると、響きが「ウワン、ウワン」と揺れます。',
+        watch: 'oscA',
+      },
+      {
+        say: '「デチューン」を0セントに戻して、「今の音」を聴こう',
+        focus: ['oscA.detune'],
+        done: [{ id: 'oscA.detune', op: 'is', value: 0 }, UNISON_THREE, UNISON_SAW, { ev: 'play' }],
+        learned: '3声のまま高さがそろい、うなりが消えます。',
+        watch: 'oscA',
+      },
+      {
+        say: '「ユニゾン」を1声に戻して、「今の音」を聴こう',
+        focus: ['oscA.unison'],
+        done: [{ id: 'oscA.unison', op: 'is', value: 1 }, DETUNE_OFF, UNISON_SAW, { ev: 'play' }],
+        noEffect: true,
+        learned: '最初に聴いた1声のノコギリに戻りました。',
+        watch: 'oscA',
+      },
+    ],
+    insight: '複数の声で高さを少しずらすと、ひとつの鍵盤を押し続けても、響きにうなりが生まれます。',
+  },
+  { id: 'layer-unison-lead', chapter: 'layers', catalog: 4, kind: 'challenge', recipe: 'layer-unison-lead' },
 
   // ===== 7章 組み立てる =====
   {

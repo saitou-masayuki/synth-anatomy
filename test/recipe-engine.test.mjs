@@ -53,6 +53,36 @@ test('サブとノイズを追加する前の音は、2つのノブを0%にし�
   }
 });
 
+test('ユニゾンが実質1声なら、新ノブのない保存音も、声数やデチューンの異なる設定も同じ音になる', () => {
+  const pair = (voices, cents) => ({ 'oscA.unison': voices, 'oscA.detune': cents });
+  const old = defaultPatch();
+  delete old['oscA.unison'];
+  delete old['oscA.detune'];
+  for (const target of [pair(1, 0), pair(7, 0), pair(1, 30)]) {
+    for (const patch of [old, pair(1, 0), pair(5, 0), pair(1, 20)]) {
+      assert.deepEqual(plain(recipeJudgeAll(patch, target)), []);
+      assert.equal(recipeBlockCloseness(patch, target, 'oscA'), 1);
+    }
+    assert.deepEqual(plain(recipeJudgeAll(pair(3, 10), target)), ['oscA']);
+    assert.deepEqual(plain(recipeJudgeAll(target, pair(3, 10))), ['oscA']);
+  }
+  assert.deepEqual(plain(recipeJudgeAll(pair(3, 0), { 'oscA.unison': 5 })), ['oscA'], '一方しか書かないお手本で幅を決めつけた');
+});
+
+test('ユニゾンのヒントは、1声が鳴る原因に応じて実際に動かすノブへ案内する', () => {
+  const voices = 'oscA.unison', cents = 'oscA.detune';
+  const tune = { init: { [voices]: 3 }, target: { [cents]: 12 } };
+  const stack = { init: { [cents]: 12 }, target: { [voices]: 3 } };
+  const kind = (r, count, width) => ctx.recipeBlockHintKind({ ...defaultPatch(), [voices]: count, [cents]: width }, r, 'oscA');
+  // この2つは同じ音だが、一方はデチューン、もう一方は声数だけを直せばよい。
+  assert.equal(kind(tune, 3, 0), 'target');
+  assert.equal(kind(tune, 1, 12), 'extra');
+  assert.equal(kind(stack, 3, 0), 'extra');
+  assert.equal(kind(stack, 1, 12), 'target');
+  // お手本も現在の音も単一音なら、音に出ないデチューンを直すようには案内しない。
+  assert.equal(kind({ target: { [cents]: 0 } }, 1, 12), 'extra');
+});
+
 test('recipeJudgeAll: 一部のブロックだけズレている場合、そのブロック名だけを返す', () => {
   const patch = Object.assign(defaultPatch(), TARGET, { 'ampEnv.sustain': 0.8 }); // filterは一致、ampEnvだけズレ
   assert.deepEqual(plain(recipeJudgeAll(patch, TARGET)), ['ampEnv']);

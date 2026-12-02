@@ -73,6 +73,16 @@ function recipeRouteActive(patch, slot) {
 
 }
 
+// 1声、またはデチューン0なら、音源は中央の1声だけを鳴らす。古い保存音は新しいノブの値を持たない。
+function recipeVoiceOffsets(patch) {
+  return oscUnisonOffsets(patch['oscA.unison'] ?? 1, patch['oscA.detune'] ?? 0);
+}
+
+function recipeSameSingleVoice(patch, target) {
+  if (!OSC_UNISON_IDS.every((id) => id in target)) return false;
+  return recipeVoiceOffsets(patch).length === 1 && recipeVoiceOffsets(target).length === 1;
+}
+
 // 音に出ない違いを、お手本と同じ書き方に直したパッチを返す（元のパッチは書き換えない）。
 // 「同じ音なのに不正解」を作らないための決まりで、どれも音源の実装（synth-engine.js）に基づく:
 //   1. ウェーブテーブルには、基本波形と同じ形のフレームがある（wavetables.js の frameNames）。「WTベーシック」は
@@ -177,6 +187,13 @@ function recipeDistances(rawPatch, target, tol) {
   for (const [id, targetValue] of Object.entries(target)) {
     if (paramById(id)) out[modActualId(id, targetOrder)] = recipeParamDistance(id, patch[id], targetValue);
   }
+  // ノブに保存した値ではなく、実際に鳴る声数と、中央からいちばん上の声までの幅を比べる。
+  // 1声だけならどの設定でも幅は0。お手本が複数声でも、同じ音には同じ近さを返す。
+  if (OSC_UNISON_IDS.every((id) => id in target)) {
+    const actual = recipeVoiceOffsets(patch), wanted = recipeVoiceOffsets(target);
+    out['oscA.unison'] = recipeParamDistance('oscA.unison', actual.length, wanted.length);
+    out['oscA.detune'] = recipeParamDistance('oscA.detune', actual.at(-1), wanted.at(-1));
+  }
   if (RECIPE_PITCH_KNOBS.every((id) => id in target)) {
     const cents = (p) => p['oscA.octave'] * 1200 + p['oscA.semi'] * 100 + p['oscA.fine'];
     const pitch = recipePitchDistance(cents(patch) - cents(target));
@@ -230,10 +247,15 @@ function recipeBlockCloseness(rawPatch, target, block, tol) {
 // 「波形を矩形にしてみて」と出さないために使う
 function recipeBlockHintKind(rawPatch, recipe, block) {
   const t = recipe.tol === undefined ? RECIPE_DEFAULT_TOL : recipe.tol;
-  const distances = recipeDistances(rawPatch, recipeFullTarget(recipe), recipe.tol);
+  const full = recipeFullTarget(recipe);
+  const distances = recipeDistances(rawPatch, full, recipe.tol);
   const taskOff = Object.keys(recipe.target).some((id) => {
     const def = paramById(id);
-    return def && recipeParamBlock(id) === block && distances[id] > t + RECIPE_TOL_EPSILON;
+    if (!def || recipeParamBlock(id) !== block) return false;
+    // ヒントは手元の操作を案内する。3声を選んで幅が0なら、声数を選び直す必要はない。
+    const distance = OSC_UNISON_IDS.includes(id) && !recipeSameSingleVoice(rawPatch, full)
+      ? recipeParamDistance(id, rawPatch[id], full[id]) : distances[id];
+    return distance > t + RECIPE_TOL_EPSILON;
   });
   return taskOff ? 'target' : 'extra';
 }

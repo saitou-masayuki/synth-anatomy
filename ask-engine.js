@@ -58,7 +58,7 @@ function askCleanQuestion(text) {
 
 // ノブと設定の今の値を、ブロックごとの行にする。名前と値の書き方は画面と同じ（PARAMS と fmtValue）。
 // つなぐ元・つなぎ先は画面に部品が無いので、LFO1 の行に「つなぎ先」として書く
-function askPatchLines(patch, env2Visible, layersVisible) {
+function askPatchLines(patch, env2Visible, layersVisible, unisonVisible) {
   const p = patch || {};
   const routes = modConnections(p);
   const legacy = routes.every((r) => r.slot === 'mod1');
@@ -67,6 +67,7 @@ function askPatchLines(patch, env2Visible, layersVisible) {
   for (const [block, label] of blocks) {
     const parts = PARAMS.filter((def) => def.block === block && def.id in p)
       .filter((def) => layersVisible || !OSC_LAYER_IDS.includes(def.id))
+      .filter((def) => unisonVisible || !OSC_UNISON_IDS.includes(def.id))
       .map((def) => def.name + ' ' + fmtValue(def.id, p[def.id]));
     if (block === 'lfo1' && (legacy || modWiredDest(p))) {
       if ('mod1.amt' in p) parts.push('深さ ' + fmtValue('mod1.amt', p['mod1.amt']));
@@ -143,7 +144,7 @@ function askContextText(state) {
   }
   if (used && used.fact && questShowsFact(q, !!state.done)) tail.push('その音が使われている所: ' + used.fact);
   for (const hint of state.hints || []) tail.push('開いたヒント: ' + hint.label + ' ' + hint.text);
-  return askClip(head.concat(askPatchLines(state.patch, state.env2Visible, state.layersVisible), tail).join('\n'), ASK_CTX_BYTES);
+  return askClip(head.concat(askPatchLines(state.patch, state.env2Visible, state.layersVisible, state.unisonVisible), tail).join('\n'), ASK_CTX_BYTES);
 }
 
 // 入力欄の例。Claude へ送られることが分かるようにし、今の手順で触るノブの名前を例に使う

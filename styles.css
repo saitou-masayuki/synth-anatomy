@@ -742,7 +742,7 @@ body.flow-knobs .block.flow-target { animation: flow-knobs 1.3s ease-in-out 2; }
 .param.quest-focus .knob { animation: quest-focus 1.5s ease-in-out infinite; }
 .param.quest-focus .p-label { color: var(--accent); font-weight: 700; }
 .select-wrap.quest-focus select { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); color: var(--text); }
-button.assign-btn.quest-focus, #kbWrap.quest-focus { animation: quest-focus 1.5s ease-in-out infinite; }
+button.assign-btn.quest-focus, #kbWrap.quest-focus, #coachNow.quest-focus { animation: quest-focus 1.5s ease-in-out infinite; }
 @keyframes quest-focus {
   0%, 100% { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
   50% { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent), 0 0 16px 5px var(--accent); }
@@ -753,7 +753,7 @@ body.simple .param[data-adv="1"].quest-focus { display: flex; }
 body.assign-mode .param.quest-focus .knob:not(.assignable) { animation: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .param.quest-focus .knob, button.assign-btn.quest-focus, #kbWrap.quest-focus {
+  .param.quest-focus .knob, button.assign-btn.quest-focus, #kbWrap.quest-focus, #coachNow.quest-focus {
     animation: none; box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent);
   }
   #questCoach.flash { animation: none; }

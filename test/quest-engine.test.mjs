@@ -380,6 +380,17 @@ test('レシピ: 全体の音量は音色ではないので、動いていても
   assert.deepEqual(plain(questStrayParams(GUIDE, Object.assign({}, final, { 'master.gain': 0.9 }))), []);
 });
 
+test('旧レシピでは音が1声のままならユニゾン設定を戻す必要はなく、幅のある複数声は判定する', () => {
+  const final = plain(questFinalPatch(GUIDE));
+  for (const patch of [{ 'oscA.unison': 7 }, { 'oscA.detune': 30 }]) {
+    assert.deepEqual(plain(questStrayParams(GUIDE, { ...final, ...patch })), []);
+  }
+  delete final['oscA.unison'];
+  delete final['oscA.detune'];
+  assert.deepEqual(plain(questStrayParams(GUIDE, final)), []);
+  assert.deepEqual(plain(questStrayParams(GUIDE, { ...final, 'oscA.unison': 3, 'oscA.detune': 10 })), ['oscA.unison', 'oscA.detune']);
+});
+
 test('レシピ: ほんの少しの動き（答え合わせの許容幅の内側）は数えない', () => {
   const final = plain(questFinalPatch(GUIDE));
   // レゾナンスは既定10%。回転量で6%以内（〜16%）は同じ音として扱う
@@ -597,14 +608,20 @@ test('プレイヤーのランク: クエストが1つも無いときは、最�
   assert.deepEqual(plain(questPlayerRank([], RANK_RECIPES, {})), { rank: 'E', points: 0, total: 0, next: null, toNext: 0 });
 });
 
-test('章の追加前の最高ランクは、保存時期に応じたクエストの満点で引き継ぐ', () => {
+test('課題の追加前の最高ランクは、保存時期に応じたクエストの満点で引き継ぐ', () => {
   const quests = ['osc', 'motion', 'layers'].map((chapter) => ({ id: chapter, chapter, kind: 'learn' }));
+  quests.push({ id: 'unison', chapter: 'layers', kind: 'challenge', catalog: 4 });
   const done = { osc: true };
-  // 1本中1本ならS、2本中1本ならB、3本中1本ならCになる。
+  // 満点が1点、2点、3点の時期では、同じ1点でも獲得したランクが異なる。
   assert.equal(ctx.questCarryRank(quests, [], done), 'S');
   assert.equal(ctx.questCarryRank(quests, [], done, 'E'), 'B');
   assert.equal(ctx.questCarryRank(quests, [], done, 'A'), 'A');
-  assert.equal(questPlayerRank(quests, [], done).rank, 'C');
+  assert.equal(ctx.questCarryRank(quests, [], done, undefined, 3), 'C');
+  assert.equal(ctx.questCarryRank(quests, [], done, 'B', 3), 'B');
+  const oldDone = { osc: true, layers: true };
+  assert.equal(questPlayerRank(quests, [], oldDone).rank, 'C');
+  assert.equal(ctx.questCarryRank(quests, [], oldDone, 'E', 3), 'A');
+  assert.equal(ctx.questCarryRank(quests, [], { ...oldDone, unison: true }, 'E', 3), 'A');
   assert.equal(ctx.questCarryRank(quests, [], {}), 'E');
 });
 

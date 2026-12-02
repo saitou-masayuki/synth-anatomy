@@ -21,6 +21,40 @@ test('以前に保存した音にはサブもノイズも重ならない', () =>
   assert.deepEqual(plain(ctx.oscLayerLevels(0, 0)), { main: 1, sub: 0, noise: 0 });
 });
 
+test('以前の音は1声・0セント。保存した声数と幅は整数の範囲内に戻す', () => {
+  const old = ctx.completePatch({ 'oscA.sub': 0.7 });
+  assert.equal(old['oscA.unison'], 1);
+  assert.equal(old['oscA.detune'], 0);
+  assert.equal(old['oscA.sub'], 0.7);
+  const loaded = ctx.completePatch({ 'oscA.unison': 10, 'oscA.detune': 12.7 });
+  assert.equal(loaded['oscA.unison'], 7);
+  assert.equal(loaded['oscA.detune'], 13);
+  assert.equal(fmtValue('oscA.unison', 7), '7声');
+  assert.equal(fmtValue('oscA.detune', 0), '0セント');
+  assert.equal(fmtValue('oscA.detune', 13), '±13セント');
+});
+
+test('1声か幅0なら元の高さの1声だけを鳴らす', () => {
+  for (const width of [0, 1, 12, 30]) assert.deepEqual(plain(ctx.oscUnisonOffsets(1, width)), [0]);
+  for (let count = 1; count <= 7; count++) assert.deepEqual(plain(ctx.oscUnisonOffsets(count, 0)), [0]);
+});
+
+test('2〜7声のピッチは上下対称の等間隔で、両端は設定した幅になる', () => {
+  for (let count = 2; count <= 7; count++) {
+    for (let width = 1; width <= 30; width++) {
+      const offsets = ctx.oscUnisonOffsets(count, width);
+      assert.equal(offsets.length, count);
+      assert.equal(offsets[0], -width);
+      assert.equal(offsets.at(-1), width);
+      assert.equal(offsets.includes(0), count % 2 === 1);
+      for (let i = 1; i < count; i++) {
+        assert.ok(Math.abs(offsets[i] - offsets[i - 1] - 2 * width / (count - 1)) < 1e-10);
+        assert.equal(offsets[i] + offsets[count - 1 - i], 0);
+      }
+    }
+  }
+});
+
 test('重ねる音の比率を保ち、3つの音量の合計を1にそろえる', () => {
   for (const sub of [0, 0.35, 1]) {
     for (const noise of [0, 0.8, 1]) {

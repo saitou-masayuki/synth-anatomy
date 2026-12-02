@@ -103,6 +103,16 @@ test('値の欠けた設定があっても止まらない', () => {
   assert.equal(plain(askPatchLines({ 'filter.cutoff': 500 })).filter((line) => line.includes('カットオフ 500Hz')).length, 1);
 });
 
+test('ユニゾンの声数とずれは新課題でだけ送り、非表示のサブとノイズは伏せる', () => {
+  const state = { quest: { kind: 'learn' }, patch: patchWith({ 'oscA.unison': 3, 'oscA.detune': 10 }) };
+  const old = askContextText({ ...state, layersVisible: true });
+  assert.doesNotMatch(old, /ユニゾン|デチューン/);
+  const current = askContextText({ ...state, unisonVisible: true });
+  assert.match(current, /ユニゾン 3声/);
+  assert.match(current, /デチューン ±10セント/);
+  assert.doesNotMatch(current, /サブ|ノイズ/);
+});
+
 // ---------- 画面の状態を文章にする（実験・レシピ） ----------
 
 // 帯に出る「課題の1行」と札。画面（app.js）は、帯に出ている文字を読んで渡す。
@@ -583,7 +593,7 @@ test('従来の47本はすべて、ENV2を隠してLFO1の1本目を使う', () 
   for (const q of legacyQuests) {
     const recipe = RECIPES.find((r) => r.id === q.recipe);
     assert.deepEqual(plain(ctx.modPanelLayout(ctx.questUsedParamIds(q, recipe))),
-      { slots: ['mod1'], env2: false, layers: false }, q.id);
+      { slots: ['mod1'], env2: false, layers: false, unison: false }, q.id);
   }
 });
 
