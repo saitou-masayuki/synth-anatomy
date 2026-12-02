@@ -72,7 +72,9 @@ node tools/make-icons.mjs
 画面には API の鍵を置かず、`functions/api/ask.js`（中身は `functions/_lib/ask-relay.js`）が Claude API を代わりに呼びます。
 決めたこと: 誰でも使える（2026-11-29）／回数の制限と、Anthropic の側の月の上限は付けない／モデルは Claude Opus 5.5（2026-11-30）。理由と守りの中身は [docs/design.md](docs/design.md) の「Claude に聞く」。
 
-**本人が行う設定（最初の1回。エージェントは行わない）**
+**初回の設定と公開手順**
+
+1〜3のアカウント設定は本人が最初に行う。以後は、変更を検証して `main` に直接 push した担当エージェントが、続けて本番への公開と確認を行う。
 
 1. [Claude Console](https://platform.claude.com/) で API キーを作る。スコープは1つのワークスペース（Default でよい。全部のワークスペースで使える鍵にすると、`anthropic-workspace-id` のヘッダーが要るようになり、この中継では動かない）。有効期限は「なし」（期限は作るときにだけ決められ、切れると「今は使えません」になる）。月の上限は付けなくてよい（付けたくなったら、専用のワークスペースで鍵を作り直し、Settings → Spend limits → Workspace limits で決める）
 2. （回数の制限を付けるときだけ）回数を数えるデータベース（Cloudflare D1）を作る: `npx wrangler d1 create synth-anatomy-ask`

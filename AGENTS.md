@@ -19,7 +19,8 @@ Claude Code・Codex など、このリポジトリで作業する AI エージ�
 
 ## デプロイ
 
-- 公開先は Cloudflare Pages（https://synth-anatomy.pages.dev/）。デプロイは本人が手元から行う。エージェントはデプロイしない。
+- アプリの変更は、検証済みの `main` を push したあと、担当エージェントが続けて Cloudflare Pages の本番 `synth-anatomy` に直接公開する。毎回の公開確認は不要。
+- 配信用フォルダーには `sw.js` の `PRECACHE` にある静的ファイルと `sw.js` をそろえる。`functions/` のあるリポジトリ直下で `wrangler pages deploy <配信用フォルダー> --project-name synth-anatomy --branch main` を実行する。公開後は https://synth-anatomy.pages.dev/ で変更した機能と `/api/ask` の状態を確認する。
 
 ## 構成の要点
 
