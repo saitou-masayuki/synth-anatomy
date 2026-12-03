@@ -19,6 +19,7 @@ Claude Code・Codex など、このリポジトリで作業する AI エージ�
 
 ## デプロイ
 
+- Cloudflare の操作は公式の `cf` コマンドを優先する。コマンド名は `cf cli search "操作の説明"` で調べる。公開後は `cf pages get` で本番のブランチ、コミット、公開結果を確認する。引数と初回認証は README の「Cloudflare の公開状況を確認する」を参照。
 - アプリの変更は、検証済みの `main` を push したあと、担当エージェントが続けて Cloudflare Pages の本番 `synth-anatomy` に直接公開する。毎回の公開確認は不要。
 - 配信用フォルダーには `sw.js` の `PRECACHE` にある静的ファイルと `sw.js` をそろえる。`functions/` のあるリポジトリ直下で `wrangler pages deploy <配信用フォルダー> --project-name synth-anatomy --branch main` を実行する。公開後は https://synth-anatomy.pages.dev/ で変更した機能と `/api/ask` の状態を確認する。
 

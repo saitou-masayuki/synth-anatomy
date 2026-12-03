@@ -71,6 +71,20 @@ node tools/make-icons.mjs
 
 上のローカルサーバーには中継が無いので、「聞く」を開くと「今は使えません」と出ます（それで正しい動きです）。
 
+### Cloudflare の公開状況を確認する
+
+公開状況を調べるときは、Cloudflare 公式のコマンドラインツール（CLI）`cf` を使う。初回は `npm install --global cf` で導入し、`cf auth create synth-anatomy --scopes account:read pages:read` を実行してブラウザで承認する。`synth-anatomy` は読み取り専用の認証設定の名前。公開に使う Wrangler は別にログインする。[公式の導入手順](https://developers.cloudflare.com/cf/get-started/)
+
+公開後は次のコマンドで、現在の本番に対応する情報だけを表示する。`branch` が `main`、`commit` が公開したコミットと一致し、`stage` が `deploy`、`status` が `success` なら、その版が本番に反映されている。
+
+```sh
+cf pages get synth-anatomy --profile synth-anatomy |
+  jq -e '.canonical_deployment | select(type == "object") |
+    {branch: .deployment_trigger.metadata.branch, commit: .deployment_trigger.metadata.commit_hash, stage: .latest_stage.name, status: .latest_stage.status}'
+```
+
+このサイトの公開先は Cloudflare Pages。公開時は静的ファイルを配信用フォルダーにそろえ、リポジトリ直下で `wrangler pages deploy <配信用フォルダー> --project-name synth-anatomy --branch main` を実行する。Wrangler がリポジトリ直下の `functions/` から「Claude に聞く」の関数も組み立てて公開する。[Pages の公式公開手順](https://developers.cloudflare.com/pages/get-started/direct-upload/)
+
 ### 「Claude に聞く」の中継（Cloudflare Pages の関数）
 
 画面には API の鍵を置かず、`functions/api/ask.js`（中身は `functions/_lib/ask-relay.js`）が Claude API を代わりに呼びます。
