@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
 import gateway from '../pages-gateway/_worker.js';
 
+import { activeVersionId, workerSettings } from '../tools/deploy-worker.mjs';
+
 const base = 'https://synth-anatomy.pages.dev';
 const preview = 'https://preview.synth-anatomy.pages.dev';
 const env = { ANTHROPIC_API_KEY: 'dummy-test-key-for-routing-only' };
@@ -41,4 +43,24 @@ test('画面はアセットから返し、存在しないAPIは404にする', as
   });
   assert.equal(await res.text(), 'sw');
   assert.equal((await worker.fetch(new Request(base + '/api/unknown'), {})).status, 404);
+});
+
+test('公開履歴の並びに関わらず最新の単独稼働版を選び、段階公開では止める', () => {
+  const old = { created_on: '2026-12-01T10:00:00Z', versions: [{ version_id: 'old', percentage: 100 }] };
+  const current = { created_on: '2026-12-02T10:00:00Z', versions: [{ version_id: 'live', percentage: 100 }] };
+  assert.equal(activeVersionId([old, current]), 'live');
+  assert.equal(activeVersionId([current, old]), 'live');
+  assert.throws(() => activeVersionId([old, { ...current, versions: [{ version_id: 'next', percentage: 50 }] }]));
+  assert.throws(() => activeVersionId([{ ...current, created_on: undefined }]));
+});
+
+test('どちらのAPI形式でも質問の一時停止と既存のD1を引き継ぐ', () => {
+  const secret = { type: 'secret_text', name: 'ANTHROPIC_API_KEY' };
+  const db = { type: 'd1', name: 'ASK_DB' };
+  const limit = { type: 'plain_text', name: 'ASK_DAILY_LIMIT', text: '0' };
+  const expected = { databaseId: 'existing', quotas: { ASK_DAILY_LIMIT: '0' } };
+  assert.deepEqual(workerSettings({ bindings: [secret, { ...db, id: 'existing' }, limit] }), expected);
+  assert.deepEqual(workerSettings({ resources: { bindings: [secret, { ...db, database_id: 'existing' }, limit] } }), expected);
+  assert.throws(() => workerSettings({ bindings: [db, limit] }));
+  assert.throws(() => workerSettings({ bindings: [secret, db, { ...limit, type: 'secret_text' }] }));
 });

@@ -13,7 +13,7 @@ Claude Code・Codex など、このリポジトリで作業する AI エージ�
 
 ## 環境
 
-- Node.js 22。`package.json` はなく、依存関係の導入は不要（ビルドなしのバニラ JavaScript）。
+- Node.js 22。画面の動作に依存パッケージは不要（ビルドなしのバニラ JavaScript）。Worker の公開には `worker/package.json` のツールを使う。
 - テスト: `node --test test/*.test.mjs`（Node.js 組み込みのテストランナー。純粋ロジック層が対象）
 - ローカル確認: `python3 -m http.server 8767 --bind 127.0.0.1` を起動して http://localhost:8767/ を開く（`--bind` を付けないと同じネットワークの他の端末からも接続できてしまう）
 

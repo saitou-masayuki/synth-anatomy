@@ -86,6 +86,8 @@ curl -i https://synth-anatomy.pages.dev/api/ask
 
 `X-Synth-Anatomy-Runtime: worker` と `{"ask":1,"ok":true}` を確認します。GET は設定・利用可否の確認で、Claude の料金や質問回数を消費しません。アプリ本体は `/`、音源は `/synth-engine.js` で確認できます。画面は `sw.js` の配信一覧から組み立てます。
 
+通常の更新を取り消すときは、`cf workers deployments list --worker synth-anatomy` で直前まで稼働していた版の ID を確認し、`cf workers deployments create --worker synth-anatomy --strategy percentage --versions '[{"version_id":"直前の版のID","percentage":100}]'` で戻します。復旧後は正式 URL で画面と質問の GET を確認します。
+
 **Pages から初めて切り替えるとき**
 
 1. 既存の本番 Pages デプロイ ID を控えます。初回は上の公開コマンドに `--from-pages` を付けます。元の D1 データベースと質問回数の設定を読んで Worker を作り、従来のアプリはそのまま配信を続けます。

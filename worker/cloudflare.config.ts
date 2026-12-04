@@ -25,7 +25,7 @@ export default defineConfig({
     assets: { runWorkerFirst: ['/api', '/api/*'], notFoundHandling: 'none' },
     env: {
       ASSETS: bindings.assets(),
-      ASK_DB: bindings.d1({ name: 'synth-anatomy-ask', id: databaseId }),
+      ASK_DB: bindings.d1({ id: databaseId }),
       ...quotaBindings,
     },
   },
