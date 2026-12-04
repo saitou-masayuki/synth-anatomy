@@ -1,4 +1,4 @@
-// 「Claude に聞く」の中継の中身。Cloudflare Pages の関数（functions/api/ask.js）から呼ばれる。
+// 「Claude に聞く」の中継の中身。Cloudflare Worker が functions/api/ask.js を通して呼ぶ。
 //
 // 画面（ブラウザ）には API の鍵を置けない（誰でも読める）ので、この中継が鍵を持ち、
 // Claude API（Anthropic の Messages API）を代わりに呼ぶ。鍵は Cloudflare の secret（ANTHROPIC_API_KEY）。
@@ -15,7 +15,7 @@
 // 1問の費用は、askWorstCaseUsd の計算で頭打ちになる（test/ask-relay.test.mjs が見張る）。回数の歯止めは、上の 4 だけ。
 // 決めた内容と理由は docs/design.md「Claude に聞く」。
 //
-// SDK は使わず fetch で呼ぶ（このリポジトリは package.json なし・依存なしの決まりのため）。
+// SDK は使わず fetch で呼ぶ（画面と共通処理は依存パッケージを使わないため）。
 // 使うのは Web 標準の機能だけなので、Cloudflare の実行環境でも Node.js のテストでも同じように動く。
 
 export const ASK_MODEL = 'claude-opus-5-5';

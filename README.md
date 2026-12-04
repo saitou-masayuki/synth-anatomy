@@ -71,58 +71,36 @@ node tools/make-icons.mjs
 
 上のローカルサーバーには中継が無いので、「聞く」を開くと「今は使えません」と出ます（それで正しい動きです）。
 
-### Cloudflare の公開状況を確認する
+### Cloudflare Workers への公開
 
-公開状況を調べるときは、Cloudflare 公式のコマンドラインツール（CLI）`cf` を使う。初回は `npm install --global cf` で導入し、`cf auth create synth-anatomy --scopes account:read pages:read` を実行してブラウザで承認する。`synth-anatomy` は読み取り専用の認証設定の名前。公開に使う Wrangler は別にログインする。[公式の導入手順](https://developers.cloudflare.com/cf/get-started/)
+[本番の Synth Anatomy](https://synth-anatomy.pages.dev/) は、画面・音源・「Claude に聞く」を Worker `synth-anatomy` から配信します。Pages は従来の住所で受けた通信を同じ Worker に渡します。住所が変わらないので、利用中のブラウザやホーム画面アプリから以前のクエスト記録を開けます。
 
-公開後は次のコマンドで、現在の本番に対応する情報だけを表示する。`branch` が `main`、`commit` が公開したコミットと一致し、`stage` が `deploy`、`status` が `success` なら、その版が本番に反映されている。
+**通常の更新**　Node.js 22 を使い、Workers の公開権限があるアカウントで公式 CLI の `cf` にログインします。公開する版で次を実行します。
 
 ```sh
-cf pages get synth-anatomy --profile synth-anatomy |
-  jq -e '.canonical_deployment | select(type == "object") |
-    {branch: .deployment_trigger.metadata.branch, commit: .deployment_trigger.metadata.commit_hash, stage: .latest_stage.name, status: .latest_stage.status}'
+node --test test/*.test.mjs
+npm ci --prefix worker
+node tools/deploy-worker.mjs
+curl -i https://synth-anatomy.pages.dev/api/ask
 ```
 
-このサイトの公開先は Cloudflare Pages。公開時は静的ファイルを配信用フォルダーにそろえ、リポジトリ直下で `wrangler pages deploy <配信用フォルダー> --project-name synth-anatomy --branch main` を実行する。Wrangler がリポジトリ直下の `functions/` から「Claude に聞く」の関数も組み立てて公開する。[Pages の公式公開手順](https://developers.cloudflare.com/pages/get-started/direct-upload/)
+`X-Synth-Anatomy-Runtime: worker` と `{"ask":1,"ok":true}` を確認します。GET は設定・利用可否の確認で、Claude の料金や質問回数を消費しません。アプリ本体は `/`、音源は `/synth-engine.js` で確認できます。画面は `sw.js` の配信一覧から組み立てます。
 
-### 「Claude に聞く」の中継（Cloudflare Pages の関数）
+通常の更新を取り消すときは、`cf workers deployments list --worker synth-anatomy` で直前まで稼働していた版の ID を確認し、`cf workers deployments create --worker synth-anatomy --strategy percentage --versions '[{"version_id":"直前の版のID","percentage":100}]'` で戻します。復旧後は正式 URL で画面と質問の GET を確認します。
 
-画面には API の鍵を置かず、`functions/api/ask.js`（中身は `functions/_lib/ask-relay.js`）が Claude API を代わりに呼びます。
-決めたこと: 誰でも使える（2026-11-29）／回数の制限と、Anthropic の側の月の上限は付けない／モデルは Claude Opus 5.5（2026-11-30）。理由と守りの中身は [docs/design.md](docs/design.md) の「Claude に聞く」。
+**Pages から初めて切り替えるとき**
 
-**初回の設定と公開手順**
+1. 既存の本番 Pages デプロイ ID を控えます。初回は上の公開コマンドに `--from-pages` を付けます。元の D1 データベースと質問回数の設定を読んで Worker を作り、従来のアプリはそのまま配信を続けます。
+2. Cloudflare の Worker `synth-anatomy` → 設定 → 変数とシークレットで、アプリ専用の `ANTHROPIC_API_KEY` を「シークレット」として登録します。既存 Pages に保存した暗号化済みの値は読み出せません。回数を制限する場合は Worker のテキスト変数 `ASK_DAILY_LIMIT`（全体）または `ASK_PER_PERSON_LIMIT`（1人）を使います。通常の更新は稼働中の Worker の設定を引き継ぎます。
+3. 同名の **Pages** のプレビューと本番にサービス・バインディング `SYNTH_ANATOMY` を追加し、上記 Worker を選びます。Worker の `workers.dev` とバージョンごとの公開 URL は無効です。
+4. `pages-gateway/` だけを Pages のプレビューへ配信します。このフォルダーで `../worker/node_modules/.bin/wrangler pages deploy . --project-name synth-anatomy --branch workers-check` を実行します。プレビューの `/` と `/sw.js` が手元と同じ内容で、`/api/ask` の GET が正常、POST が 404 になることを確認します。
+5. 同じフォルダーから `--branch main` で同じ入口を配信し、正式 URL でもアプリと上記 GET を確認します。初回の切替で問題が起きたら `cf pages deployments rollback <切替前のPagesデプロイID> --project-name synth-anatomy` で戻せます。
 
-1〜3のアカウント設定は本人が最初に行う。以後は、変更を検証して `main` に直接 push した担当エージェントが、続けて本番への公開と確認を行う。
+### 「Claude に聞く」
 
-1. [Claude Console](https://platform.claude.com/) で API キーを作る。スコープは1つのワークスペース（Default でよい。全部のワークスペースで使える鍵にすると、`anthropic-workspace-id` のヘッダーが要るようになり、この中継では動かない）。有効期限は「なし」（期限は作るときにだけ決められ、切れると「今は使えません」になる）。月の上限は付けなくてよい（付けたくなったら、専用のワークスペースで鍵を作り直し、Settings → Spend limits → Workspace limits で決める）
-2. （回数の制限を付けるときだけ）回数を数えるデータベース（Cloudflare D1）を作る: `npx wrangler d1 create synth-anatomy-ask`
-3. Cloudflare ダッシュボード → Workers & Pages → `synth-anatomy` → Settings（設定）で、Production（プロダクション）に次を足す
-   - Variables and Secrets（変数とシークレット）: 名前 `ANTHROPIC_API_KEY`、値は 1 のキー（暗号化される種類を選ぶ）
-   - （回数の制限を付けるときだけ）Bindings（バインディング）→ D1 database: 変数名 `ASK_DB`、データベース `synth-anatomy-ask`（表は、最初の質問のときに自動で作られる）
-4. デプロイする。**`functions/` があるフォルダーで、コマンドを実行する**（`functions/` は、配るフォルダーの中ではなく、コマンドを実行した場所から組み立てられる。リポジトリ直下で実行するか、アプリのファイルを写したフォルダーに `functions/` も写して、その中で実行する。別の場所で実行すると、中継だけが抜け落ちる）
-5. 確かめる: `curl -s https://synth-anatomy.pages.dev/api/ask`
-   - `{"ask":1,"ok":true}` … 設定できている。あとは画面で「聞く」から1問送って、答えが流れることを見る
-   - `"error":"unconfigured"` … 3 の名前（`ANTHROPIC_API_KEY`。回数の制限を付けたなら `ASK_DB` も）か、設定した環境（Production）が違う
-   - トップページの HTML が返る … 関数が載っていない（4 の実行場所）
+Worker は `functions/_lib/ask-relay.js` の同一オリジン検査・回数制限・費用計算を通して Claude に質問します。スコープはアプリ用ワークスペースに限定した API キーを使います。現在の運用は回数制限なしです（2026-11-29 に決定）。`ASK_DAILY_LIMIT` を `0` にすると質問を停止できます。専用鍵を停止する場合は Claude Console の API keys で Disable にします。
 
-- 配るフォルダーには、これまでどおりアプリのファイル（html・css・js・webmanifest・png）だけを入れる。リポジトリ直下をそのまま配ると、`.gitignore` のようなドットで始まるファイルも公開される（鍵を書いたファイルを直下に置かない）
-- 配るファイルに `ask-engine.js` が増えた。ファイル名を1つずつ指定して配っている場合は、足す。**抜けると、アプリ全体が動かなくなる**（`app.js` が読み込みの途中で止まり、鍵盤もノブも出ない。ほかのスクリプトが抜けたときと同じ）。配ったあと、`curl -s https://synth-anatomy.pages.dev/ask-engine.js | head -1` が JavaScript（`// Synth Anatomy — …`）を返すことを見る（載っていないと、トップページの HTML が返る）
-- 回数の制限は付けていない。付けたくなったら、2 と 3 の D1 を用意して、3 と同じ画面に `ASK_DAILY_LIMIT`（全体の1日の数）か `ASK_PER_PERSON_LIMIT`（1人の1日の数）を足し、公開し直す。`ASK_DAILY_LIMIT` を `0` にすると止まる。数字として読めない値も「止める」になる
-- **すぐ止めたいとき**（知らない人に大量に使われているなど）: Claude Console の API keys で、この鍵を Disable にする。公開し直さなくても、そこで止まる（画面は「今は使えません」になる）
-- 費用の見積もり（実際の請求額ではない）: 1問およそ 0.02 ドル（入力 約3,600・出力 約220トークン。2026-11-30 に手元で測った）、上限の見積もりは約 0.087 ドル（計算は `functions/_lib/ask-relay.js` の `askWorstCaseUsd`。通信の形式の分を50トークンと見込んでいる）。この機能では、回数も月の額も制限しない。効くのは、Anthropic の組織やワークスペースに付いている上限（Console の Limits）と、Cloudflare の無料枠（関数の要求は1日10万。同じアカウントのほかの関数と共用）だけ
-- うまく動かないときは、ダッシュボードの関数のログを見る（`ask:` で始まる行に、Claude API が返した状態コード・種類・細かい原因が出る。鍵と質問の中身は出さない）
-- （任意）利用者が「止める」を押したときに Claude API の呼び出しも止まるのは、プロジェクトの互換日付（Compatibility date）が 2026-11-17 以降のとき。それより前なら、3 と同じ Settings の Functions → Compatibility Flags に `enable_request_signal` を足す（互換日付を進めると、ほかの動きも一緒に変わるので、フラグを足すほうが小さい変更で済む）。足さなくても動く（その場合、止めたあとも Claude API は答えを最後まで作る。費用は出力の上限で頭打ちで、45秒で打ち切る）
-
-**手元で確かめる**（Cloudflare の実行環境を手元で動かす）
-
-```bash
-ANTHROPIC_API_KEY=dummy-key-for-local-check CLOUDFLARE_INCLUDE_PROCESS_ENV=true npx wrangler pages dev . --ip 127.0.0.1 --port 8788
-```
-
-- 上の値はでたらめでよい（20文字以上）。設定の確認・出どころの確認までを確かめられる。回数の制限も確かめるときは、先頭に `ASK_DAILY_LIMIT=2` を、最後に `--d1 ASK_DB` を足す（データベースは手元だけの仮のもの）。質問の答えは「今は使えません」になる（Claude API が鍵の誤りを返すため。費用はかからない）
-- 本物の答えは、設定のあとの公開先で確かめる（上の 5）
-- 手元で本物のキーを使うときは、**キーをコマンドに直接書かない・`--binding` で渡さない**（コマンドに書いた値は、npm の記録 `~/.npm/_logs/` に残る）。キーをコピーしてから、上の `dummy-key-for-local-check` を `"$(pbpaste)"` に替えて実行する。こうすると、キーは環境変数として渡り、コマンドの履歴にも npm の記録にも残らない（wrangler 4.166.0 で確認）。`CLOUDFLARE_INCLUDE_PROCESS_ENV=true` は、端末の環境変数を手元の関数へ渡す指定（手元だけの動き）
-- キーを書いたファイル（`.dev.vars` など）は使わない。リポジトリ直下をそのまま配ると公開されるため
+費用の見積もりは1問およそ 0.02 ドル、上限の見積もりは約 0.087 ドルです（2026-11-30 の手元での計測）。回答の再生には実際の API 利用料がかかります。公開後の設定確認には上記の GET を使えます。詳細は [設計書](docs/design.md) の「Claude に聞く」を参照してください。
 
 ### アーキテクチャ
 
@@ -142,6 +120,6 @@ ANTHROPIC_API_KEY=dummy-key-for-local-check CLOUDFLARE_INCLUDE_PROCESS_ENV=true 
 | `viz.js` | Canvasスコープ・ウェーブテーブルの表示・SVGモジュレーション線（単一rAFループ） |
 | `ask-engine.js` | 「Claude に聞く」の画面側のロジック（今の画面の状態を文章にする・中継の応答を読む・知らせる文。純粋関数） |
 | `app.js` | UI結線・鍵盤・プリセット・クエストの画面（道のり・帯・見本・聞く）・iOS音声解錠 |
-| `functions/api/ask.js` | 「Claude に聞く」の中継の入口（Cloudflare Pages の関数。住所は `/api/ask`） |
+| `functions/api/ask.js` | 「Claude に聞く」の中継の入口（Worker が呼ぶ共通処理。住所は `/api/ask`） |
 | `functions/_lib/ask-relay.js` | 中継の中身（入力の検査・回数制限・Claude API の呼び出し・応答の変換。テスト済み） |
 | `tools/make-icons.mjs` | アイコン（`icon-*.png`）を作るスクリプト。OSC A の「テーブル」の表示と同じ絵柄を、`wavetables.js` の波と `styles.css` の色から描く（アプリからは読み込まない） |
