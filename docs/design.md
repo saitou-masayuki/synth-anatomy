@@ -8,11 +8,11 @@
 
 ブレインストーミングでの決定事項:
 
-- **対象**: 自分自身の学習用。GitHub Pagesで公開（PWA、iPhone等からもアクセス可）
+- **対象**: 自分自身の学習用。Cloudflare Workersで配信（従来のPages URLを利用するPWA、iPhone等からもアクセス可）
 - **形態**: ブラウザアプリ。Web Audio APIによる内蔵シンセ（実機のSerum/Vitalへの理解転移を狙う）
 - **アプローチ**: 案A「シンセ解剖図」— OSC → FILTER → AMP → FX の信号フロー図が画面の主役。各ブロックの出口で波形・スペクトルをリアルタイム表示。LFO/ENVからのモジュレーション線が実際の変調と同期して脈打つ
 - **コアループ（段階導入）**: ①可視化サンドボックス → ②サウンドレシピ再現クエスト → ③耳トレクイズ → ④Serum/Vital実機対応表
-- **技術**: [chord-lab](/Users/masayukisaito/develop/chord-lab) の実績構成を踏襲（ビルド不要バニラJS、`<script>`直列読み込み、`node --test`+`vm`テスト、PWA、GitHub Pages）
+- **技術**: [chord-lab](/Users/masayukisaito/develop/chord-lab) の実績構成を踏襲（ビルド不要バニラJS、`<script>`直列読み込み、`node --test`+`vm`テスト、PWA、Cloudflare Workers）
 - **演奏入力（Phase 1）**: 画面SVG鍵盤＋PCキーボード。MIDI対応は後続Phase
 - **新規プロジェクト**: `/Users/masayukisaito/develop/synth-anatomy/`（表示名「シンセ解剖図」。名称は実装時に変更可）
 
@@ -132,7 +132,7 @@ synth-anatomy/
 ├── content-recipes.js / recipe-engine.js   # 再現クエストのお手本と答え合わせ
 ├── content-quests.js / quest-engine.js     # 「鍛える」の章・手順と、進行・道のり・ランク（2026-11-29）
 ├── ask-engine.js       # 「Claude に聞く」の画面側の純粋ロジック（2026-11-29）
-├── functions/          # Cloudflare Pages の関数。api/ask.js（入口）と _lib/ask-relay.js（中継の中身）
+├── functions/          # Worker の共通処理。api/ask.js（入口）と _lib/ask-relay.js（中継の中身）
 └── test/*.test.mjs     # node --test + vm（chord-lab方式）。ask-ui.test.mjs は、app.js の「Claude に聞く」の節を偽の画面部品の上で動かす
 ```
 
@@ -1176,7 +1176,7 @@ Codex の監査（2026-11-29。Codex CLI 0.171.0、gpt-6.2-astra、読み取り�
 | モデル | Claude Opus 5.5（`claude-opus-5-5`。入力 4 ドル・出力 20 ドル／100万トークン。2026-11-30 に公式の料金表で確認）。2026-11-30 に Claude Haiku 5.5 から変更（下の「答えの質の測定」） |
 
 **作り**
-- 画面（誰でも読める）には API の鍵を置けないので、Cloudflare Pages の関数（`functions/api/ask.js`。住所は `/api/ask`）が鍵を持ち、
+- 画面（誰でも読める）には API の鍵を置けないので、Worker の共通処理（`functions/api/ask.js`。住所は `/api/ask`）が鍵を持ち、
   Claude API（Messages API）を代わりに呼ぶ。鍵は Cloudflare の secret（`ANTHROPIC_API_KEY`）。
 - 中身は `functions/_lib/ask-relay.js`。Web 標準の機能（fetch・Request・ReadableStream・crypto.subtle）だけで書いてあり、
   Cloudflare の実行環境でも Node.js のテストでも同じように動く。置き方は、姉妹アプリ Ear Muscle の関数（`functions/_lib/`・
@@ -1473,4 +1473,4 @@ Codex の監査（2026-11-29。Codex CLI 0.171.0、gpt-6.2-astra、読み取り�
 - **クエストの通し確認**（2026-11-29、内蔵ブラウザ）: 全37本を、実際の画面の処理（ノブの値の変更・「LFO1をノブにつなぐ」・鍵盤・答え合わせ）で、手本どおりに最後まで通した。確かめたのは、ノブを合わせる前に鳴らしただけでは進まないこと、手本どおりに操作して鳴らすと進むこと、全37本がクリアになること、全部終えたあとの道のりの表示。あわせて、ノブをつかんでいる間は進まず離すと進むこと（鍵盤を先に離した場合を含む）、ノブを合わせた直後に弾いても約0.9秒は進まないこと、1周が約0.55秒の「くり返す」の最中でも進むこと、見本が指示文の数字で止まり余韻を待ってから戻ること、前提を崩すと「効かない」手順が完了しないこと、フォーカスの行き先、スマートフォン幅（375px）での帯と地図、明るい画面・暗い画面を確かめた。最後の修正のあとに、全37本の通し確認をやり直している。段階1のあとは全41本、導線の作り直しと実在の音のあとは全47本で、同じ通し確認をやり直した（確かめたことは、それぞれの節）
 - **音と表示の同期**: LFOをcutoffに割り当て、「音がワウと開く瞬間に線が山になる」ことを確認（outputLatency補正の検証）
 - **実機**: デスクトップChrome/Safari、iPhone Safari（マナーモード解錠・touch-action・fps）
-- **公開後**: GitHub Pages URLでPWAインストールとオフライン動作を確認
+- **公開後**: 正式 URL でPWAインストールとオフライン動作を確認

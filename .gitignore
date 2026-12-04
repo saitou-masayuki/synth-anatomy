@@ -4,3 +4,6 @@
 .dev.vars*
 .claude/settings.local.json
 .claude/worktrees/
+worker/public/
+worker/node_modules/
+worker/.cloudflare/
